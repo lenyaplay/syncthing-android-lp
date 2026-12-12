@@ -4,7 +4,9 @@ package com.nutomic.syncthingandroid.http;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.net.Uri;
+
 import androidx.annotation.Nullable;
+
 import android.util.Log;
 import android.widget.ImageView;
 
@@ -68,28 +70,25 @@ public abstract class ApiRequest {
 
     private static RequestQueue sVolleyQueue;
 
-    private RequestQueue getVolleyQueue() {
+    private RequestQueue getVolleyQueue(Context context) {
         if (sVolleyQueue == null) {
-            Context context = mContext.getApplicationContext();
-            sVolleyQueue = Volley.newRequestQueue(context, new NetworkStack());
+            sVolleyQueue = Volley.newRequestQueue(context, new NetworkStack(context));
         }
         return sVolleyQueue;
     }
 
-    private final Context mContext;
     private final URL mUrl;
     private final String mPath;
     private final String mApiKey;
 
-    ApiRequest(Context context, URL url, String path, String apiKey) {
-        mContext = context;
+    ApiRequest(URL url, String path, String apiKey, boolean enableVerboseLog) {
         // The app only ever talks to the local syncthing instance. Pin the connection to the
         // loopback interface regardless of the configured GUI listen address (which is 0.0.0.0
         // when remote access is enabled), keeping the API key and config off any routable interface.
-        mUrl           = forceLoopbackHost(url);
-        mPath          = path;
-        mApiKey        = apiKey;
-        ENABLE_VERBOSE_LOG = AppPrefs.getPrefVerboseLog(context);
+        mUrl = forceLoopbackHost(url);
+        mPath = path;
+        mApiKey = apiKey;
+        ENABLE_VERBOSE_LOG = enableVerboseLog;
     }
 
     /**
@@ -134,8 +133,11 @@ public abstract class ApiRequest {
     /**
      * Opens the connection, then returns success status and response string.
      */
-    void connect(int requestMethod, Uri uri, @Nullable String requestBody,
-                 @Nullable OnSuccessListener listener, @Nullable OnErrorListener errorListener) {
+    void connect(int requestMethod, Uri uri,
+                 @Nullable String requestBody,
+                 @Nullable OnSuccessListener listener,
+                 @Nullable OnErrorListener errorListener,
+                 Context context) {
         /*
         if (ENABLE_VERBOSE_LOG) {
             Log.v(TAG, "Performing request to " + uri.toString());
@@ -196,31 +198,7 @@ public abstract class ApiRequest {
         // (eg if an event request fails, new event requests won't be triggered).
         request.setRetryPolicy(new DefaultRetryPolicy(5000, 5,
                 DefaultRetryPolicy.DEFAULT_BACKOFF_MULT));
-        getVolleyQueue().add(request);
-    }
-
-    /**
-     * Opens the connection, then returns success status and response bitmap.
-     */
-    void makeImageRequest(Uri uri, @Nullable OnImageSuccessListener imageListener,
-                          @Nullable OnErrorListener errorListener) {
-        ImageRequest imageRequest =  new ImageRequest(uri.toString(), bitmap -> {
-            if (imageListener != null) {
-                imageListener.onImageSuccess(bitmap);
-            }
-        }, 0, 0, ImageView.ScaleType.CENTER, Bitmap.Config.RGB_565, volleyError -> {
-            if(errorListener != null) {
-                errorListener.onError(volleyError);
-            }
-            Log.d(TAG, "onErrorResponse: " + volleyError);
-        }) {
-            @Override
-            public Map<String, String> getHeaders() throws AuthFailureError {
-                return ImmutableMap.of(HEADER_API_KEY, mApiKey);
-            }
-        };
-
-        getVolleyQueue().add(imageRequest);
+        getVolleyQueue(context.getApplicationContext()).add(request);
     }
 
     /**
@@ -229,9 +207,10 @@ public abstract class ApiRequest {
      */
     private class NetworkStack extends HurlStack {
 
-        public NetworkStack() {
-            super(null, getSslSocketFactory());
+        public NetworkStack(Context context) {
+            super(null, getSslSocketFactory(context));
         }
+
         @Override
         protected HttpURLConnection createConnection(URL url) throws IOException {
             if (mUrl.toString().startsWith("https://")) {
@@ -249,10 +228,10 @@ public abstract class ApiRequest {
         }
     }
 
-    private SSLSocketFactory getSslSocketFactory() {
+    private SSLSocketFactory getSslSocketFactory(Context context) {
         try {
             SSLContext sslContext = SSLContext.getInstance("TLS");
-            File httpsCertPath = Constants.getHttpsCertFile(mContext);
+            File httpsCertPath = Constants.getHttpsCertFile(context);
             sslContext.init(null, new TrustManager[]{new SyncthingTrustManager(httpsCertPath)},
                     new SecureRandom());
             return sslContext.getSocketFactory();

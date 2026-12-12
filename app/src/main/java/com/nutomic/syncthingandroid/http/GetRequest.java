@@ -6,6 +6,7 @@ import androidx.annotation.Nullable;
 
 import com.android.volley.Request;
 import com.google.common.base.Optional;
+import com.nutomic.syncthingandroid.service.AppPrefs;
 
 import java.net.URL;
 import java.util.Collections;
@@ -37,10 +38,10 @@ public class GetRequest extends ApiRequest {
     public GetRequest(Context context, URL url, String path, String apiKey,
                       @Nullable Map<String, String> params,
                       OnSuccessListener onSuccess, OnErrorListener onError) {
-        super(context, url, path, apiKey);
+        super(url, path, apiKey, AppPrefs.getPrefVerboseLog(context));
         Map<String, String> safeParams = Optional.fromNullable(params).or(Collections.emptyMap());
         Uri uri = buildUri(safeParams);
-        connect(Request.Method.GET, uri, null, onSuccess, onError);
+        connect(Request.Method.GET, uri, null, onSuccess, onError, context);
     }
 
 }

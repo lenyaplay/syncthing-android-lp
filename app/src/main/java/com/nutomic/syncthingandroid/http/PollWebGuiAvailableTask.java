@@ -8,6 +8,7 @@ import android.util.Log;
 
 import com.android.volley.Request;
 import com.android.volley.VolleyError;
+import com.nutomic.syncthingandroid.service.AppPrefs;
 
 import java.net.ConnectException;
 import java.net.URL;
@@ -36,11 +37,14 @@ public class PollWebGuiAvailableTask extends ApiRequest {
      */
     private final Object mListenerLock = new Object();
 
+    private Context context = null;
+
     public PollWebGuiAvailableTask(Context context, URL url, String apiKey,
                                    OnSuccessListener listener) {
-        super(context, url, "", apiKey);
+        super(url, "", apiKey, AppPrefs.getPrefVerboseLog(context));
         Log.i(TAG, "Starting to poll for web gui availability");
         mListener = listener;
+        this.context = context;
         performRequest();
     }
 
@@ -52,7 +56,7 @@ public class PollWebGuiAvailableTask extends ApiRequest {
 
     private void performRequest() {
         Uri uri = buildUri(Collections.emptyMap());
-        connect(Request.Method.GET, uri, null, this::onSuccess, this::onError);
+        connect(Request.Method.GET, uri, null, this::onSuccess, this::onError, context);
     }
 
     private void onSuccess(String result) {
