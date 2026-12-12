@@ -25,9 +25,10 @@ public class PostRequest extends ApiRequest {
         	           @Nullable Map<String, String> params, @Nullable String postBody,
                        OnSuccessListener listener) {
         super(url, path, apiKey, AppPrefs.getPrefVerboseLog(context));
+        final var volleyQueue = this.makeVolleyQueue(context);
         Map<String, String> safeParams = Optional.fromNullable(params).or(Collections.emptyMap());
         Uri uri = buildUri(safeParams);
-        connect(Request.Method.POST, uri, postBody, listener, null, context);
+        connect(Request.Method.POST, uri, postBody, listener, null, volleyQueue);
     }
 
 }

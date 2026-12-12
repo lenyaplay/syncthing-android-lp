@@ -39,9 +39,10 @@ public class GetRequest extends ApiRequest {
                       @Nullable Map<String, String> params,
                       OnSuccessListener onSuccess, OnErrorListener onError) {
         super(url, path, apiKey, AppPrefs.getPrefVerboseLog(context));
+        final var volleyQueue = this.makeVolleyQueue(context);
         Map<String, String> safeParams = Optional.fromNullable(params).or(Collections.emptyMap());
         Uri uri = buildUri(safeParams);
-        connect(Request.Method.GET, uri, null, onSuccess, onError, context);
+        connect(Request.Method.GET, uri, null, onSuccess, onError, volleyQueue);
     }
 
 }

@@ -60,28 +60,21 @@ public abstract class ApiRequest {
         void onSuccess(String result);
     }
 
-    public interface OnImageSuccessListener {
-        void onImageSuccess(Bitmap result);
-    }
-
     public interface OnErrorListener {
         void onError(VolleyError error);
     }
 
-    private static RequestQueue sVolleyQueue;
-
-    private RequestQueue getVolleyQueue(Context context) {
-        if (sVolleyQueue == null) {
-            sVolleyQueue = Volley.newRequestQueue(context, new NetworkStack(context));
-        }
-        return sVolleyQueue;
+    public RequestQueue makeVolleyQueue(Context context) {
+        return Volley.newRequestQueue(context, new NetworkStack(context));
     }
 
     private final URL mUrl;
     private final String mPath;
     private final String mApiKey;
 
-    ApiRequest(URL url, String path, String apiKey, boolean enableVerboseLog) {
+    ApiRequest(URL url,
+               String path, String apiKey,
+               boolean enableVerboseLog) {
         // The app only ever talks to the local syncthing instance. Pin the connection to the
         // loopback interface regardless of the configured GUI listen address (which is 0.0.0.0
         // when remote access is enabled), keeping the API key and config off any routable interface.
@@ -137,7 +130,7 @@ public abstract class ApiRequest {
                  @Nullable String requestBody,
                  @Nullable OnSuccessListener listener,
                  @Nullable OnErrorListener errorListener,
-                 Context context) {
+                 RequestQueue volleyQueue) {
         /*
         if (ENABLE_VERBOSE_LOG) {
             Log.v(TAG, "Performing request to " + uri.toString());
@@ -198,7 +191,7 @@ public abstract class ApiRequest {
         // (eg if an event request fails, new event requests won't be triggered).
         request.setRetryPolicy(new DefaultRetryPolicy(5000, 5,
                 DefaultRetryPolicy.DEFAULT_BACKOFF_MULT));
-        getVolleyQueue(context.getApplicationContext()).add(request);
+        volleyQueue.add(request);
     }
 
     /**
@@ -228,7 +221,7 @@ public abstract class ApiRequest {
         }
     }
 
-    private SSLSocketFactory getSslSocketFactory(Context context) {
+    private static SSLSocketFactory getSslSocketFactory(Context context) {
         try {
             SSLContext sslContext = SSLContext.getInstance("TLS");
             File httpsCertPath = Constants.getHttpsCertFile(context);
