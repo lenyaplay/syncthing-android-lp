@@ -23,6 +23,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -207,7 +208,6 @@ private fun ExportConfigPreference() {
     val scope = LocalActivityScope.current
     val navigator = LocalSettingsNavigator.current
     val stService = LocalSyncthingService.current
-
     var showAlert by rememberSaveable { mutableStateOf(false) }
 
     Preference(
