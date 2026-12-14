@@ -6,6 +6,7 @@ plugins {
     alias(libs.plugins.compose.compiler)
     alias(libs.plugins.ksp)
     alias(libs.plugins.jetbrains.kotlin.serialization)
+    id("syncthing-test")
 }
 
 dependencies {
@@ -16,7 +17,6 @@ dependencies {
     implementation(libs.activity.ktx)
     implementation(libs.androidx.appcompat)
     implementation(libs.android.material)
-    implementation(libs.androidx.junit.ktx)
     implementation(libs.compose.material3)
     implementation(libs.compose.material.icons.extended)
     implementation(libs.compose.ui)
@@ -115,7 +115,6 @@ android {
         create("autotest") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".autotest"
-            // Если используете библиотеки с debug-вариантами
             matchingFallbacks += listOf("debug")
         }
     }
