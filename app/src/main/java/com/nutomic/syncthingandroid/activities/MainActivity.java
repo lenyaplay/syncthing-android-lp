@@ -361,6 +361,13 @@ public class MainActivity extends SyncthingActivity
             super.onResume();
             return;
         }
+        final var configExists = Constants.getConfigFile(this).exists();
+        if(!configExists) {
+            startActivity(new Intent(this, OnboardingActivity.class));
+            this.finish();
+            super.onResume();
+            return;
+        }
 
         // Evaluate run conditions to detect changes made to the metered wifi flags.
         SyncthingService mSyncthingService = getService();

@@ -16,6 +16,7 @@ dependencies {
     implementation(libs.activity.ktx)
     implementation(libs.androidx.appcompat)
     implementation(libs.android.material)
+    implementation(libs.androidx.junit.ktx)
     implementation(libs.compose.material3)
     implementation(libs.compose.material.icons.extended)
     implementation(libs.compose.ui)
@@ -40,6 +41,9 @@ dependencies {
     implementation(libs.zxing.android.embedded) { isTransitive = false }
     implementation(libs.zxing.core)
     ksp(libs.dagger.compiler)
+    testImplementation(libs.bundles.unit.testing)
+    androidTestImplementation(libs.bundles.android.testing)
+    androidTestUtil(libs.androidx.test.orchestrator)
 }
 
 android {
@@ -63,6 +67,12 @@ android {
         targetSdk = libs.versions.target.sdk.get().toInt()
         versionCode = libs.versions.version.code.get().toInt()
         versionName = libs.versions.version.name.get()
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunnerArguments["clearPackageData"] = "true"
+    }
+
+    testOptions {
+        execution = "ANDROIDX_TEST_ORCHESTRATOR"
     }
 
     signingConfigs {
@@ -89,7 +99,7 @@ android {
             isDebuggable = true
             isJniDebuggable = true
             isMinifyEnabled = false
-            signingConfig = null
+            signingConfig = signingConfigs.getByName("debug")
         }
         getByName("release") {
             isMinifyEnabled = true
@@ -102,7 +112,15 @@ android {
                 .getOrNull()
                 .takeIf { it?.storeFile != null }
         }
+        create("autotest") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".autotest"
+            // Если используете библиотеки с debug-вариантами
+            matchingFallbacks += listOf("debug")
+        }
     }
+
+    testBuildType = "autotest"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
