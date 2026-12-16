@@ -13,7 +13,7 @@
     <device id="MKQOFDQ-S46JXE7-6S4VSYR-JHQYTHC-H3BI37F-6USLOPG-22SFPEO-KZMAIA3" name="AndroidTest" compression="metadata" introducer="false">
         <address>dynamic</address>
     </device>
-    <gui enabled="true" tls="false" sendBasicAuthPrompt="false">
+    <gui enabled="true" tls="true" sendBasicAuthPrompt="false">
         <address>127.0.0.1:18384</address>
         <metricsWithoutAuth>false</metricsWithoutAuth>
         <apikey>test-host-api-key</apikey>

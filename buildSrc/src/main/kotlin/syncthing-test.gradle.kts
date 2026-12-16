@@ -13,6 +13,12 @@ import org.gradle.api.services.BuildService
 import org.gradle.api.services.BuildServiceParameters
 import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.TaskAction
+import java.security.SecureRandom
+import java.security.cert.X509Certificate
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
 
 fun resolveAdbBinary(): String {
     val isWindows = System.getProperty("os.name").contains("win", ignoreCase = true)
@@ -31,6 +37,7 @@ abstract class HostSyncthingService : BuildService<HostSyncthingService.Params>,
         val binaryFile: RegularFileProperty
         val homeDir: DirectoryProperty
         val configSourceDir: DirectoryProperty
+        val fixturesSourceDir: DirectoryProperty
         val adbBinary: Property<String>
     }
 
@@ -60,6 +67,12 @@ abstract class HostSyncthingService : BuildService<HostSyncthingService.Params>,
         } else {
             logger.warn("WARN: Host config directory not found at ${configSource.absolutePath}")
         }
+
+        val fixturesSource = parameters.fixturesSourceDir.get().asFile
+        if (fixturesSource.exists()) {
+            fixturesSource.copyRecursively(File(homeDir, "fixtures"), overwrite = true)
+        }
+        generateDynamicFixtures(File(homeDir, "fixtures"))
 
         val logFile = File(homeDir, "syncthing.log")
         val pb = ProcessBuilder(
@@ -102,7 +115,15 @@ abstract class HostSyncthingService : BuildService<HostSyncthingService.Params>,
     }
 
     private fun waitForHostSyncthing(proc: Process, logFile: File, timeoutMs: Long = 15_000) {
-        val healthUrl = URI.create("http://127.0.0.1:18384/rest/noauth/health").toURL()
+        val healthUrl = URI.create("https://127.0.0.1:18384/rest/noauth/health").toURL()
+        val sslContext = SSLContext.getInstance("TLS").apply {
+            val trustAll = arrayOf<TrustManager>(object : X509TrustManager {
+                override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) = Unit
+                override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) = Unit
+                override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+            })
+            init(null, trustAll, SecureRandom())
+        }
         val deadline = System.currentTimeMillis() + timeoutMs
         var lastError: String? = null
 
@@ -115,7 +136,9 @@ abstract class HostSyncthingService : BuildService<HostSyncthingService.Params>,
 
             var conn: HttpURLConnection? = null
             try {
-                conn = healthUrl.openConnection() as HttpURLConnection
+                conn = healthUrl.openConnection() as HttpsURLConnection
+                conn.sslSocketFactory = sslContext.socketFactory
+                conn.setHostnameVerifier { _, _ -> true }
                 conn.connectTimeout = 500
                 conn.readTimeout = 500
                 if (conn.responseCode == 200) return
@@ -169,6 +192,38 @@ abstract class HostSyncthingService : BuildService<HostSyncthingService.Params>,
             logger.warn("WARN: Failed to run '$cmd': ${e.message}")
         }
     }
+
+    private fun generateDynamicFixtures(fixtureRoot: File) {
+        fixtureRoot.mkdirs()
+
+        val chunkSize = 128 * 1024 // 131,072 bytes (Syncthing's default block size = 128 KiB for files <= 256 MiB)
+
+        // 1. Block-boundary and multi-block files (distinct seeds ensure distinct hashes)
+        generateDeterministicFile(File(fixtureRoot, "chunk_minus_1.bin"), chunkSize - 1, seed = 101L)
+        generateDeterministicFile(File(fixtureRoot, "chunk_exact.bin"), chunkSize, seed = 102L)
+        generateDeterministicFile(File(fixtureRoot, "chunk_plus_1.bin"), chunkSize + 1, seed = 103L)
+        generateDeterministicFile(File(fixtureRoot, "random_2mb.bin"), 2 * 1024 * 1024, seed = 42L)
+
+        // 2. Empty directories (Git does not track empty dirs, so create them on the fly)
+        File(fixtureRoot, "empty_dir").mkdirs()
+        File(fixtureRoot, "nested_empty/level2/level3").mkdirs()
+    }
+
+    private fun generateDeterministicFile(target: File, sizeBytes: Int, seed: Long) {
+        target.parentFile?.mkdirs()
+        val rng = java.util.Random(seed)
+        val buffer = ByteArray(64 * 1024)
+        var remaining = sizeBytes
+
+        target.outputStream().buffered().use { out ->
+            while (remaining > 0) {
+                val toWrite = minOf(buffer.size, remaining)
+                rng.nextBytes(buffer)
+                out.write(buffer, 0, toWrite)
+                remaining -= toWrite
+            }
+        }
+    }
 }
 
 abstract class StartHostSyncthingTask : DefaultTask() {
@@ -192,6 +247,7 @@ val hostSyncthingService = gradle.sharedServices.registerIfAbsent(
     )
     parameters.homeDir.set(layout.buildDirectory.dir("syncthing-host"))
     parameters.configSourceDir.set(layout.projectDirectory.dir("src/androidTest/host-config"))
+    parameters.fixturesSourceDir.set(layout.projectDirectory.dir("src/androidTest/host-fixtures"))
     parameters.adbBinary.set(resolveAdbBinary())
 }
 

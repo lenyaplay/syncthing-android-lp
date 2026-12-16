@@ -71,3 +71,13 @@ Need to run from project root folder:
 ```bash
 Get-Process syncthing -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "*\syncthing-android\syncthing\build\syncthing-host-bin\*" } | Stop-Process -Force
 ```
+
+Show app /data folder on device. Debug version
+```bash
+adb shell "run-as com.github.catfriend1.syncthingfork.debug ls -la files"
+```
+
+Autotest version, need run until test remove app:
+```bash
+adb shell "run-as com.github.catfriend1.syncthingfork.autotest ls -la files"
+```

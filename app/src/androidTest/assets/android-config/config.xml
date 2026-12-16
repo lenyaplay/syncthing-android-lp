@@ -14,7 +14,7 @@
         <address>tcp://127.0.0.1:22011</address>
         <address>tcp://10.0.2.2:22011</address>
     </device>
-    <gui enabled="true" tls="false" sendBasicAuthPrompt="false">
+    <gui enabled="true" tls="true" sendBasicAuthPrompt="false">
         <address>127.0.0.1:18385</address>
         <metricsWithoutAuth>false</metricsWithoutAuth>
         <apikey>test-android-api-key</apikey>
