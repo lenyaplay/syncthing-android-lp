@@ -3,6 +3,7 @@ package com.nutomic.syncthingandroid.service;
 import android.app.Service;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
@@ -24,11 +25,13 @@ import com.nutomic.syncthingandroid.util.PermissionUtil;
 import com.nutomic.syncthingandroid.util.Util;
 
 import java.io.File;
+import java.io.FileDescriptor;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.io.PrintWriter;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -1513,5 +1516,16 @@ public class SyncthingService extends Service {
         if (ENABLE_VERBOSE_LOG) {
             Log.v(TAG, logMessage);
         }
+    }
+
+    @Override
+    protected void dump(FileDescriptor fd, PrintWriter writer, String[] args) {
+        if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0) {
+            return;
+        }
+        writer.println("st.state=" + mCurrentState);
+        writer.println("st.shouldRun=" + mLastDeterminedShouldRun);
+        writer.println("st.restApiReady=" + (mRestApi != null));
+        writer.println("st.reason=" + getRunDecisionExplanation().replace("\n", " | "));
     }
 }

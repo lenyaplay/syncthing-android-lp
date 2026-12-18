@@ -44,6 +44,8 @@ dependencies {
     testImplementation(libs.bundles.unit.testing)
     androidTestImplementation(libs.bundles.android.testing)
     androidTestUtil(libs.androidx.test.orchestrator)
+
+    androidTestImplementation(project(":test-support"))
 }
 
 android {

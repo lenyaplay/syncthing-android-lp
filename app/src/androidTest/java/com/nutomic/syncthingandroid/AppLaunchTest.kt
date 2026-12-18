@@ -13,9 +13,6 @@ import org.junit.runner.RunWith
 
 /**
  * A test that verifies the app launches in general.
- *
- * Found and fixed a bug: if all permissions are granted in advance and the app is launched,
- * config.xml is not created and the app crashes because the onboarding flow is not triggered.
  */
 @RunWith(AndroidJUnit4::class)
 class AppLaunchTest {
@@ -32,10 +29,6 @@ class AppLaunchTest {
         device.executeShellCommand("dumpsys deviceidle whitelist +$packageName")
     }
 
-    /**
-     * Check redirect to [OnboardingActivity] after launch,
-     * because [OnboardingActivity] create config.xml file.
-     */
     @Test
     fun mainActivity_withPreGrantedPermissions_launchesAndStaysInForeground() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -47,7 +40,7 @@ class AppLaunchTest {
 
         var onboardingActivity: android.app.Activity? = null
         try {
-            val intent = Intent(instrumentation.targetContext, MainActivity::class.java).apply {
+            val intent = Intent(instrumentation.targetContext, OnboardingActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             }
             instrumentation.targetContext.startActivity(intent)

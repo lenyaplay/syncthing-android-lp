@@ -125,6 +125,8 @@ android-application = { id = "com.android.application", version.ref = "android-g
 compose-compiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 jetbrains-kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlinSerialization" }
+android-test = { id = "com.android.test", version.ref = "android-gradle-plugin" }
+android-library = { id = "com.android.library", version.ref = "android-gradle-plugin" }
 
 [bundles]
 unit-testing = [
@@ -142,6 +144,16 @@ android-testing = [
     "androidx-test-truth",
     "androidx-espresso-core",
     "androidx-espresso-contrib",
+    "androidx-uiautomator",
+    "okhttp",
+]
+
+e2e-testing = [
+    "androidx-junit-ktx",
+    "androidx-test-runner",
+    "androidx-test-rules",
+    "androidx-test-truth",
+    "google-truth",
     "androidx-uiautomator",
     "okhttp",
 ]

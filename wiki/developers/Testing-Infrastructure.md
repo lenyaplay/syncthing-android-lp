@@ -77,7 +77,7 @@ Show app /data folder on device. Debug version
 adb shell "run-as com.github.catfriend1.syncthingfork.debug ls -la files"
 ```
 
-Autotest version, need run until test remove app:
+Show files folder in Autotest version, need run until test remove app:
 ```bash
 adb shell "run-as com.github.catfriend1.syncthingfork.autotest ls -la files"
 ```

@@ -1,7 +1,6 @@
 package com.nutomic.syncthingandroid
 
 import android.app.Activity
-import android.app.Instrumentation
 import android.content.Intent
 import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.NoMatchingViewException
@@ -14,9 +13,8 @@ import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import androidx.test.uiautomator.UiDevice
 import com.nutomic.syncthingandroid.activities.MainActivity
-import com.nutomic.syncthingandroid.onboarding.OnboardingActivity
-import com.nutomic.syncthingandroid.service.SyncthingService
-import org.junit.After
+import com.nutomic.syncthingandroid.test_support.waitUntil
+import com.nutomic.syncthingandroid.test_support.copyAssetDir
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -52,7 +50,7 @@ class HostToAndroidSyncTest {
         device.executeShellCommand("appops set $packageName MANAGE_EXTERNAL_STORAGE allow")
 
         // Copy the Android test config from androidTest/assets/android-config to the app's filesDir
-        copyAssetDir("android-config", appContext.filesDir)
+        testContext.copyAssetDir("android-config", appContext.filesDir)
 
         // MainActivity automatically starts SyncthingService
         val instrumentation = InstrumentationRegistry.getInstrumentation()
@@ -147,31 +145,5 @@ class HostToAndroidSyncTest {
             if (api.isHealthy()) return api
         }
         error("Host Syncthing is not reachable on $candidates. Did startHostSyncthing run?")
-    }
-
-    private fun copyAssetDir(assetPath: String, targetDir: File) {
-        targetDir.mkdirs()
-        val entries = testContext.assets.list(assetPath).orEmpty()
-        for (name in entries) {
-            testContext.assets.open("$assetPath/$name").use { input ->
-                File(targetDir, name).outputStream().use { output ->
-                    input.copyTo(output)
-                }
-            }
-        }
-    }
-
-    private fun waitUntil(
-        timeoutMs: Long,
-        pollMs: Long = 300,
-        description: String,
-        condition: () -> Boolean
-    ) {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        while (System.currentTimeMillis() < deadline) {
-            if (condition()) return
-            Thread.sleep(pollMs)
-        }
-        error("Timed out after ${timeoutMs}ms waiting for: $description")
     }
 }

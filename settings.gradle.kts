@@ -20,5 +20,8 @@ dependencyResolutionManagement {
 
 include(
     ":app",
-    ":syncthing"
+    ":syncthing",
+    ":e2e-tests",
+    ":test-support"
 )
+include(":test-support")
