@@ -1,5 +1,7 @@
 package com.nutomic.syncthingandroid;
 
+import android.content.Context;
+
 import com.nutomic.syncthingandroid.activities.DeviceActivity;
 import com.nutomic.syncthingandroid.activities.FolderActivity;
 import com.nutomic.syncthingandroid.activities.MainActivity;
@@ -9,6 +11,7 @@ import com.nutomic.syncthingandroid.activities.SyncConditionsActivity;
 import com.nutomic.syncthingandroid.fragments.DeviceListFragment;
 import com.nutomic.syncthingandroid.fragments.FolderListFragment;
 import com.nutomic.syncthingandroid.fragments.StatusFragment;
+import com.nutomic.syncthingandroid.http.retrofit.NetworkModule;
 import com.nutomic.syncthingandroid.onboarding.OnboardingActivity;
 import com.nutomic.syncthingandroid.receiver.AppConfigReceiver;
 import com.nutomic.syncthingandroid.service.RunConditionMonitor;
@@ -20,27 +23,58 @@ import com.nutomic.syncthingandroid.settings.SettingsActivity;
 
 import javax.inject.Singleton;
 
+import dagger.BindsInstance;
 import dagger.Component;
+import kotlinx.coroutines.CoroutineScope;
 
 @Singleton
-@Component(modules = {SyncthingModule.class})
+@Component(modules = {
+        SyncthingModule.class,
+        NetworkModule.class,
+        CoroutineScopesModule.class
+})
 public interface DaggerComponent {
     void inject(AppConfigReceiver appConfigReceiver);
+
     void inject(DeviceActivity activity);
+
     void inject(DeviceListFragment fragment);
+
     void inject(EventProcessor eventProcessor);
+
     void inject(FolderActivity activity);
+
     void inject(FolderListFragment fragment);
+
     void inject(MainActivity activity);
+
     void inject(OnboardingActivity onboardingActivity);
+
     void inject(PhotoShootActivity photoShootActivity);
+
     void inject(RestApi restApi);
+
     void inject(RunConditionMonitor runConditionMonitor);
+
     void inject(SettingsActivity settingsActivity);
+
     void inject(ShareActivity activity);
+
     void inject(StatusFragment fragment);
+
     void inject(SyncConditionsActivity activity);
+
     void inject(SyncthingApp app);
+
     void inject(SyncthingRunnable syncthingRunnable);
+
     void inject(SyncthingService service);
+
+    @Component.Factory
+    interface Factory {
+        DaggerComponent create(
+                @BindsInstance Context context,
+                SyncthingModule module
+        );
+    }
 }

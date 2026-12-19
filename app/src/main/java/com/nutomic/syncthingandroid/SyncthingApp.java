@@ -11,7 +11,8 @@ import javax.inject.Inject;
 
 public class SyncthingApp extends Application {
 
-    @Inject DaggerComponent mComponent;
+    @Inject
+    DaggerComponent mComponent;
 
     // SharedPreferences keeps weak listener references, so retain the controller for this process.
     private RecentTasksController mRecentTasksController;
@@ -20,10 +21,7 @@ public class SyncthingApp extends Application {
     public void onCreate() {
         super.onCreate();
 
-        DaggerDaggerComponent.builder()
-                .syncthingModule(new SyncthingModule(this))
-                .build()
-                .inject(this);
+        DaggerDaggerComponent.factory().create(this, new SyncthingModule(this)).inject(this);
 
         mRecentTasksController = new RecentTasksController(this,
                 PreferenceManager.getDefaultSharedPreferences(this));

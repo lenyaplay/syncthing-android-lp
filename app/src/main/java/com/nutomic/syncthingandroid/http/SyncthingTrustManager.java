@@ -36,13 +36,13 @@ import javax.net.ssl.X509TrustManager;
  * the device, falling back to the OS trust store — which trusts user-installed CAs — does not open a
  * network MITM surface. Do not reuse this trust manager for any routable/remote connection.
  */
-class SyncthingTrustManager implements X509TrustManager {
+public class SyncthingTrustManager implements X509TrustManager {
 
     private static final String TAG = "SyncthingTrustManager";
 
     private final File mHttpsCertPath;
 
-    SyncthingTrustManager(File httpsCertPath) {
+    public SyncthingTrustManager(File httpsCertPath) {
         mHttpsCertPath = httpsCertPath;
     }
 
@@ -103,6 +103,6 @@ class SyncthingTrustManager implements X509TrustManager {
     }
 
     public X509Certificate[] getAcceptedIssuers() {
-        return null;
+        return new X509Certificate[0];
     }
 }

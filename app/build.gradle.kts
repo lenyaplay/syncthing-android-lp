@@ -40,6 +40,10 @@ dependencies {
     implementation(libs.zhanghai.compose.preference)
     implementation(libs.zxing.android.embedded) { isTransitive = false }
     implementation(libs.zxing.core)
+    implementation(libs.okhttp)
+    implementation(libs.retrofit)
+    implementation(libs.retrofit.converter.kotlinx)
+    implementation(libs.kotlinx.serialization.json)
     ksp(libs.dagger.compiler)
     testImplementation(libs.bundles.unit.testing)
     androidTestImplementation(libs.bundles.android.testing)
