@@ -86,6 +86,7 @@ import javax.net.ssl.TrustManager;
 
 import static com.nutomic.syncthingandroid.service.Constants.ENABLE_TEST_DATA;
 import static com.nutomic.syncthingandroid.util.Util.getLocalZonedDateTime;
+import static com.nutomic.syncthingandroid.util.Util.readableTransferRate;
 
 import kotlin.Unit;
 
@@ -193,7 +194,7 @@ public class RestApi {
     SyncthingClientHolder syncthingClientHolder;
 
     @Inject
-    SyncthingApiBridge configApiBridge;
+    SyncthingApiBridge apiBridge;
 
     public RestApi(Context context, URL url, String apiKey, OnApiAvailableListener apiListener, OnConfigChangedListener configListener) {
         ((SyncthingApp) context.getApplicationContext()).component().inject(this);
@@ -366,42 +367,35 @@ public class RestApi {
             }
         }, error -> {
         });
-        new GetRequest(mContext, mUrl, GetRequest.URI_PENDING_FOLDERS, mApiKey, null, result -> {
-            if (mNotificationHandler == null) {
-                Log.e(TAG, "ORCC: URI_PENDING_FOLDERS, mNotificationHandler == null");
-                return;
-            }
-            if (result == null) {
-                Log.e(TAG, "ORCC: URI_PENDING_FOLDERS, result == null");
-                return;
-            }
-            JsonObject jsonObject = new JsonParser().parse(result).getAsJsonObject();
-            if (jsonObject == null) {
-                Log.e(TAG, "ORCC: URI_PENDING_FOLDERS, jsonObject == null");
-                return;
-            }
-            Set<Map.Entry<String, JsonElement>> entries = jsonObject.entrySet();
-            for (Map.Entry<String, JsonElement> folderEntry : entries) {
-                final String resultFolderId = folderEntry.getKey();
-                if (resultFolderId == null) {
-                    continue;
-                }
-                JsonObject jsonObjectOfferedBy = ((JsonObject) folderEntry.getValue().getAsJsonObject()).get("offeredBy").getAsJsonObject();
-                Set<Map.Entry<String, JsonElement>> offeredByEntries = jsonObjectOfferedBy.entrySet();
-                for (Map.Entry<String, JsonElement> offeredByEntry : offeredByEntries) {
-                    final String offeredByDeviceId = offeredByEntry.getKey();
-                    if (offeredByDeviceId == null) {
-                        continue;
+
+        final var api = syncthingClientHolder.getClusterApi();
+        apiBridge.getPendingFolders(null, api,
+                (pendingFoldersDto) -> {
+                    for (var folderEntry : pendingFoldersDto.entrySet()) {
+                        String folderId = folderEntry.getKey();
+                        var offeredBy = folderEntry.getValue().getOfferedBy();
+                        for (var offerEntry : offeredBy.entrySet()) {
+                            String deviceId = offerEntry.getKey();
+                            var offer = offerEntry.getValue();
+                            Log.d(TAG, "ORCC: folderId=" + folderId + ", label='" + offer.getLabel() + "', deviceId=" + deviceId);
+                            // TODO - добавить проверку на null для deviceId, на случай гонок, избавить от Stream из не java либы
+                            Device matchingDevice = Stream.of(getDevices(false)).filter(d -> d.deviceID.equals(deviceId)).findFirst().get();
+                            Boolean isNewFolder = Stream.of(getFolders()).noneMatch(f -> f.id.equals(folderId));
+                            mNotificationHandler.showFolderShareNotification(
+                                    deviceId,
+                                    matchingDevice.getDisplayName(),
+                                    folderId,
+                                    offer.getLabel(),
+                                    offer.getReceiveEncrypted(),
+                                    offer.getRemoteEncrypted(), isNewFolder);
+                        }
                     }
-                    final PendingFolder pendingFolder = mGson.fromJson(offeredByEntry.getValue(), PendingFolder.class);
-                    Log.d(TAG, "ORCC: resultFolderId = " + resultFolderId + "('" + pendingFolder.label + "')");
-                    Device matchingDevice = Stream.of(getDevices(false)).filter(d -> d.deviceID.equals(offeredByDeviceId)).findFirst().get();
-                    Boolean isNewFolder = Stream.of(getFolders()).noneMatch(f -> f.id.equals(resultFolderId));
-                    mNotificationHandler.showFolderShareNotification(offeredByDeviceId, matchingDevice.getDisplayName(), resultFolderId, pendingFolder.label, pendingFolder.receiveEncrypted, pendingFolder.remoteEncrypted, isNewFolder);
-                }
-            }
-        }, error -> {
-        });
+                    return Unit.INSTANCE;
+                },
+                error -> {
+                    Log.e(TAG, "onReloadConfigComplete", error);
+                    return Unit.INSTANCE;
+                });
 
         // Update cached device and folder information.
         final List<Folder> tmpFolders = getFolders();
@@ -435,27 +429,27 @@ public class RestApi {
      * Precondition: {@link #mVersion} read from REST
      */
     private void updateDebugFacilitiesCache() {
-        if (!mVersion.equals(PreferenceManager.getDefaultSharedPreferences(mContext).getString(Constants.PREF_LAST_BINARY_VERSION, ""))) {
-            // First binary launch or binary upgraded case.
-            new GetRequest(mContext, mUrl, GetRequest.URI_SYSTEM_LOGLEVELS, mApiKey, null, result -> {
-                try {
-                    Set<String> facilitiesToStore = new HashSet<String>();
-                    JsonObject json = new JsonParser().parse(result).getAsJsonObject();
-                    JsonObject jsonFacilities = json.getAsJsonObject("packages");
-                    for (String facilityName : jsonFacilities.keySet()) {
-                        facilitiesToStore.add(facilityName);
-                    }
-                    PreferenceManager.getDefaultSharedPreferences(mContext).edit().putStringSet(Constants.PREF_DEBUG_FACILITIES_AVAILABLE, facilitiesToStore).apply();
+        final var lastBinaryVersion = PreferenceManager.getDefaultSharedPreferences(mContext).getString(Constants.PREF_LAST_BINARY_VERSION, "");
+        if (mVersion.equals(lastBinaryVersion)) return;
 
-                    // Store current binary version so we will only store this information again
-                    // after a binary update.
-                    PreferenceManager.getDefaultSharedPreferences(mContext).edit().putString(Constants.PREF_LAST_BINARY_VERSION, mVersion).apply();
-                } catch (Exception e) {
-                    Log.w(TAG, "updateDebugFacilitiesCache: Failed to get debug facilities. result=" + result);
+        // First binary launch or binary upgraded case.
+        new GetRequest(mContext, mUrl, GetRequest.URI_SYSTEM_LOGLEVELS, mApiKey, null, result -> {
+            try {
+                JsonObject json = JsonParser.parseString(result).getAsJsonObject();
+                JsonObject jsonFacilities = json.getAsJsonObject("packages");
+                Set<String> facilitiesToStore = new HashSet<>(jsonFacilities.keySet());
+
+                SharedPreferences.Editor editor = PreferenceManager.getDefaultSharedPreferences(mContext).edit();
+                if (!facilitiesToStore.isEmpty()) {
+                    editor.putStringSet(Constants.PREF_DEBUG_FACILITIES_AVAILABLE, facilitiesToStore);
                 }
-            }, error -> {
-            });
-        }
+                // Store current binary version so we will only store this information again after a binary update.
+                editor.putString(Constants.PREF_LAST_BINARY_VERSION, mVersion).apply();
+            } catch (Exception e) {
+                Log.w(TAG, "updateDebugFacilitiesCache: Failed to get debug facilities. result=" + result);
+            }
+        }, error -> {
+        });
     }
 
     /**
@@ -1106,19 +1100,14 @@ public class RestApi {
         LogV("getFolderStatus: Cache miss, folderId=\"" + folderId + "\". Performing query.");
         final var dbApi = syncthingClientHolder.getDbApi();
         final var configApi = syncthingClientHolder.getConfigApi();
-        configApiBridge.getFolderStatusWithConfig(
-                folderId,
-                dbApi,
-                configApi,
-                (folderStatus, folderConfig) -> {
-                    String folderStatusJson = configApiBridge.folderStatusToJson(folderStatus);
-                    mLocalCompletion.setFolderStatus(folderId, folderConfig.getPaused(), mGson.fromJson(folderStatusJson, FolderStatus.class));
-                    return Unit.INSTANCE;
-                },
-                error -> {
-                    Log.e(TAG, "", error);
-                    return Unit.INSTANCE;
-                });
+        apiBridge.getFolderStatusWithConfig(folderId, dbApi, configApi, (folderStatus, folderConfig) -> {
+            String folderStatusJson = apiBridge.folderStatusToJson(folderStatus);
+            mLocalCompletion.setFolderStatus(folderId, folderConfig.getPaused(), mGson.fromJson(folderStatusJson, FolderStatus.class));
+            return Unit.INSTANCE;
+        }, error -> {
+            Log.e(TAG, "getFolderStatus", error);
+            return Unit.INSTANCE;
+        });
 //        TODO: remove after moving to retrofit
 //        new GetRequest(mContext, mUrl, GetRequest.URI_DB_STATUS, mApiKey, ImmutableMap.of("folder", folderId), result -> {
 //            final Folder folder = getFolderByID(folderId);

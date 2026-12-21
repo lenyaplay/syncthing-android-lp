@@ -2,10 +2,13 @@ package com.nutomic.syncthingandroid.settings
 
 import android.content.ComponentName
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.IBinder
+import android.util.Log
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -16,6 +19,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.lifecycle.lifecycleScope
 import com.nutomic.syncthingandroid.SyncthingApp
 import com.nutomic.syncthingandroid.activities.SyncthingActivity
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder
+import com.nutomic.syncthingandroid.service.Constants
 import com.nutomic.syncthingandroid.service.NotificationHandler
 import com.nutomic.syncthingandroid.service.SyncthingService
 import com.nutomic.syncthingandroid.theme.ApplicationTheme
@@ -29,10 +34,30 @@ val LocalSyncthingService = staticCompositionLocalOf<SyncthingService?> { null }
 val LocalServiceUpdateTick = staticCompositionLocalOf { 0 }
 
 class SettingsActivity : SyncthingActivity() {
+    private val aboutViewModel: SettingsAboutViewModel by viewModels {
+        val appContext = applicationContext
+        val appVersion = try {
+            val packageInfo = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
+            "v${packageInfo.versionName}"
+        } catch (e: PackageManager.NameNotFoundException) {
+            Log.e(TAG, "Failed to get app version name", e)
+            null
+        }
+        SettingsAboutViewModel.factory(
+            systemApiFlow = syncthingClientHolder.systemApiFlow,
+            prefs = sharedPreferences,
+            dbDir = Constants.getIndexDbFolder(appContext),
+            appVersion = appVersion,
+        )
+    }
+
+    @Inject
+    lateinit var syncthingClientHolder: SyncthingClientHolder
 
     @Inject
     lateinit var sharedPreferences: SharedPreferences
     lateinit var prefFlow: MutableStateFlow<Preferences>
+
     @Inject
     lateinit var notificationHandler: NotificationHandler
 
@@ -62,6 +87,7 @@ class SettingsActivity : SyncthingActivity() {
                     override fun navigateTo(route: SettingsRoute) {
                         backStack.add(route)
                     }
+
                     override fun navigateBack() {
                         if (backStack.size == 1) {
                             finish()
@@ -69,6 +95,7 @@ class SettingsActivity : SyncthingActivity() {
                             backStack.removeLastOrNull()
                         }
                     }
+
                     override fun navigateUp() {
                         finish()
                     }
@@ -84,6 +111,7 @@ class SettingsActivity : SyncthingActivity() {
                 ) {
                     ProvidePreferenceLocals(flow = prefFlow) {
                         SettingsNavDisplay(
+                            aboutViewModel = { aboutViewModel },
                             backStack = backStack,
                         )
                     }
@@ -119,6 +147,8 @@ class SettingsActivity : SyncthingActivity() {
     }
 
     companion object {
-        const val EXTRA_START_DESTINATION = "com.nutomic.syncthingandroid.settings.EXTRA_START_DESTINATION"
+        private const val TAG = "SettingsActivity"
+        const val EXTRA_START_DESTINATION =
+            "com.nutomic.syncthingandroid.settings.EXTRA_START_DESTINATION"
     }
 }

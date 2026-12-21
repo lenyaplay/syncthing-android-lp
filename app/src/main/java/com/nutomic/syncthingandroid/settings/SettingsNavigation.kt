@@ -99,9 +99,9 @@ fun rememberSettingsNavBackStack(startDestination: SettingsRoute): NavBackStack<
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsNavDisplay(
+    aboutViewModel: () -> SettingsAboutViewModel,
     backStack: NavBackStack<SettingsRoute>
 ) {
     val navigator = LocalSettingsNavigator.current
@@ -119,7 +119,7 @@ fun SettingsNavDisplay(
             settingsImportExportEntry()
             settingsTroubleshootingEntry()
             settingsExperimentalEntry()
-            settingsAboutEntry()
+            settingsAboutEntry(aboutViewModel)
             licensesEntry()
         },
         transitionSpec = {
