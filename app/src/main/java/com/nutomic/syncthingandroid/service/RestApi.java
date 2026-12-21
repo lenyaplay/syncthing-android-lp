@@ -48,7 +48,6 @@ import com.nutomic.syncthingandroid.model.IgnoredFolder;
 import com.nutomic.syncthingandroid.model.LocalCompletion;
 import com.nutomic.syncthingandroid.model.Options;
 import com.nutomic.syncthingandroid.model.PendingDevice;
-import com.nutomic.syncthingandroid.model.PendingFolder;
 import com.nutomic.syncthingandroid.model.RemoteCompletion;
 import com.nutomic.syncthingandroid.model.RemoteCompletionInfo;
 import com.nutomic.syncthingandroid.model.RemoteIgnoredDevice;
@@ -86,7 +85,6 @@ import javax.net.ssl.TrustManager;
 
 import static com.nutomic.syncthingandroid.service.Constants.ENABLE_TEST_DATA;
 import static com.nutomic.syncthingandroid.util.Util.getLocalZonedDateTime;
-import static com.nutomic.syncthingandroid.util.Util.readableTransferRate;
 
 import kotlin.Unit;
 
@@ -129,8 +127,6 @@ public class RestApi {
     private final Context mContext;
     private URL mUrl;
     private final String mApiKey;
-
-    private String mVersion;
     private Config mConfig;
 
     /**
@@ -245,8 +241,8 @@ public class RestApi {
         }
         new GetRequest(mContext, mUrl, GetRequest.URI_VERSION, mApiKey, null, result -> {
             JsonObject json = new JsonParser().parse(result).getAsJsonObject();
-            mVersion = json.get("version").getAsString();
-            updateDebugFacilitiesCache();
+            final var mVersion = json.get("version").getAsString();
+            updateDebugFacilitiesCache(mVersion);
             synchronized (mAsyncQueryCompleteLock) {
                 asyncQueryVersionComplete = true;
                 checkReadConfigFromRestApiCompleted();
@@ -273,7 +269,7 @@ public class RestApi {
 
     private void checkReadConfigFromRestApiCompleted() {
         if (asyncQueryVersionComplete && asyncQueryConfigComplete && asyncQuerySystemStatusComplete) {
-            LogV("Reading config from REST completed. Syncthing version is " + mVersion);
+            LogV("Reading config from REST completed.");
             // Tell SyncthingService it can transition to State.ACTIVE.
             mOnApiAvailableListener.onApiAvailable();
 
@@ -428,7 +424,7 @@ public class RestApi {
      * considered as a version change.
      * Precondition: {@link #mVersion} read from REST
      */
-    private void updateDebugFacilitiesCache() {
+    private void updateDebugFacilitiesCache(String mVersion) {
         final var lastBinaryVersion = PreferenceManager.getDefaultSharedPreferences(mContext).getString(Constants.PREF_LAST_BINARY_VERSION, "");
         if (mVersion.equals(lastBinaryVersion)) return;
 
@@ -610,13 +606,6 @@ public class RestApi {
         executorService.shutdownNow();
         Util.killProcess("find");
         new PostRequest(mContext, mUrl, PostRequest.URI_SYSTEM_SHUTDOWN, mApiKey, null, null, null);
-    }
-
-    /**
-     * Returns the version name, or a (text) error message on failure.
-     */
-    public String getVersion() {
-        return mVersion;
     }
 
     public List<Folder> getFolders() {
