@@ -1,6 +1,5 @@
 package com.nutomic.syncthingandroid.http.retrofit.data.remote
 
-import androidx.core.util.Consumer
 import com.nutomic.syncthingandroid.ApplicationScope
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderStatusDto
@@ -16,14 +15,14 @@ import javax.inject.Singleton
 import kotlin.coroutines.cancellation.CancellationException
 
 @Singleton
-class SyncthingApiBridge @Inject constructor(@ApplicationScope private val scope: CoroutineScope) {
+class SyncthingApiBridge @Inject constructor(@ApplicationScope private val appScope: CoroutineScope) {
     fun getFolderStatus(
         folderId: String,
         dbApi: SyncthingDbApi,
         onSuccess: (FolderStatusDto) -> Unit,
         onError: (Exception) -> Unit
     ): Unit {
-        scope.launch {
+        appScope.launch {
             try {
                 withContext(Dispatchers.Main) {
                     onSuccess(dbApi.getFolderStatus(folderId))
@@ -44,7 +43,7 @@ class SyncthingApiBridge @Inject constructor(@ApplicationScope private val scope
         onSuccess: (FolderConfigDto) -> Unit,
         onError: (Exception) -> Unit,
     ): Unit {
-        scope.launch {
+        appScope.launch {
             try {
                 withContext(Dispatchers.Main) {
                     onSuccess(dbApi.getFolder(folderId))
@@ -66,7 +65,7 @@ class SyncthingApiBridge @Inject constructor(@ApplicationScope private val scope
         onSuccess: (FolderStatusDto, FolderConfigDto) -> Unit,
         onError: (Exception) -> Unit
     ) {
-        scope.launch {
+        appScope.launch {
             try {
                 val statusDeferred = async { dbApi.getFolderStatus(folderId) }
                 val configDeferred = async { configApi.getFolder(folderId) }
@@ -91,7 +90,7 @@ class SyncthingApiBridge @Inject constructor(@ApplicationScope private val scope
         onSuccess: (PendingFoldersDto) -> Unit,
         onError: (Exception) -> Unit
     ) {
-        scope.launch {
+        appScope.launch {
             try {
                 withContext(Dispatchers.Main) {
                     onSuccess(clusterApi.getPendingFolders(deviceId))
