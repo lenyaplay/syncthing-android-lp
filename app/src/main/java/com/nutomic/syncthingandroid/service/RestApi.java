@@ -54,6 +54,7 @@ import com.nutomic.syncthingandroid.model.RemoteIgnoredDevice;
 import com.nutomic.syncthingandroid.model.SharedWithDevice;
 import com.nutomic.syncthingandroid.model.SystemStatus;
 import com.nutomic.syncthingandroid.model.SystemVersion;
+import com.nutomic.syncthingandroid.util.ConflictFilesFinder;
 import com.nutomic.syncthingandroid.util.FileUtils;
 import com.nutomic.syncthingandroid.util.Util;
 
@@ -191,6 +192,9 @@ public class RestApi {
 
     @Inject
     SyncthingApiBridge apiBridge;
+
+    @Inject
+    ConflictFilesFinder conflictFilesFinder;
 
     public RestApi(Context context, URL url, String apiKey, OnApiAvailableListener apiListener, OnConfigChangedListener configListener) {
         ((SyncthingApp) context.getApplicationContext()).component().inject(this);
@@ -604,7 +608,7 @@ public class RestApi {
     public void shutdown() {
         hasShutdown = true;
         executorService.shutdownNow();
-        Util.killProcess("find");
+        conflictFilesFinder.close();
         new PostRequest(mContext, mUrl, PostRequest.URI_SYSTEM_SHUTDOWN, mApiKey, null, null, null);
     }
 
@@ -1190,12 +1194,12 @@ public class RestApi {
          * Plan finisher workloads that need to run after folder completion.
          * They will be offloaded to a separate thread later.
          **/
-        Boolean planGetSyncConflictFiles = false;
-        Boolean planOnFolderSyncCompleted = false;
+        boolean planGetSyncConflictFiles = false;
+        boolean planOnFolderSyncCompleted = false;
 
         final Map.Entry<FolderStatus, CachedFolderStatus> cacheEntry = mLocalCompletion.getFolderStatus(folderId);
         final FolderStatus folderStatus = cacheEntry.getKey();
-        final Boolean folderIsSyncing = folderStatus.state.contains("sync");
+        final boolean folderIsSyncing = folderStatus.state.contains("sync");
         if (remoteCompletionInfo.completion == 100) {
             if (!folderIsSyncing) {
                 final CachedFolderStatus cachedFolderStatus = cacheEntry.getValue();
@@ -1218,31 +1222,26 @@ public class RestApi {
         }
 
         // Execute planned workloads.
-        final Boolean finalPlanGetSyncConflictFiles = planGetSyncConflictFiles;
-        final Boolean finalPlanOnFolderSyncCompleted = planOnFolderSyncCompleted;
         if (hasShutdown || executorService.isShutdown()) {
             // We are on the way to shutdown SynchtingNative.
             return;
         }
-        if (!finalPlanGetSyncConflictFiles && !finalPlanOnFolderSyncCompleted) {
-            // No work to do.
-            return;
+
+        if (planGetSyncConflictFiles) {
+            conflictFilesFinder.findAsync(folder, (conflictFiles) -> {
+                mLocalCompletion.setDiscoveredConflictFiles(folderId, conflictFiles.toArray(new String[0]));
+                return Unit.INSTANCE;
+            });
         }
 
-        executorService.execute(() -> {
-            if (hasShutdown) {
-                return;
-            }
-
-            if (finalPlanGetSyncConflictFiles) {
-                // Check for ".sync-conflict-YYYYMMDD-HHMMSS-DEVICEI*" files.
-                mLocalCompletion.setDiscoveredConflictFiles(folderId, Util.getSyncConflictFiles(folder.path));
-            }
-
-            if (finalPlanOnFolderSyncCompleted) {
+        if (planOnFolderSyncCompleted) {
+            executorService.execute(() -> {
+                if (hasShutdown) {
+                    return;
+                }
                 onFolderSyncCompleted(folder, folderStatus.state, deviceId);
-            }
-        });
+            });
+        }
     }
 
     public void onFolderSyncCompleted(final Folder folder, final String folderState, final String deviceId) {
@@ -1250,7 +1249,7 @@ public class RestApi {
 
         // Run folder script set if enabled by user pref.
         SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(mContext);
-        Boolean folderRunScriptEnabled = sharedPreferences.getBoolean(Constants.DYN_PREF_OBJECT_FOLDER_RUN_SCRIPT(folder.id), false);
+        boolean folderRunScriptEnabled = sharedPreferences.getBoolean(Constants.DYN_PREF_OBJECT_FOLDER_RUN_SCRIPT(folder.id), false);
         if (folderRunScriptEnabled) {
             Util.runScriptSet(folder.path + "/" + Constants.FILENAME_STFOLDER, new String[]{"sync_complete"});
         }
