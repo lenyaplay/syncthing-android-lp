@@ -3,7 +3,6 @@ package com.nutomic.syncthingandroid.activities.folderactivity
 
 import android.content.SharedPreferences
 import android.net.Uri
-import android.text.TextUtils
 import android.util.Log
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
@@ -13,9 +12,12 @@ import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.nutomic.syncthingandroid.R
 import com.nutomic.syncthingandroid.model.Folder
 import com.nutomic.syncthingandroid.service.Constants
@@ -25,16 +27,17 @@ import com.nutomic.syncthingandroid.util.FileUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileWriter
-
 import kotlin.random.Random
 
 private const val FOLDER_ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -53,8 +56,13 @@ data class FolderUiState(
     private val label: String = ""
 )
 
+sealed interface FolderUiEffect {
+    data class ShowToast(val resId: Int, val length: Int = Toast.LENGTH_LONG) : FolderUiEffect
+    data object SendSyncTrigger : FolderUiEffect
+    data class Finish(val resultCode: Int) : FolderUiEffect
+}
+
 class FolderViewModel(
-    private val showToast: (resId: Int, length: Int) -> Unit,
     private val sharedPreferences: SharedPreferences,
     private val fromTreeUri: (treeUri: Uri) -> DocumentFile?,
     private val safCreateFile: (parentFolder: DocumentFile, fileNameAndExtension: String, content: String) -> Unit,
@@ -70,6 +78,9 @@ class FolderViewModel(
     var isSaving = false
     private val _showSavingOverlay = MutableStateFlow(false)
     val showSavingOverlay: StateFlow<Boolean> = _showSavingOverlay.asStateFlow()
+
+    private val _effects = Channel<FolderUiEffect>(Channel.BUFFERED)
+    val effects: Flow<FolderUiEffect> = _effects.receiveAsFlow()
     private val _uiState = MutableStateFlow(FolderUiState())
     val uiState = _uiState.asStateFlow()
 
@@ -78,6 +89,11 @@ class FolderViewModel(
     fun labelChanged(label: String) {
         _uiState.update { it.copy(label = label) }
     }
+
+    private fun emitEffect(effect: FolderUiEffect) {
+        _effects.trySend(effect)
+    }
+
 
     @JvmOverloads
     fun initFolder(
@@ -107,9 +123,6 @@ class FolderViewModel(
 
     fun save(
         runScriptEnabled: Boolean,
-        getFolderUri: () -> Uri?,
-        sendSyncIntent: () -> Unit,
-        finishWithResult: (resultCode: Int) -> Unit,
         customSyncConditionsEnabled: Boolean,
         getIgnoreList: () -> List<String>,
         restApi: RestApi?,
@@ -117,16 +130,16 @@ class FolderViewModel(
     ) {
         if (isSaving) return
         // Validate fields.
-        if (TextUtils.isEmpty(folder.id)) {
-            showToast(R.string.folder_id_required, Toast.LENGTH_LONG)
+        if (folder.id.isNullOrEmpty()) {
+            emitEffect(FolderUiEffect.ShowToast(R.string.folder_id_required))
             return
         }
-        if (TextUtils.isEmpty(folder.label)) {
-            showToast(R.string.folder_label_required, Toast.LENGTH_LONG)
+        if (folder.label.isNullOrEmpty()) {
+            emitEffect(FolderUiEffect.ShowToast(R.string.folder_label_required))
             return
         }
-        if (TextUtils.isEmpty(folder.path)) {
-            showToast(R.string.folder_path_required, Toast.LENGTH_LONG)
+        if (folder.path.isNullOrEmpty()) {
+            emitEffect(FolderUiEffect.ShowToast(R.string.folder_path_required))
             return
         }
         setSavingState(true)
@@ -141,11 +154,11 @@ class FolderViewModel(
             Log.v(TAG, "onSave: Adding folder with ID = '" + folder.id + "'")
             viewModelScope.launch {
                 try {
-                    preCreateFolderStruct(getFolderUri(), folder.path)
+                    preCreateFolderStruct(folderUri, folder.path)
                     configRouter.addFolderSuspend(restApi, folder)
 
-                    sendSyncIntent()
-                    finishWithResult(AppCompatActivity.RESULT_OK)
+                    emitEffect(FolderUiEffect.SendSyncTrigger)
+                    emitEffect(FolderUiEffect.Finish(AppCompatActivity.RESULT_OK))
                 } finally {
                     setSavingState(false)
                 }
@@ -156,7 +169,7 @@ class FolderViewModel(
         // Edit mode.
         if (!hasUnsavedChanges) {
             // We've got nothing to save.
-            finishWithResult(AppCompatActivity.RESULT_CANCELED)
+            emitEffect(FolderUiEffect.Finish(AppCompatActivity.RESULT_CANCELED))
             return
         }
 
@@ -176,7 +189,7 @@ class FolderViewModel(
 
         // Update folder using RestApi or ConfigXml
         configRouter.updateFolder(restApi, folder)
-        finishWithResult(AppCompatActivity.RESULT_OK)
+        emitEffect(FolderUiEffect.Finish(AppCompatActivity.RESULT_OK))
     }
 
     fun setSavingState(isSaving: Boolean) {
@@ -268,8 +281,19 @@ class FolderViewModel(
         }
     }
 
-    fun onDestroy() {
-        viewModelScope.cancel()
+    fun observeEffects(
+        owner: LifecycleOwner,
+        onEffect: Consumer<FolderUiEffect>,
+    ) {
+        owner.lifecycleScope.launch {
+            owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                withContext(Dispatchers.Main.immediate) {
+                    effects.collect { effect ->
+                        onEffect.accept(effect)
+                    }
+                }
+            }
+        }
     }
 
     suspend fun ConfigRouter.addFolderSuspend(
@@ -278,6 +302,32 @@ class FolderViewModel(
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ) = withContext(ioDispatcher) {
         addFolder(restApi, folder)
+    }
+
+    companion object {
+        @JvmStatic
+        fun factory(
+            sharedPreferences: SharedPreferences,
+            isCreateMode: Boolean,
+        ): ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                val app =
+                    checkNotNull(this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY])
+                FolderViewModel(
+                    sharedPreferences = sharedPreferences,
+                    fromTreeUri = { treeUri -> DocumentFile.fromTreeUri(app, treeUri) },
+                    safCreateFile = { parent, name, content ->
+                        FileUtils.safCreateFile(app, parent, name, content)
+                    },
+                    isCreateMode = isCreateMode,
+                    hasUnsavedChanges = false,
+                    hasIgnoreListChanges = false,
+                    folderUri = null,
+                    canWriteToPath = false,
+                    isExpertModeEnabled = false,
+                )
+            }
+        }
     }
 }
 
