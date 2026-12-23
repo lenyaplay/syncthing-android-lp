@@ -75,7 +75,7 @@ public class RunConditionMonitor {
     }
 
     private class SyncConditionResult {
-        public Boolean conditionMet = false;
+        public boolean conditionMet = false;
         public String explanation = "";
 
         SyncConditionResult(Boolean conditionMet) {
@@ -682,7 +682,7 @@ public class RunConditionMonitor {
      * Check if an object's individual sync conditions are met.
      * Precondition: Object must own pref "...CustomSyncConditionsEnabled == true".
      */
-    public Boolean checkObjectSyncConditions(String objectPrefixAndId) {
+    public boolean checkObjectSyncConditions(String objectPrefixAndId) {
         // Sync on specific power source?
         SyncConditionResult scr = checkConditionSyncOnPowerSource(Constants.DYN_PREF_OBJECT_SYNC_ON_POWER_SOURCE(objectPrefixAndId));
         if (!scr.conditionMet) {

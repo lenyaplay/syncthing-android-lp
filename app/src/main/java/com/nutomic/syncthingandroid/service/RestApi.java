@@ -595,7 +595,7 @@ public class RestApi {
         synchronized (mConfigLock) {
             jsonConfig = mGson.toJson(mConfig);
         }
-        // LogVMultipleLines("sendConfig: config=" + jsonToPrettyFormat(jsonConfig));
+        LogVMultipleLines("sendConfig: config=" + jsonToPrettyFormat(jsonConfig));
         new PostRequest(mContext, mUrl, PostRequest.URI_SYSTEM_CONFIG, mApiKey, null, jsonConfig, listener);
         mUrl = getWebGuiUrl();
         mOnConfigChangedListener.onConfigChanged();
@@ -1376,7 +1376,7 @@ public class RestApi {
     public void applyCustomRunConditions(RunConditionMonitor runConditionMonitor) {
         SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(mContext);
         synchronized (mConfigLock) {
-            Boolean configChanged = false;
+            boolean configChanged = false;
 
             // Check if the config has been loaded.
             if (mConfig == null) {
@@ -1388,11 +1388,11 @@ public class RestApi {
             if (mConfig.folders != null) {
                 for (Folder folder : mConfig.folders) {
                     // LogV("applyCustomRunConditions: Processing config of folder(" + folder.label + ")");
-                    Boolean folderCustomSyncConditionsEnabled = sharedPreferences.getBoolean(Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id), false);
+                    boolean folderCustomSyncConditionsEnabled = sharedPreferences.getBoolean(Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id), false);
                     if (folderCustomSyncConditionsEnabled) {
-                        Boolean syncConditionsMet = runConditionMonitor.checkObjectSyncConditions(Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id);
+                        boolean syncConditionsMet = runConditionMonitor.checkObjectSyncConditions(Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id);
                         LogV("applyCustomRunConditions: f(" + folder.label + ")=" + (syncConditionsMet ? "1" : "0"));
-                        if (folder.paused != !syncConditionsMet) {
+                        if (folder.paused == syncConditionsMet) {
                             folder.paused = !syncConditionsMet;
                             Log.d(TAG, "applyCustomRunConditions: f(" + folder.label + ")=" + (syncConditionsMet ? ">1" : ">0"));
                             configChanged = true;
@@ -1408,11 +1408,11 @@ public class RestApi {
             if (mConfig.devices != null) {
                 for (Device device : mConfig.devices) {
                     // LogV("applyCustomRunConditions: Processing config of device(" + device.name + ")");
-                    Boolean deviceCustomSyncConditionsEnabled = sharedPreferences.getBoolean(Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(Constants.PREF_OBJECT_PREFIX_DEVICE + device.deviceID), false);
+                    boolean deviceCustomSyncConditionsEnabled = sharedPreferences.getBoolean(Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(Constants.PREF_OBJECT_PREFIX_DEVICE + device.deviceID), false);
                     if (deviceCustomSyncConditionsEnabled) {
-                        Boolean syncConditionsMet = runConditionMonitor.checkObjectSyncConditions(Constants.PREF_OBJECT_PREFIX_DEVICE + device.deviceID);
+                        boolean syncConditionsMet = runConditionMonitor.checkObjectSyncConditions(Constants.PREF_OBJECT_PREFIX_DEVICE + device.deviceID);
                         LogV("applyCustomRunConditions: d(" + device.name + ")=" + (syncConditionsMet ? "1" : "0"));
-                        if (device.paused != !syncConditionsMet) {
+                        if (device.paused == syncConditionsMet) {
                             device.paused = !syncConditionsMet;
                             Log.d(TAG, "applyCustomRunConditions: d(" + device.name + ")=" + (syncConditionsMet ? ">1" : ">0"));
                             configChanged = true;
