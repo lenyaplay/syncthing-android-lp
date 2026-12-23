@@ -39,6 +39,7 @@ import com.google.gson.Gson;
 import com.nutomic.syncthingandroid.R;
 import com.nutomic.syncthingandroid.SyncthingApp;
 import com.nutomic.syncthingandroid.activities.folderactivity.FolderUiEffect;
+import com.nutomic.syncthingandroid.activities.folderactivity.FolderUiState;
 import com.nutomic.syncthingandroid.activities.folderactivity.FolderViewModel;
 import com.nutomic.syncthingandroid.model.Device;
 import com.nutomic.syncthingandroid.model.Folder;
@@ -70,6 +71,8 @@ import static androidx.core.view.MarginLayoutParamsCompat.setMarginStart;
 
 import static com.nutomic.syncthingandroid.service.RunConditionMonitor.ACTION_SYNC_TRIGGER_FIRED;
 import static com.nutomic.syncthingandroid.service.RunConditionMonitor.EXTRA_BEGIN_ACTIVE_TIME_WINDOW;
+
+import org.jetbrains.annotations.NotNull;
 
 /**
  * Shows folder details and allows changing them.
@@ -118,10 +121,6 @@ public class FolderActivity extends SyncthingActivity {
         return viewModel.getCanWriteToPath();
     }
 
-    public void setCanWriteToPath(Boolean mCanWriteToPath) {
-        viewModel.setCanWriteToPath(mCanWriteToPath);
-    }
-
     private EditText mLabelView;
     private EditText mIdView;
     private TextView mPathView;
@@ -148,16 +147,14 @@ public class FolderActivity extends SyncthingActivity {
     private TextView mEditIgnoreListTitle;
     private EditText mEditIgnoreListContent;
     private View mSavingOverlay;
+    private View editIgnoresContainerView;
 
+    private View mCustomSyncConditionsContainer;
     @Inject
     SharedPreferences mPreferences;
 
     public boolean isExpertModeEnabled() {
         return viewModel.isExpertModeEnabled();
-    }
-
-    public void setExpertModeEnabled(boolean expertModeEnabled) {
-        viewModel.setExpertModeEnabled(expertModeEnabled);
     }
 
     public boolean isCreateMode() {
@@ -199,13 +196,36 @@ public class FolderActivity extends SyncthingActivity {
         }
     };
 
-    private final TextWatcher mTextWatcher = new TextWatcherAdapter() {
+    private static void setTextSilent(EditText view, TextWatcher watcher, String text) {
+        String safeText = text != null ? text : "";
+        if (!view.getText().toString().equals(safeText)) {
+            view.removeTextChangedListener(watcher);
+            view.setText(safeText);
+            view.setSelection(safeText.length());
+            view.addTextChangedListener(watcher);
+        }
+    }
+
+    private final TextWatcher mLabelTextWatcher = new TextWatcherAdapter() {
+        @Override
+        public void afterTextChanged(Editable s) {
+            final var newLabel = mLabelView.getText().toString();
+            viewModel.onLabelChanged(newLabel);
+        }
+    };
+
+    private final TextWatcher mIdTextWatcher = new TextWatcherAdapter() {
+        @Override
+        public void afterTextChanged(Editable s) {
+            final var newId = mIdView.getText().toString();
+            viewModel.onIdChanged(newId);
+        }
+    };
+
+    private final TextWatcher mEncryptPassViewWatcher = new TextWatcherAdapter() {
         @Override
         public void afterTextChanged(Editable s) {
             final var mFolder = getFolder();
-            mFolder.label = mLabelView.getText().toString().trim();
-            mFolder.id = mIdView.getText().toString();
-
             // Loop through devices the folder is shared to and update encryptionPassword property.
             for (int i = 0; i < mDevicesContainer.getChildCount(); i++) {
                 if (mDevicesContainer.getChildAt(i) instanceof TextView) {
@@ -224,10 +244,6 @@ public class FolderActivity extends SyncthingActivity {
                     }
                 }
             }
-
-            // mPathView must not be handled here as it's handled by {@link onActivityResult}
-            // mEditIgnoreListContent must not be handled here as it's written back when the dialog ends.
-            setUnsavedChanges(true);
         }
     };
 
@@ -321,10 +337,12 @@ public class FolderActivity extends SyncthingActivity {
 
         setTitle(isCreateMode() ? R.string.create_folder : R.string.edit_folder);
 
-        setExpertModeEnabled(mPreferences.getBoolean(Constants.PREF_EXPERT_MODE, false));
-
         mLabelView = findViewById(R.id.label);
         mIdView = findViewById(R.id.id);
+
+        mLabelView.addTextChangedListener(mLabelTextWatcher);
+        mIdView.addTextChangedListener(mIdTextWatcher);
+
         mPathView = findViewById(R.id.directoryTextView);
         mSelectAdvancedDirectory = findViewById(R.id.selectAdvancedDirectory);
         mAccessExplanationView = findViewById(R.id.accessExplanationView);
@@ -349,18 +367,20 @@ public class FolderActivity extends SyncthingActivity {
         mEditIgnoreListTitle = findViewById(R.id.edit_ignore_list_title);
         mEditIgnoreListContent = findViewById(R.id.edit_ignore_list_content);
         mSavingOverlay = findViewById(R.id.savingOverlay);
+        editIgnoresContainerView = findViewById(R.id.editIgnoresContainer);
+        mCustomSyncConditionsContainer = findViewById(R.id.customSyncConditionsContainer);
         viewModel.observeSavingOverlay(this, isSaving -> {
             if (mSavingOverlay == null) return;
             mSavingOverlay.setVisibility(isSaving ? View.VISIBLE : View.GONE);
             invalidateOptionsMenu();
         });
 
+        viewModel.observeUiState(this, this::render);
+
         if (mSavingOverlay != null && mSavingOverlay.getBackground() != null) {
             mSavingOverlay.getBackground().mutate().setAlpha(210);
         }
 
-        // Android 11 disallows selecting the "Downloads" and the emulated storage root directory.
-        mSelectAdvancedDirectory.setVisibility((Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) ? View.VISIBLE : View.GONE);
         mSelectAdvancedDirectory.setOnClickListener(view -> onSelectAdvancedDirectoryClick());
 
         mPathView.setOnClickListener(view -> onPathViewClick());
@@ -421,27 +441,48 @@ public class FolderActivity extends SyncthingActivity {
         if (isCreateMode()) {
             mEditIgnoreListTitle.setEnabled(false);
             mEditIgnoreListContent.setEnabled(false);
-        } else {
-            // Edit mode.
-            mIdView.setFocusable(false);
-            mIdView.setEnabled(false);
-            mPathView.setFocusable(false);
-            mPathView.setEnabled(false);
-            mSelectAdvancedDirectory.setVisibility(View.GONE);
         }
         folderTypeContainer.setEnabled(!getFolder().type.equals(Constants.FOLDER_TYPE_RECEIVE_ENCRYPTED));
         checkWriteAndUpdateUI();
         updateViewsAndSetListeners();
-
-        // Show expert options conditionally.
-        mIgnoreDeleteContainer.setVisibility(isExpertModeEnabled() ? View.VISIBLE : View.GONE);
-        mRunScriptContainer.setVisibility(isExpertModeEnabled() ? View.VISIBLE : View.GONE);
 
         // Open keyboard on label view in edit mode.
         mLabelView.requestFocus();
 
         // Register OnBackPressedCallback
         getOnBackPressedDispatcher().addCallback(this, mBackPressedCallback);
+    }
+
+
+    private void render(@NotNull FolderUiState state) {
+        setTextSilent(mLabelView, mLabelTextWatcher, state.getLabel());
+        setTextSilent(mIdView, mIdTextWatcher, state.getId());
+
+        boolean idEditable = state.isIdEditable();
+        // Add how work explanation
+        if (mIdView.isEnabled() != idEditable) {
+            mIdView.setEnabled(idEditable);
+            mIdView.setFocusable(idEditable);
+            mIdView.setFocusableInTouchMode(idEditable);
+        }
+
+        boolean pathEditable = state.isPathEditable();
+        if (mPathView.isEnabled() != pathEditable) {
+            mPathView.setFocusable(pathEditable);
+            mPathView.setEnabled(pathEditable);
+        }
+        // Android 11 disallows selecting the "Downloads" and the emulated storage root directory.
+        final var selectAdvancedDirectoryVisibility = state.isPathEditable() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ? View.VISIBLE : View.GONE;
+        mSelectAdvancedDirectory.setVisibility(selectAdvancedDirectoryVisibility);
+
+        // Show expert options conditionally.
+        mIgnoreDeleteContainer.setVisibility(state.isExpertOptionsVisible() ? View.VISIBLE : View.GONE);
+        mRunScriptContainer.setVisibility(state.isExpertOptionsVisible() ? View.VISIBLE : View.GONE);
+
+        mCustomSyncConditionsContainer.setVisibility(state.isCustomSyncConditionsVisible() ? View.VISIBLE : View.GONE);
+        mCustomSyncConditionsSwitch.setEnabled(state.isCustomSyncConditionsVisible());
+
+        editIgnoresContainerView.setVisibility(state.isIgnoreListVisible() ? View.VISIBLE : View.GONE);
     }
 
     private void restoreDialogStates(Bundle savedInstanceState) {
@@ -567,8 +608,8 @@ public class FolderActivity extends SyncthingActivity {
         if (syncthingService != null) {
             syncthingService.getNotificationHandler().cancelConsentNotification(getIntent().getIntExtra(EXTRA_NOTIFICATION_ID, 0));
         }
-        mLabelView.removeTextChangedListener(mTextWatcher);
-        mIdView.removeTextChangedListener(mTextWatcher);
+        mLabelView.removeTextChangedListener(mLabelTextWatcher);
+        mIdView.removeTextChangedListener(mIdTextWatcher);
         mEditIgnoreListContent.removeTextChangedListener(mIgnoreListContentTextWatcher);
     }
 
@@ -610,8 +651,7 @@ public class FolderActivity extends SyncthingActivity {
 
     private void updateViewsAndSetListeners() {
         final var folder = getFolder();
-        mLabelView.removeTextChangedListener(mTextWatcher);
-        mIdView.removeTextChangedListener(mTextWatcher);
+
         mFolderFileWatcher.setOnCheckedChangeListener(null);
         mFolderPaused.setOnCheckedChangeListener(null);
         mCustomSyncConditionsSwitch.setOnCheckedChangeListener(null);
@@ -619,8 +659,6 @@ public class FolderActivity extends SyncthingActivity {
         mRunScriptSwitch.setOnCheckedChangeListener(null);
 
         // Update views
-        mLabelView.setText(folder.label);
-        mIdView.setText(folder.id);
         updateFolderTypeDescription();
         updatePullOrderDescription();
         updateVersioningDescription();
@@ -628,16 +666,13 @@ public class FolderActivity extends SyncthingActivity {
         mFolderPaused.setChecked(folder.paused);
         mIgnoreDelete.setChecked(folder.ignoreDelete);
         mRunScriptSwitch.setChecked(mPreferences.getBoolean(Constants.DYN_PREF_OBJECT_FOLDER_RUN_SCRIPT(folder.id), false));
-        findViewById(R.id.editIgnoresContainer).setVisibility(isCreateMode() ? View.GONE : View.VISIBLE);
 
         // Update views - custom sync conditions.
-        mCustomSyncConditionsSwitch.setChecked(false);
-        if (isCreateMode()) {
-            findViewById(R.id.customSyncConditionsContainer).setVisibility(View.GONE);
-        } else {
-            mCustomSyncConditionsSwitch.setChecked(mPreferences.getBoolean(Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id), false));
-        }
-        mCustomSyncConditionsSwitch.setEnabled(!isCreateMode());
+        boolean customSyncEnabled = !isCreateMode() && mPreferences.getBoolean(
+                Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id),
+                false
+        );
+        mCustomSyncConditionsSwitch.setChecked(customSyncEnabled);
         mCustomSyncConditionsDescription.setEnabled(mCustomSyncConditionsSwitch.isChecked());
         mCustomSyncConditionsDialog.setFocusable(mCustomSyncConditionsSwitch.isChecked());
         mCustomSyncConditionsDialog.setEnabled(mCustomSyncConditionsSwitch.isChecked());
@@ -655,8 +690,6 @@ public class FolderActivity extends SyncthingActivity {
         }
 
         // Keep state updated
-        mLabelView.addTextChangedListener(mTextWatcher);
-        mIdView.addTextChangedListener(mTextWatcher);
         mFolderFileWatcher.setOnCheckedChangeListener(mCheckedListener);
         mFolderPaused.setOnCheckedChangeListener(mCheckedListener);
         mCustomSyncConditionsSwitch.setOnCheckedChangeListener(mCheckedListener);
@@ -786,7 +819,7 @@ public class FolderActivity extends SyncthingActivity {
          * Access level readonly: folder can only be configured "sendonly".
          * Access level readwrite: folder can be configured "sendonly" or "sendreceive".
          */
-        setCanWriteToPath(Util.nativeBinaryCanWriteToPath(FolderActivity.this, folder.path));
+        viewModel.onCanWriteToPathChanged(Util.nativeBinaryCanWriteToPath(FolderActivity.this, folder.path));
         if (canWriteToPath()) {
             mAccessExplanationView.setText(R.string.folder_path_readwrite);
             mFolderTypeView.setEnabled(true);
@@ -849,13 +882,13 @@ public class FolderActivity extends SyncthingActivity {
         switchView.setOnCheckedChangeListener(mCheckedListener);
 
         EditText encryptPassView = (EditText) deviceView.getChildAt(1);
-        encryptPassView.removeTextChangedListener(mTextWatcher);
+        encryptPassView.removeTextChangedListener(mEncryptPassViewWatcher);
         if (folder.getDevice(device.deviceID) != null) {
             encryptPassView.setText(folder.getDevice(device.deviceID).encryptionPassword);
         } else {
             encryptPassView.setVisibility(View.GONE);
         }
-        encryptPassView.addTextChangedListener(mTextWatcher);
+        encryptPassView.addTextChangedListener(mEncryptPassViewWatcher);
     }
 
     private void onSave() {

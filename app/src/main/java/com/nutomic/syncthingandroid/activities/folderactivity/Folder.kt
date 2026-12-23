@@ -52,9 +52,6 @@ fun generateRandomFolderId(random: Random = Random.Default): String = buildStrin
 
 private const val TAG = "FolderViewModel"
 
-data class FolderUiState(
-    private val label: String = ""
-)
 
 sealed interface FolderUiEffect {
     data class ShowToast(val resId: Int, val length: Int = Toast.LENGTH_LONG) : FolderUiEffect
@@ -62,38 +59,109 @@ sealed interface FolderUiEffect {
     data class Finish(val resultCode: Int) : FolderUiEffect
 }
 
+data class FolderUiState(
+    val label: String = "",
+    val id: String = "",
+    val isCreateMode: Boolean = false,
+    val isExpertMode: Boolean = false,
+    val canWriteToPath: Boolean = false, // Indicates the result of the write test to mFolder.path on dialog init or after a path change.
+) {
+    val isIdEditable: Boolean get() = isCreateMode
+    val isPathEditable: Boolean get() = isCreateMode
+    val isExpertOptionsVisible: Boolean get() = isExpertMode
+    val isIgnoreListVisible: Boolean get() = !isCreateMode
+    val isCustomSyncConditionsVisible: Boolean get() = !isCreateMode
+}
+
 class FolderViewModel(
     private val sharedPreferences: SharedPreferences,
     private val fromTreeUri: (treeUri: Uri) -> DocumentFile?,
     private val safCreateFile: (parentFolder: DocumentFile, fileNameAndExtension: String, content: String) -> Unit,
-    var isCreateMode: Boolean,
+    initialCreateMode: Boolean,
     var hasUnsavedChanges: Boolean,
     var hasIgnoreListChanges: Boolean,
     // Contains SAF readwrite access URI on API level >= Build.VERSION_CODES.LOLLIPOP (21)
     var folderUri: Uri?,
-    // Indicates the result of the write test to mFolder.path on dialog init or after a path change.
-    var canWriteToPath: Boolean,
-    var isExpertModeEnabled: Boolean,
 ) : ViewModel() {
-    var isSaving = false
-    private val _showSavingOverlay = MutableStateFlow(false)
-    val showSavingOverlay: StateFlow<Boolean> = _showSavingOverlay.asStateFlow()
-
+    private val _isSavingFlow = MutableStateFlow(false)
+    val savingFlow: StateFlow<Boolean> = _isSavingFlow.asStateFlow()
+    val isSaving: Boolean
+        get() = _isSavingFlow.value
     private val _effects = Channel<FolderUiEffect>(Channel.BUFFERED)
     val effects: Flow<FolderUiEffect> = _effects.receiveAsFlow()
-    private val _uiState = MutableStateFlow(FolderUiState())
-    val uiState = _uiState.asStateFlow()
+    private val _uiState = MutableStateFlow(
+        FolderUiState(
+            isCreateMode = initialCreateMode,
+            isExpertMode = sharedPreferences.getBoolean(Constants.PREF_EXPERT_MODE, false),
+        )
+    )
+    val uiState: StateFlow<FolderUiState> = _uiState.asStateFlow()
 
-    var folder = Folder()
+    // For java
+    val isCreateMode: Boolean get() = _uiState.value.isCreateMode
+    val isExpertModeEnabled: Boolean get() = _uiState.value.isExpertMode
+    val canWriteToPath: Boolean get() = _uiState.value.canWriteToPath
 
-    fun labelChanged(label: String) {
-        _uiState.update { it.copy(label = label) }
+    fun onCanWriteToPathChanged(canWrite: Boolean) {
+        if (_uiState.value.canWriteToPath == canWrite) return
+        _uiState.update { it.copy(canWriteToPath = canWrite) }
+    }
+
+    var folder: Folder = Folder()
+        set(value) {
+            field = value
+            _uiState.update {
+                it.copy(
+                    label = value.label.orEmpty(),
+                    id = value.id.orEmpty(),
+                )
+            }
+        }
+
+    fun onLabelChanged(rawLabel: String) {
+        if (_uiState.value.label == rawLabel) return
+        folder.label = rawLabel.trim()
+        hasUnsavedChanges = true
+        _uiState.update { it.copy(label = rawLabel) }
+    }
+
+    fun onIdChanged(rawId: String) {
+        if (_uiState.value.id == rawId) return
+        folder.id = rawId
+        hasUnsavedChanges = true
+        _uiState.update { it.copy(id = rawId) }
+    }
+
+
+    fun observeUiState(
+        owner: LifecycleOwner,
+        onState: Consumer<FolderUiState>,
+    ) {
+        owner.lifecycleScope.launch {
+            owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                uiState.collect { onState.accept(it) }
+            }
+        }
+    }
+
+    fun observeEffects(
+        owner: LifecycleOwner,
+        onEffect: Consumer<FolderUiEffect>,
+    ) {
+        owner.lifecycleScope.launch {
+            owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                withContext(Dispatchers.Main.immediate) {
+                    effects.collect { effect ->
+                        onEffect.accept(effect)
+                    }
+                }
+            }
+        }
     }
 
     private fun emitEffect(effect: FolderUiEffect) {
         _effects.trySend(effect)
     }
-
 
     @JvmOverloads
     fun initFolder(
@@ -128,7 +196,7 @@ class FolderViewModel(
         restApi: RestApi?,
         configRouter: ConfigRouter,
     ) {
-        if (isSaving) return
+        if (_isSavingFlow.value) return
         // Validate fields.
         if (folder.id.isNullOrEmpty()) {
             emitEffect(FolderUiEffect.ShowToast(R.string.folder_id_required))
@@ -150,7 +218,7 @@ class FolderViewModel(
             )
         }
 
-        if (isCreateMode) {
+        if (_uiState.value.isCreateMode) {
             Log.v(TAG, "onSave: Adding folder with ID = '" + folder.id + "'")
             viewModelScope.launch {
                 try {
@@ -193,8 +261,7 @@ class FolderViewModel(
     }
 
     fun setSavingState(isSaving: Boolean) {
-        this.isSaving = isSaving
-        _showSavingOverlay.value = isSaving
+        _isSavingFlow.value = isSaving
     }
 
     suspend fun preCreateFolderStruct(uriFolderRoot: Uri?, absolutePath: String) {
@@ -274,27 +341,13 @@ class FolderViewModel(
     ) {
         owner.lifecycleScope.launch {
             owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                showSavingOverlay.collect { isSaving ->
+                savingFlow.collect { isSaving ->
                     onChanged.accept(isSaving)
                 }
             }
         }
     }
 
-    fun observeEffects(
-        owner: LifecycleOwner,
-        onEffect: Consumer<FolderUiEffect>,
-    ) {
-        owner.lifecycleScope.launch {
-            owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                withContext(Dispatchers.Main.immediate) {
-                    effects.collect { effect ->
-                        onEffect.accept(effect)
-                    }
-                }
-            }
-        }
-    }
 
     suspend fun ConfigRouter.addFolderSuspend(
         restApi: RestApi?,
@@ -319,12 +372,10 @@ class FolderViewModel(
                     safCreateFile = { parent, name, content ->
                         FileUtils.safCreateFile(app, parent, name, content)
                     },
-                    isCreateMode = isCreateMode,
+                    initialCreateMode = isCreateMode,
                     hasUnsavedChanges = false,
                     hasIgnoreListChanges = false,
                     folderUri = null,
-                    canWriteToPath = false,
-                    isExpertModeEnabled = false,
                 )
             }
         }
