@@ -49,27 +49,35 @@ fun generateRandomFolderId(random: Random = Random.Default): String = buildStrin
 
 private const val TAG = "FolderViewModel"
 
-//data class FolderUiState(
-//    private val label: String = ""
-//)
+data class FolderUiState(
+    private val label: String = ""
+)
 
 class FolderViewModel(
     private val showToast: (resId: Int, length: Int) -> Unit,
     private val sharedPreferences: SharedPreferences,
     private val fromTreeUri: (treeUri: Uri) -> DocumentFile?,
     private val safCreateFile: (parentFolder: DocumentFile, fileNameAndExtension: String, content: String) -> Unit,
+    var isCreateMode: Boolean,
+    var hasUnsavedChanges: Boolean,
+    var hasIgnoreListChanges: Boolean,
+    // Contains SAF readwrite access URI on API level >= Build.VERSION_CODES.LOLLIPOP (21)
+    var folderUri: Uri?,
+    // Indicates the result of the write test to mFolder.path on dialog init or after a path change.
+    var canWriteToPath: Boolean,
+    var isExpertModeEnabled: Boolean,
 ) : ViewModel() {
     var isSaving = false
     private val _showSavingOverlay = MutableStateFlow(false)
     val showSavingOverlay: StateFlow<Boolean> = _showSavingOverlay.asStateFlow()
-//    private val _uiState = MutableStateFlow(FolderUiState())
-//    val uiState = _uiState.asStateFlow()
+    private val _uiState = MutableStateFlow(FolderUiState())
+    val uiState = _uiState.asStateFlow()
 
     var folder = Folder()
 
-//    fun labelChanged(label: String) {
-//        _uiState.update { it.copy(label = label) }
-//    }
+    fun labelChanged(label: String) {
+        _uiState.update { it.copy(label = label) }
+    }
 
     @JvmOverloads
     fun initFolder(
@@ -98,15 +106,11 @@ class FolderViewModel(
     }
 
     fun save(
-        folder: Folder,
         runScriptEnabled: Boolean,
-        isCreateMode: Boolean,
         getFolderUri: () -> Uri?,
         sendSyncIntent: () -> Unit,
         finishWithResult: (resultCode: Int) -> Unit,
-        folderNeedsToUpdate: Boolean,
         customSyncConditionsEnabled: Boolean,
-        ignoreListNeedToUpdate: Boolean,
         getIgnoreList: () -> List<String>,
         restApi: RestApi?,
         configRouter: ConfigRouter,
@@ -150,7 +154,7 @@ class FolderViewModel(
         }
 
         // Edit mode.
-        if (!folderNeedsToUpdate) {
+        if (!hasUnsavedChanges) {
             // We've got nothing to save.
             finishWithResult(AppCompatActivity.RESULT_CANCELED)
             return
@@ -166,7 +170,7 @@ class FolderViewModel(
         }
 
         // Update folder via restApi and send the config to REST endpoint.
-        if (ignoreListNeedToUpdate) {
+        if (hasIgnoreListChanges) {
             configRouter.postFolderIgnoreList(restApi, folder, getIgnoreList().toTypedArray())
         }
 

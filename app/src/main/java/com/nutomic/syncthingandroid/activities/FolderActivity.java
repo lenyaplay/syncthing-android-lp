@@ -115,10 +115,21 @@ public class FolderActivity extends SyncthingActivity {
         viewModel.setFolder(folder);
     }
 
-    // Contains SAF readwrite access URI on API level >= Build.VERSION_CODES.LOLLIPOP (21)
-    private Uri mFolderUri = null;
-    // Indicates the result of the write test to mFolder.path on dialog init or after a path change.
-    Boolean mCanWriteToPath = false;
+    public Uri getFolderUri() {
+        return viewModel.getFolderUri();
+    }
+
+    public void setFolderUri(Uri mFolderUri) {
+        viewModel.setFolderUri(mFolderUri);
+    }
+
+    public Boolean canWriteToPath() {
+        return viewModel.getCanWriteToPath();
+    }
+
+    public void setCanWriteToPath(Boolean mCanWriteToPath) {
+        viewModel.setCanWriteToPath(mCanWriteToPath);
+    }
 
     private EditText mLabelView;
     private EditText mIdView;
@@ -150,11 +161,34 @@ public class FolderActivity extends SyncthingActivity {
     @Inject
     SharedPreferences mPreferences;
 
-    private boolean mPrefExpertMode = false;
+    public boolean isExpertModeEnabled() {
+        return viewModel.isExpertModeEnabled();
+    }
 
-    private boolean mIsCreateMode;
-    private boolean mFolderNeedsToUpdate = false;
-    private boolean mIgnoreListNeedsToUpdate = false;
+    public void setExpertModeEnabled(boolean expertModeEnabled) {
+        viewModel.setExpertModeEnabled(expertModeEnabled);
+    }
+
+    public boolean isCreateMode() {
+        return viewModel.isCreateMode();
+    }
+
+    public boolean hasUnsavedChanges() {
+        return viewModel.getHasUnsavedChanges();
+    }
+
+    public void setUnsavedChanges(boolean hasUnsavedChanges) {
+        viewModel.setHasUnsavedChanges(hasUnsavedChanges);
+    }
+
+    public boolean hasIgnoreListChanges() {
+        return viewModel.getHasIgnoreListChanges();
+    }
+
+    public void setIgnoreListChanges(boolean mIgnoreListNeedsToUpdate) {
+        viewModel.setHasIgnoreListChanges(mIgnoreListNeedsToUpdate);
+    }
+
     private Dialog mDeleteDialog;
     private Dialog mDiscardDialog;
 
@@ -164,7 +198,7 @@ public class FolderActivity extends SyncthingActivity {
             if (viewModel != null && viewModel.isSaving()) {
                 return;
             }
-            if (mFolderNeedsToUpdate) {
+            if (hasUnsavedChanges()) {
                 showDiscardDialog();
             } else {
                 // Let default behavior handle it
@@ -195,22 +229,22 @@ public class FolderActivity extends SyncthingActivity {
                     String newEncryptionPassword = encryptPassView.getText().toString();
                     if (!device.encryptionPassword.equals(newEncryptionPassword)) {
                         device.encryptionPassword = newEncryptionPassword;
-                        mFolderNeedsToUpdate = true;
+                        setUnsavedChanges(true);
                     }
                 }
             }
 
             // mPathView must not be handled here as it's handled by {@link onActivityResult}
             // mEditIgnoreListContent must not be handled here as it's written back when the dialog ends.
-            mFolderNeedsToUpdate = true;
+            setUnsavedChanges(true);
         }
     };
 
     private final TextWatcher mIgnoreListContentTextWatcher = new TextWatcherAdapter() {
         @Override
         public void afterTextChanged(Editable s) {
-            mIgnoreListNeedsToUpdate = true;
-            mFolderNeedsToUpdate = true;
+            setIgnoreListChanges(true);
+            setUnsavedChanges(true);
         }
     };
 
@@ -224,16 +258,16 @@ public class FolderActivity extends SyncthingActivity {
                     int id = view.getId();
                     if (id == R.id.fileWatcher) {
                         mFolder.fsWatcherEnabled = isChecked;
-                        mFolderNeedsToUpdate = true;
+                        setUnsavedChanges(true);
                     } else if (id == R.id.folderPause) {
                         mFolder.paused = isChecked;
-                        mFolderNeedsToUpdate = true;
+                        setUnsavedChanges(true);
                     } else if (id == R.id.customSyncConditionsSwitch) {
                         mCustomSyncConditionsDescription.setEnabled(isChecked);
                         mCustomSyncConditionsDialog.setFocusable(isChecked);
                         mCustomSyncConditionsDialog.setEnabled(isChecked);
                         // This is needed to display the "discard changes dialog".
-                        mFolderNeedsToUpdate = true;
+                        setUnsavedChanges(true);
                     } else if (id == R.id.device_toggle) {
                         SharedWithDevice device = (SharedWithDevice) view.getTag();
 
@@ -253,13 +287,13 @@ public class FolderActivity extends SyncthingActivity {
                         } else {
                             mFolder.removeDevice(device.deviceID);
                         }
-                        mFolderNeedsToUpdate = true;
+                        setUnsavedChanges(true);
                     } else if (id == R.id.runScriptSwitch) {
                         // Stored in pref.
-                        mFolderNeedsToUpdate = true;
+                        setUnsavedChanges(true);
                     } else if (id == R.id.ignoreDelete) {
                         mFolder.ignoreDelete = isChecked;
-                        mFolderNeedsToUpdate = true;
+                        setUnsavedChanges(true);
                     }
                 }
             };
@@ -276,6 +310,8 @@ public class FolderActivity extends SyncthingActivity {
 
         super.onCreate(savedInstanceState);
         ((SyncthingApp) getApplication()).component().inject(this);
+
+        final var isCreateMode = getIntent().getBooleanExtra(EXTRA_IS_CREATE, false);
         viewModel = new FolderViewModel(
                 (resId, length) -> {
                     Toast.makeText(getApplicationContext(), resId, length).show();
@@ -286,14 +322,19 @@ public class FolderActivity extends SyncthingActivity {
                 (DocumentFile parentFolder, String fileNameAndExtension, String content) -> {
                     FileUtils.safCreateFile(getApplicationContext(), parentFolder, fileNameAndExtension, content);
                     return Unit.INSTANCE;
-                }
+                },
+                isCreateMode,
+                false,
+                false,
+                null,
+                false,
+                false
         );
         setContentView(R.layout.activity_folder);
 
-        mIsCreateMode = getIntent().getBooleanExtra(EXTRA_IS_CREATE, false);
-        setTitle(mIsCreateMode ? R.string.create_folder : R.string.edit_folder);
+        setTitle(isCreateMode() ? R.string.create_folder : R.string.edit_folder);
 
-        mPrefExpertMode = mPreferences.getBoolean(Constants.PREF_EXPERT_MODE, false);
+        setExpertModeEnabled(mPreferences.getBoolean(Constants.PREF_EXPERT_MODE, false));
 
         mLabelView = findViewById(R.id.label);
         mIdView = findViewById(R.id.id);
@@ -322,7 +363,7 @@ public class FolderActivity extends SyncthingActivity {
         mEditIgnoreListContent = findViewById(R.id.edit_ignore_list_content);
         mSavingOverlay = findViewById(R.id.savingOverlay);
         viewModel.observeSavingOverlay(this, isSaving -> {
-            if(mSavingOverlay == null) return;
+            if (mSavingOverlay == null) return;
             mSavingOverlay.setVisibility(isSaving ? View.VISIBLE : View.GONE);
             invalidateOptionsMenu();
         });
@@ -348,13 +389,13 @@ public class FolderActivity extends SyncthingActivity {
         if (savedInstanceState != null) {
             Log.d(TAG, "Retrieving state from savedInstanceState ...");
             setFolder(new Gson().fromJson(savedInstanceState.getString("mFolder"), Folder.class));
-            mFolderNeedsToUpdate = savedInstanceState.getBoolean("mFolderNeedsToUpdate");
-            mIgnoreListNeedsToUpdate = savedInstanceState.getBoolean("mIgnoreListNeedsToUpdate");
-            mFolderUri = savedInstanceState.getParcelable("mFolderUri");
+            setUnsavedChanges(savedInstanceState.getBoolean("mFolderNeedsToUpdate"));
+            setIgnoreListChanges(savedInstanceState.getBoolean("mIgnoreListNeedsToUpdate"));
+            setFolderUri(savedInstanceState.getParcelable("mFolderUri"));
             restoreDialogStates(savedInstanceState);
         } else {
             // Fresh init of the edit or create mode.
-            if (mIsCreateMode) {
+            if (isCreateMode()) {
                 Log.d(TAG, "Initializing create mode ...");
                 Intent intent = getIntent();
                 setFolder(viewModel.initFolder(
@@ -362,7 +403,7 @@ public class FolderActivity extends SyncthingActivity {
                         intent.getStringExtra(EXTRA_FOLDER_LABEL),
                         intent.getBooleanExtra(EXTRA_RECEIVE_ENCRYPTED, false)
                 ));
-                mFolderNeedsToUpdate = true;
+                setUnsavedChanges(true);
             } else {
                 // Edit mode.
                 String passedId = getIntent().getStringExtra(EXTRA_FOLDER_ID);
@@ -384,7 +425,7 @@ public class FolderActivity extends SyncthingActivity {
                 }
                 mConfig.getFolderIgnoreList(null, foundFolder, this::onReceiveFolderIgnoreList);
                 setFolder(foundFolder);
-                mFolderNeedsToUpdate = false;
+                setUnsavedChanges(false);
             }
 
             // If the extra is set, we should automatically share the current folder with the given device.
@@ -392,11 +433,11 @@ public class FolderActivity extends SyncthingActivity {
                 SharedWithDevice device = new SharedWithDevice();
                 device.deviceID = getIntent().getStringExtra(EXTRA_DEVICE_ID);
                 getFolder().addDevice(device);
-                mFolderNeedsToUpdate = true;
+                setUnsavedChanges(true);
             }
         }
 
-        if (mIsCreateMode) {
+        if (isCreateMode()) {
             mEditIgnoreListTitle.setEnabled(false);
             mEditIgnoreListContent.setEnabled(false);
         } else {
@@ -412,8 +453,8 @@ public class FolderActivity extends SyncthingActivity {
         updateViewsAndSetListeners();
 
         // Show expert options conditionally.
-        mIgnoreDeleteContainer.setVisibility(mPrefExpertMode ? View.VISIBLE : View.GONE);
-        mRunScriptContainer.setVisibility(mPrefExpertMode ? View.VISIBLE : View.GONE);
+        mIgnoreDeleteContainer.setVisibility(isExpertModeEnabled() ? View.VISIBLE : View.GONE);
+        mRunScriptContainer.setVisibility(isExpertModeEnabled() ? View.VISIBLE : View.GONE);
 
         // Open keyboard on label view in edit mode.
         mLabelView.requestFocus();
@@ -502,7 +543,7 @@ public class FolderActivity extends SyncthingActivity {
                     .show();
             return;
         }
-        if (!mCanWriteToPath) {
+        if (!canWriteToPath()) {
             /**
              * Do not handle the click as the children in the folder type layout are disabled
              * and an explanation is already given on the UI why the only allowed folder type
@@ -566,9 +607,9 @@ public class FolderActivity extends SyncthingActivity {
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
         outState.putString("mFolder", new Gson().toJson(getFolder()));
-        outState.putBoolean("mFolderNeedsToUpdate", mFolderNeedsToUpdate);
-        outState.putBoolean("mIgnoreListNeedsToUpdate", mIgnoreListNeedsToUpdate);
-        outState.putParcelable("mFolderUri", mFolderUri);
+        outState.putBoolean("mFolderNeedsToUpdate", hasUnsavedChanges());
+        outState.putBoolean("mIgnoreListNeedsToUpdate", hasIgnoreListChanges());
+        outState.putParcelable("mFolderUri", getFolderUri());
 
         outState.putBoolean(IS_SHOWING_DELETE_DIALOG, mDeleteDialog != null && mDeleteDialog.isShowing());
         Util.dismissDialogSafe(mDeleteDialog, this);
@@ -620,18 +661,18 @@ public class FolderActivity extends SyncthingActivity {
         mRunScriptSwitch.setChecked(mPreferences.getBoolean(
                 Constants.DYN_PREF_OBJECT_FOLDER_RUN_SCRIPT(folder.id), false
         ));
-        findViewById(R.id.editIgnoresContainer).setVisibility(mIsCreateMode ? View.GONE : View.VISIBLE);
+        findViewById(R.id.editIgnoresContainer).setVisibility(isCreateMode() ? View.GONE : View.VISIBLE);
 
         // Update views - custom sync conditions.
         mCustomSyncConditionsSwitch.setChecked(false);
-        if (mIsCreateMode) {
+        if (isCreateMode()) {
             findViewById(R.id.customSyncConditionsContainer).setVisibility(View.GONE);
         } else {
             mCustomSyncConditionsSwitch.setChecked(mPreferences.getBoolean(
                     Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id), false
             ));
         }
-        mCustomSyncConditionsSwitch.setEnabled(!mIsCreateMode);
+        mCustomSyncConditionsSwitch.setEnabled(!isCreateMode());
         mCustomSyncConditionsDescription.setEnabled(mCustomSyncConditionsSwitch.isChecked());
         mCustomSyncConditionsDialog.setFocusable(mCustomSyncConditionsSwitch.isChecked());
         mCustomSyncConditionsDialog.setEnabled(mCustomSyncConditionsSwitch.isChecked());
@@ -667,10 +708,10 @@ public class FolderActivity extends SyncthingActivity {
     @Override
     public boolean onPrepareOptionsMenu(Menu menu) {
         MenuItem saveItem = menu.findItem(R.id.save);
-        saveItem.setTitle(mIsCreateMode ? R.string.create : R.string.save_title);
+        saveItem.setTitle(isCreateMode() ? R.string.create : R.string.save_title);
         saveItem.setEnabled(!(viewModel != null && viewModel.isSaving()));
         MenuItem removeItem = menu.findItem(R.id.remove);
-        removeItem.setVisible(!mIsCreateMode);
+        removeItem.setVisible(!isCreateMode());
         removeItem.setEnabled(!(viewModel != null && viewModel.isSaving()));
         return true;
     }
@@ -705,7 +746,7 @@ public class FolderActivity extends SyncthingActivity {
                         editor.putBoolean(Constants.PREF_ENABLE_SYNCTHING_CAMERA, false);
                         editor.apply();
                     }
-                    mFolderNeedsToUpdate = false;
+                    setUnsavedChanges(false);
                     finish();
                 })
                 .setNegativeButton(android.R.string.no, null)
@@ -719,18 +760,18 @@ public class FolderActivity extends SyncthingActivity {
         final var folder = getFolder();
         if (resultCode == Activity.RESULT_OK && requestCode == CHOOSE_FOLDER_REQUEST) {
             // This result case only occurs on API level >= Build.VERSION_CODES.LOLLIPOP (21)
-            mFolderUri = data.getData();
-            if (mFolderUri == null) {
+            setFolderUri(data.getData());
+            if (getFolderUri() == null) {
                 return;
             }
             // Get the folder path unix style, e.g. "/storage/0000-0000/DCIM"
-            String targetPath = FileUtils.getAbsolutePathFromSAFUri(FolderActivity.this, mFolderUri);
+            String targetPath = FileUtils.getAbsolutePathFromSAFUri(FolderActivity.this, getFolderUri());
             if (targetPath != null) {
                 targetPath = Util.formatPath(targetPath);
             }
             if (targetPath == null || TextUtils.isEmpty(targetPath) || (targetPath.equals(File.separator))) {
                 folder.path = "";
-                mFolderUri = null;
+                setFolderUri(null);
                 checkWriteAndUpdateUI();
                 // Show message to the user suggesting to select a folder on internal or external storage.
                 Toast.makeText(this, R.string.toast_invalid_folder_selected, Toast.LENGTH_LONG).show();
@@ -740,18 +781,18 @@ public class FolderActivity extends SyncthingActivity {
             Log.v(TAG, "onActivityResult/CHOOSE_FOLDER_REQUEST: Got directory path '" + folder.path + "'");
             checkWriteAndUpdateUI();
             // Postpone sending the config changes using syncthing REST API.
-            mFolderNeedsToUpdate = true;
+            setUnsavedChanges(true);
         } else if (resultCode == Activity.RESULT_OK && requestCode == FolderPickerActivity.DIRECTORY_REQUEST_CODE) {
             folder.path = FileUtils.cutTrailingSlash(data.getStringExtra(FolderPickerActivity.EXTRA_RESULT_DIRECTORY));
             Log.v(TAG, "onActivityResult/DIRECTORY_REQUEST_CODE: Got directory path '" + folder.path + "'");
             checkWriteAndUpdateUI();
             // Postpone sending the config changes using syncthing REST API.
-            mFolderNeedsToUpdate = true;
+            setUnsavedChanges(true);
         } else if (resultCode == Activity.RESULT_OK && requestCode == FILE_VERSIONING_DIALOG_REQUEST) {
             updateVersioning(data.getExtras());
         } else if (resultCode == Activity.RESULT_OK && requestCode == FOLDER_TYPE_DIALOG_REQUEST) {
             String newFolderType = data.getStringExtra(FolderTypeDialogActivity.EXTRA_RESULT_FOLDER_TYPE);
-            if (!mIsCreateMode && newFolderType.equals(Constants.FOLDER_TYPE_RECEIVE_ENCRYPTED)) {
+            if (!isCreateMode() && newFolderType.equals(Constants.FOLDER_TYPE_RECEIVE_ENCRYPTED)) {
                 // Disallow switching existing folder's type to receiveEncrypted.
                 // SyncthingNative also does this. Posting a wrong config will result in http code 500.
                 Toast.makeText(this, R.string.folder_type_switch_to_receive_encrypted_not_allowed, Toast.LENGTH_LONG).show();
@@ -759,11 +800,11 @@ public class FolderActivity extends SyncthingActivity {
             }
             folder.type = newFolderType;
             updateFolderTypeDescription();
-            mFolderNeedsToUpdate = true;
+            setUnsavedChanges(true);
         } else if (resultCode == Activity.RESULT_OK && requestCode == PULL_ORDER_DIALOG_REQUEST) {
             folder.order = data.getStringExtra(PullOrderDialogActivity.EXTRA_RESULT_PULL_ORDER);
             updatePullOrderDescription();
-            mFolderNeedsToUpdate = true;
+            setUnsavedChanges(true);
         } else if (resultCode == Activity.RESULT_OK && requestCode == DeviceActivity.DEVICE_ADD_CODE) {
             updateViewsAndSetListeners();
         }
@@ -784,11 +825,11 @@ public class FolderActivity extends SyncthingActivity {
          * Access level readonly: folder can only be configured "sendonly".
          * Access level readwrite: folder can be configured "sendonly" or "sendreceive".
          */
-        mCanWriteToPath = Util.nativeBinaryCanWriteToPath(FolderActivity.this, folder.path);
-        if (mCanWriteToPath) {
+        setCanWriteToPath(Util.nativeBinaryCanWriteToPath(FolderActivity.this, folder.path));
+        if (canWriteToPath()) {
             mAccessExplanationView.setText(R.string.folder_path_readwrite);
             mFolderTypeView.setEnabled(true);
-            if (mIsCreateMode) {
+            if (isCreateMode()) {
                 /**
                  * Suggest folder type FOLDER_TYPE_SEND_RECEIVE for folders to be created
                  * because the user most probably intentionally chose a special folder like
@@ -871,16 +912,9 @@ public class FolderActivity extends SyncthingActivity {
     }
 
     private void onSave() {
-        final var folder = getFolder();
-        if (folder== null) {
-            Log.e(TAG, "onSave: mFolder == null");
-            return;
-        }
         viewModel.save(
-                folder,
                 mRunScriptSwitch.isChecked(),
-                mIsCreateMode,
-                () -> mFolderUri,
+                () -> getFolderUri(),
                 () -> {
                     LocalBroadcastManager localBroadcastManager = LocalBroadcastManager.getInstance(getApplication().getApplicationContext());
                     Intent intent = new Intent(ACTION_SYNC_TRIGGER_FIRED);
@@ -893,9 +927,7 @@ public class FolderActivity extends SyncthingActivity {
                     finish();
                     return Unit.INSTANCE;
                 },
-                mFolderNeedsToUpdate,
                 mCustomSyncConditionsSwitch.isChecked(),
-                mIgnoreListNeedsToUpdate,
                 () -> {
                     // Update ignore list.
                     String[] ignore = mEditIgnoreListContent.getText().toString().split("\n");
@@ -941,7 +973,7 @@ public class FolderActivity extends SyncthingActivity {
             folder.versioning.type = type;
         }
         updateVersioningDescription();
-        mFolderNeedsToUpdate = true;
+        setUnsavedChanges(true);
     }
 
     private void updateFolderTypeDescription() {
@@ -982,7 +1014,7 @@ public class FolderActivity extends SyncthingActivity {
         }
 
         // Disable "file pull order" option for sendOnly folders.
-        mPullOrderContainer.setVisibility(mPrefExpertMode &&
+        mPullOrderContainer.setVisibility(isExpertModeEnabled() &&
                 !folder.type.equals(Constants.FOLDER_TYPE_SEND_ONLY) ? View.VISIBLE : View.GONE);
     }
 
@@ -1073,6 +1105,5 @@ public class FolderActivity extends SyncthingActivity {
         mVersioningTypeView.setText(type);
         mVersioningDescriptionView.setText(description);
     }
-
 
 }
