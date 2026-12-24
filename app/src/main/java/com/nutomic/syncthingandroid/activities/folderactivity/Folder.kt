@@ -44,7 +44,6 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileWriter
 import java.util.concurrent.TimeUnit
-import kotlin.collections.map
 import kotlin.random.Random
 
 private const val FOLDER_ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -230,8 +229,7 @@ data class FolderUiState(
 }
 
 enum class FolderDialog {
-    DELETE,
-    DISCARD,
+    DELETE, DISCARD,
 }
 
 class FolderViewModel(
@@ -246,6 +244,7 @@ class FolderViewModel(
     var folderUri: Uri?,
     private val checkCanWriteToPath: (path: String) -> Boolean,
 ) : ViewModel() {
+    private var isInitialized = false
     private val _isSavingFlow = MutableStateFlow(false)
     val savingFlow: StateFlow<Boolean> = _isSavingFlow.asStateFlow()
     val isSaving: Boolean
@@ -293,6 +292,43 @@ class FolderViewModel(
             }
             checkPathWriteAccess()
         }
+
+    fun initialize(
+        folderId: String?,
+        folderLabel: String?,
+        receiveEncrypted: Boolean,
+        shareDeviceId: String?,
+        restApi: RestApi?,
+    ) {
+        if (isInitialized) return
+        isInitialized = true
+
+        if (_uiState.value.isCreateMode) {
+            Log.d(TAG, "Initializing create mode ...")
+            folder = initFolder(folderId, folderLabel, receiveEncrypted)
+            hasUnsavedChanges = true
+        } else {
+            Log.d(TAG, "Initializing edit mode: folder.id=$folderId")
+            val foundFolder = findFolderForEdit(folderId)
+            if (foundFolder == null) {
+                Log.w(TAG, "Folder not found in API update, maybe it was deleted?")
+                emitEffect(FolderUiEffect.Finish(AppCompatActivity.RESULT_CANCELED))
+                return
+            }
+            folder = foundFolder
+            hasUnsavedChanges = false
+        }
+
+        if (shareDeviceId != null) {
+            val device = SharedWithDevice().apply {
+                deviceID = shareDeviceId
+            }
+            folder.addDevice(device)
+            hasUnsavedChanges = true
+        }
+
+        reloadDevices(restApi)
+    }
 
     fun onPathChanged(newPath: String, markUnsaved: Boolean) {
         folder.path = newPath
@@ -487,6 +523,17 @@ class FolderViewModel(
         emitEffect(FolderUiEffect.Finish())
     }
 
+    fun getVersioningExtras(): Map<String, String?> {
+        val versioning = folder.versioning
+        val result = LinkedHashMap<String, String?>()
+        versioning?.params?.forEach { (key, value) ->
+            result[key] = value
+        }
+        val type = versioning?.type
+        result["type"] = if (type.isNullOrEmpty()) "none" else type
+        return result
+    }
+
     fun onFolderTypeClicked() {
         if (_uiState.value.path.isEmpty()) {
             emitEffect(FolderUiEffect.ShowToast(R.string.folder_path_required))
@@ -513,19 +560,18 @@ class FolderViewModel(
         hasUnsavedChanges = true
     }
 
-    fun onSafFolderSelected(uri: Uri?, formattedPath: String?): Boolean {
-        if (uri == null) return false
+    fun onSafFolderSelected(uri: Uri?, formattedPath: String?) {
+        if (uri == null) return
         if (formattedPath.isNullOrEmpty() || formattedPath == File.separator) {
             folderUri = null
             onPathChanged("", markUnsaved = false)
             emitEffect(FolderUiEffect.ShowToast(R.string.toast_invalid_folder_selected))
-            return false
+            return
         }
         folderUri = uri
-        val cleanPath = FileUtils.cutTrailingSlash(formattedPath)
+        val cleanPath = FileUtils.cutTrailingSlash(formattedPath).orEmpty()
         Log.v(TAG, "onSafFolderSelected: Got directory path '$cleanPath'")
-        onPathChanged(cleanPath!!, markUnsaved = true)
-        return true
+        onPathChanged(cleanPath, markUnsaved = true)
     }
 
     fun onDeleteClicked() {

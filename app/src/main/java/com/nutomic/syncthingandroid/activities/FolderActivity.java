@@ -15,7 +15,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.text.Editable;
-import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.Log;
 import android.view.Menu;
@@ -29,13 +28,11 @@ import android.widget.Toast;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AlertDialog;
-import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.SwitchCompat;
 import androidx.compose.ui.platform.ComposeView;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
-import com.google.gson.Gson;
 import com.nutomic.syncthingandroid.R;
 import com.nutomic.syncthingandroid.SyncthingApp;
 import com.nutomic.syncthingandroid.activities.folderactivity.FolderDevicesSection;
@@ -46,8 +43,6 @@ import com.nutomic.syncthingandroid.activities.folderactivity.FolderUiState;
 import com.nutomic.syncthingandroid.activities.folderactivity.FolderViewModel;
 import com.nutomic.syncthingandroid.activities.folderactivity.PullOrderUi;
 import com.nutomic.syncthingandroid.activities.folderactivity.VersioningUi;
-import com.nutomic.syncthingandroid.model.Folder;
-import com.nutomic.syncthingandroid.model.SharedWithDevice;
 import com.nutomic.syncthingandroid.service.Constants;
 import com.nutomic.syncthingandroid.service.SyncthingService;
 import com.nutomic.syncthingandroid.service.SyncthingServiceBinder;
@@ -82,25 +77,7 @@ public class FolderActivity extends SyncthingActivity {
     private static final int PULL_ORDER_DIALOG_REQUEST = 3455;
     private static final int FOLDER_TYPE_DIALOG_REQUEST = 3456;
     private static final int CHOOSE_FOLDER_REQUEST = 3459;
-
     public static final int FOLDER_ADD_CODE = 402;
-
-    private Folder getFolder() {
-        return viewModel.getFolder();
-    }
-
-    public void setFolder(Folder folder) {
-        viewModel.setFolder(folder);
-    }
-
-    public Uri getFolderUri() {
-        return viewModel.getFolderUri();
-    }
-
-    public void setFolderUri(Uri mFolderUri) {
-        viewModel.setFolderUri(mFolderUri);
-    }
-
     private EditText mLabelView;
     private EditText mIdView;
     private TextView mPathView;
@@ -140,22 +117,6 @@ public class FolderActivity extends SyncthingActivity {
 
     public boolean isCreateMode() {
         return viewModel.isCreateMode();
-    }
-
-    public boolean hasUnsavedChanges() {
-        return viewModel.getHasUnsavedChanges();
-    }
-
-    public void setUnsavedChanges(boolean hasUnsavedChanges) {
-        viewModel.setHasUnsavedChanges(hasUnsavedChanges);
-    }
-
-    public boolean hasIgnoreListChanges() {
-        return viewModel.getHasIgnoreListChanges();
-    }
-
-    public void setIgnoreListChanges(boolean mIgnoreListNeedsToUpdate) {
-        viewModel.setHasIgnoreListChanges(mIgnoreListNeedsToUpdate);
     }
 
     private Dialog mActiveDialog;
@@ -225,22 +186,22 @@ public class FolderActivity extends SyncthingActivity {
 
     private final CompoundButton.OnCheckedChangeListener mCheckedListener =
         new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton view, boolean isChecked) {
-                int id = view.getId();
-                if (id == R.id.fileWatcher) {
-                    viewModel.onFsWatcherEnabledChanged(isChecked);
-                } else if (id == R.id.folderPause) {
-                    viewModel.onPausedChanged(isChecked);
-                } else if (id == R.id.customSyncConditionsSwitch) {
-                    viewModel.onCustomSyncConditionChanged(isChecked);
-                } else if (id == R.id.runScriptSwitch) {
-                    viewModel.onRunScriptChanged(isChecked);
-                } else if (id == R.id.ignoreDelete) {
-                    viewModel.onIgnoreDeleteChanged(isChecked);
-                }
+        @Override
+        public void onCheckedChanged(CompoundButton view, boolean isChecked) {
+            int id = view.getId();
+            if (id == R.id.fileWatcher) {
+                viewModel.onFsWatcherEnabledChanged(isChecked);
+            } else if (id == R.id.folderPause) {
+                viewModel.onPausedChanged(isChecked);
+            } else if (id == R.id.customSyncConditionsSwitch) {
+                viewModel.onCustomSyncConditionChanged(isChecked);
+            } else if (id == R.id.runScriptSwitch) {
+                viewModel.onRunScriptChanged(isChecked);
+            } else if (id == R.id.ignoreDelete) {
+                viewModel.onIgnoreDeleteChanged(isChecked);
             }
-        };
+        }
+    };
 
     public static Intent createIntent(Context context) {
         Intent intent = new Intent(context, FolderActivity.class);
@@ -355,48 +316,9 @@ public class FolderActivity extends SyncthingActivity {
         ComposeView devicesComposeView = findViewById(R.id.devicesComposeView);
         FolderDevicesSection.bind(devicesComposeView, viewModel, this::showAddDeviceDialog);
 
-        if (savedInstanceState != null) {
-            Log.d(TAG, "Retrieving state from savedInstanceState ...");
-            Folder restored = new Gson().fromJson(savedInstanceState.getString("mFolder"), Folder.class);
-            if (restored != null) {
-                setFolder(restored);
-            }
-            setUnsavedChanges(savedInstanceState.getBoolean("mFolderNeedsToUpdate"));
-            setIgnoreListChanges(savedInstanceState.getBoolean("mIgnoreListNeedsToUpdate"));
-            setFolderUri(savedInstanceState.getParcelable("mFolderUri"));
-        } else {
-            // Fresh init of the edit or create mode.
-            if (isCreateMode()) {
-                Log.d(TAG, "Initializing create mode ...");
-                Intent intent = getIntent();
-                setFolder(viewModel.initFolder(intent.getStringExtra(EXTRA_FOLDER_ID),
-                    intent.getStringExtra(EXTRA_FOLDER_LABEL), intent.getBooleanExtra(EXTRA_RECEIVE_ENCRYPTED, false)));
-                setUnsavedChanges(true);
-            } else {
-                // Edit mode.
-                String passedId = getIntent().getStringExtra(EXTRA_FOLDER_ID);
-                Log.d(TAG, "Initializing edit mode: folder.id=" + passedId);
-                Folder foundFolder = viewModel.findFolderForEdit(passedId);
-                if (foundFolder == null) {
-                    Log.w(TAG, "Folder not found in API update, maybe it was deleted?");
-                    setResult(Activity.RESULT_CANCELED);
-                    finish();
-                    return;
-                }
-                setFolder(foundFolder);
-                setUnsavedChanges(false);
-            }
-
-            // If the extra is set, we should automatically share the current folder with the given device.
-            if (getIntent().hasExtra(EXTRA_DEVICE_ID)) {
-                SharedWithDevice device = new SharedWithDevice();
-                device.deviceID = getIntent().getStringExtra(EXTRA_DEVICE_ID);
-                getFolder().addDevice(device);
-                setUnsavedChanges(true);
-            }
-        }
-
-        viewModel.reloadDevices(getApi());
+        Intent intent = getIntent();
+        viewModel.initialize(intent.getStringExtra(EXTRA_FOLDER_ID), intent.getStringExtra(EXTRA_FOLDER_LABEL),
+            intent.getBooleanExtra(EXTRA_RECEIVE_ENCRYPTED, false), intent.getStringExtra(EXTRA_DEVICE_ID), getApi());
 
         // Open keyboard on label view in edit mode.
         mLabelView.requestFocus();
@@ -564,8 +486,10 @@ public class FolderActivity extends SyncthingActivity {
             startActivityForResult(intent, CHOOSE_FOLDER_REQUEST);
         } catch (android.content.ActivityNotFoundException e) {
             Log.e(TAG, "onPathViewClick exception, falling back to built-in FolderPickerActivity.", e);
-            startActivityForResult(FolderPickerActivity.createIntent(this, getFolder().path, null),
-                FolderPickerActivity.DIRECTORY_REQUEST_CODE);
+            startActivityForResult(FolderPickerActivity.createIntent(this, viewModel
+                .getUiState()
+                .getValue()
+                .getPath(), null), FolderPickerActivity.DIRECTORY_REQUEST_CODE);
         }
     }
 
@@ -580,25 +504,35 @@ public class FolderActivity extends SyncthingActivity {
      * Invoked after user clicked on the {@link #mCustomSyncConditionsDialog} label.
      */
     private void onCustomSyncConditionsDialogClick() {
-        final var folder = getFolder();
+        FolderUiState state = viewModel
+            .getUiState()
+            .getValue();
         startActivityForResult(
-            SyncConditionsActivity.createIntent(this, Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id, folder.label),
-            0);
+            SyncConditionsActivity.createIntent(this, Constants.PREF_OBJECT_PREFIX_FOLDER + state.getId(), state
+                .getLabel()
+                .trim()), 0);
     }
 
     /**
      * Invoked after user clicked on the select advanced directory button.
      */
     private void onSelectAdvancedDirectoryClick() {
-        final var folder = getFolder();
-        startActivityForResult(FolderPickerActivity.createIntent(this, folder.path, null),
+        String path = viewModel
+            .getUiState()
+            .getValue()
+            .getPath();
+        startActivityForResult(FolderPickerActivity.createIntent(this, path, null),
             FolderPickerActivity.DIRECTORY_REQUEST_CODE);
     }
 
     private void showPullOrderDialog() {
-        final var folder = getFolder();
+        PullOrderUi pullOrder = viewModel
+            .getUiState()
+            .getValue()
+            .getPullOrder();
+        String orderValue = pullOrder != null ? pullOrder.getApiValue() : PullOrderUi.RANDOM.getApiValue();
         Intent intent = new Intent(this, PullOrderDialogActivity.class);
-        intent.putExtra(PullOrderDialogActivity.EXTRA_PULL_ORDER, folder.order);
+        intent.putExtra(PullOrderDialogActivity.EXTRA_PULL_ORDER, orderValue);
         startActivityForResult(intent, PULL_ORDER_DIALOG_REQUEST);
     }
 
@@ -609,18 +543,12 @@ public class FolderActivity extends SyncthingActivity {
     }
 
     private Bundle getVersioningBundle() {
-        final var folder = getFolder();
         Bundle bundle = new Bundle();
-        for (Map.Entry<String, String> entry : folder.versioning.params.entrySet()) {
+        for (Map.Entry<String, String> entry : viewModel
+            .getVersioningExtras()
+            .entrySet()) {
             bundle.putString(entry.getKey(), entry.getValue());
         }
-
-        if (TextUtils.isEmpty(folder.versioning.type)) {
-            bundle.putString("type", "none");
-        } else {
-            bundle.putString("type", folder.versioning.type);
-        }
-
         return bundle;
     }
 
@@ -639,15 +567,6 @@ public class FolderActivity extends SyncthingActivity {
         Util.dismissDialogSafe(mActiveDialog, this);
         mActiveDialog = null;
         mRenderedDialog = null;
-    }
-
-    @Override
-    protected void onSaveInstanceState(Bundle outState) {
-        super.onSaveInstanceState(outState);
-        outState.putString("mFolder", new Gson().toJson(getFolder()));
-        outState.putBoolean("mFolderNeedsToUpdate", hasUnsavedChanges());
-        outState.putBoolean("mIgnoreListNeedsToUpdate", hasIgnoreListChanges());
-        outState.putParcelable("mFolderUri", getFolderUri());
     }
 
     /**
