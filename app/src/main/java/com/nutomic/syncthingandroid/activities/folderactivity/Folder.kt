@@ -258,8 +258,6 @@ class FolderViewModel(
         ),
     )
     val uiState: StateFlow<FolderUiState> = _uiState.asStateFlow()
-
-    // For java
     val isCreateMode: Boolean get() = _uiState.value.isCreateMode
 
     var folder: Folder = Folder()

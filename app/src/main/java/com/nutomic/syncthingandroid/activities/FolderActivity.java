@@ -20,15 +20,12 @@ import android.util.Log;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
-import android.view.ViewGroup;
-import android.widget.CompoundButton;
 import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AlertDialog;
-import androidx.appcompat.widget.SwitchCompat;
 import androidx.compose.ui.platform.ComposeView;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
@@ -37,12 +34,10 @@ import com.nutomic.syncthingandroid.R;
 import com.nutomic.syncthingandroid.SyncthingApp;
 import com.nutomic.syncthingandroid.activities.folderactivity.FolderDevicesSection;
 import com.nutomic.syncthingandroid.activities.folderactivity.FolderDialog;
-import com.nutomic.syncthingandroid.activities.folderactivity.FolderTypeUi;
 import com.nutomic.syncthingandroid.activities.folderactivity.FolderUiEffect;
 import com.nutomic.syncthingandroid.activities.folderactivity.FolderUiState;
 import com.nutomic.syncthingandroid.activities.folderactivity.FolderViewModel;
 import com.nutomic.syncthingandroid.activities.folderactivity.PullOrderUi;
-import com.nutomic.syncthingandroid.activities.folderactivity.VersioningUi;
 import com.nutomic.syncthingandroid.service.Constants;
 import com.nutomic.syncthingandroid.service.SyncthingService;
 import com.nutomic.syncthingandroid.service.SyncthingServiceBinder;
@@ -55,7 +50,6 @@ import org.jetbrains.annotations.NotNull;
 
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Objects;
 
 import javax.inject.Inject;
 
@@ -82,35 +76,7 @@ public class FolderActivity extends SyncthingActivity {
     private EditText mIdView;
     private TextView mPathView;
     private View mSelectAdvancedDirectory;
-    private TextView mAccessExplanationView;
-    private TextView mFolderTypeTitleView;
-    private TextView mFolderTypeView;
-    private TextView mFolderTypeDescriptionView;
-    private SwitchCompat mFolderFileWatcher;
-    private SwitchCompat mFolderPaused;
-    private SwitchCompat mCustomSyncConditionsSwitch;
-    private TextView mCustomSyncConditionsDescription;
-    private TextView mCustomSyncConditionsDialog;
-    private ViewGroup mPullOrderContainer;
-    private TextView mPullOrderTypeView;
-    private TextView mPullOrderDescriptionView;
-    private TextView mVersioningDescriptionView;
-    private TextView mVersioningTypeView;
-    private ViewGroup mIgnoreDeleteContainer;
-    private SwitchCompat mRunScriptSwitch;
-    private ViewGroup mRunScriptContainer;
-    private SwitchCompat mIgnoreDelete;
-    private TextView mEditIgnoreListTitle;
-    private EditText mEditIgnoreListContent;
     private View mSavingOverlay;
-    private View editIgnoresContainerView;
-    private View mCustomSyncConditionsContainer;
-
-    private FolderTypeUi mRenderedFolderType = null;
-    private ViewGroup mFolderTypeContainer;
-    private VersioningUi mRenderedVersioning = null;
-
-    private PullOrderUi mRenderedPullOrder = null;
 
     @Inject
     SharedPreferences mPreferences;
@@ -143,16 +109,6 @@ public class FolderActivity extends SyncthingActivity {
             view.addTextChangedListener(watcher);
         }
     }
-
-    private static void setCheckedSilent(CompoundButton view, CompoundButton.OnCheckedChangeListener listener,
-                                         boolean checked) {
-        if (view.isChecked() != checked) {
-            view.setOnCheckedChangeListener(null);
-            view.setChecked(checked);
-            view.setOnCheckedChangeListener(listener);
-        }
-    }
-
     private final TextWatcher mLabelTextWatcher = new TextWatcherAdapter() {
         @Override
         public void afterTextChanged(Editable s) {
@@ -172,36 +128,20 @@ public class FolderActivity extends SyncthingActivity {
             viewModel.onIdChanged(newId);
         }
     };
-
-    private final TextWatcher mIgnoreListContentTextWatcher = new TextWatcherAdapter() {
-        @Override
-        public void afterTextChanged(Editable s) {
-            viewModel.onIgnoreListChanged(mEditIgnoreListContent
-                .getText()
-                .toString());
-        }
-    };
-
     private FolderViewModel viewModel = null;
 
-    private final CompoundButton.OnCheckedChangeListener mCheckedListener =
-        new CompoundButton.OnCheckedChangeListener() {
-        @Override
-        public void onCheckedChanged(CompoundButton view, boolean isChecked) {
-            int id = view.getId();
-            if (id == R.id.fileWatcher) {
-                viewModel.onFsWatcherEnabledChanged(isChecked);
-            } else if (id == R.id.folderPause) {
-                viewModel.onPausedChanged(isChecked);
-            } else if (id == R.id.customSyncConditionsSwitch) {
-                viewModel.onCustomSyncConditionChanged(isChecked);
-            } else if (id == R.id.runScriptSwitch) {
-                viewModel.onRunScriptChanged(isChecked);
-            } else if (id == R.id.ignoreDelete) {
-                viewModel.onIgnoreDeleteChanged(isChecked);
-            }
-        }
-    };
+//    private final CompoundButton.OnCheckedChangeListener mCheckedListener =
+//        new CompoundButton.OnCheckedChangeListener() {
+//        @Override
+//        public void onCheckedChanged(CompoundButton view, boolean isChecked) {
+//            int id = view.getId();
+//            if (id == R.id.customSyncConditionsSwitch) {
+//                viewModel.onCustomSyncConditionChanged(isChecked);
+//            } else if (id == R.id.runScriptSwitch) {
+//                viewModel.onRunScriptChanged(isChecked);
+//            }
+//        }
+//    };
 
     public static Intent createIntent(Context context) {
         Intent intent = new Intent(context, FolderActivity.class);
@@ -256,35 +196,7 @@ public class FolderActivity extends SyncthingActivity {
 
         mPathView = findViewById(R.id.directoryTextView);
         mSelectAdvancedDirectory = findViewById(R.id.selectAdvancedDirectory);
-        mAccessExplanationView = findViewById(R.id.accessExplanationView);
-        mFolderTypeTitleView = findViewById(R.id.folderTypeTitle);
-        mFolderTypeView = findViewById(R.id.folderType);
-        mFolderTypeDescriptionView = findViewById(R.id.folderTypeDescription);
-        mFolderFileWatcher = findViewById(R.id.fileWatcher);
-        mFolderFileWatcher.setOnCheckedChangeListener(mCheckedListener);
-        mFolderPaused = findViewById(R.id.folderPause);
-        mFolderPaused.setOnCheckedChangeListener(mCheckedListener);
-        mCustomSyncConditionsSwitch = findViewById(R.id.customSyncConditionsSwitch);
-        mCustomSyncConditionsSwitch.setOnCheckedChangeListener(mCheckedListener);
-
-        mCustomSyncConditionsDescription = findViewById(R.id.customSyncConditionsDescription);
-        mCustomSyncConditionsDialog = findViewById(R.id.customSyncConditionsDialog);
-        mPullOrderContainer = findViewById(R.id.pullOrderContainer);
-        mPullOrderTypeView = findViewById(R.id.pullOrderType);
-        mPullOrderDescriptionView = findViewById(R.id.pullOrderDescription);
-        mVersioningDescriptionView = findViewById(R.id.versioningDescription);
-        mVersioningTypeView = findViewById(R.id.versioningType);
-        mIgnoreDeleteContainer = findViewById(R.id.ignoreDeleteContainer);
-        mRunScriptContainer = findViewById(R.id.runScriptContainer);
-        mRunScriptSwitch = findViewById(R.id.runScriptSwitch);
-        mRunScriptSwitch.setOnCheckedChangeListener(mCheckedListener);
-        mIgnoreDelete = findViewById(R.id.ignoreDelete);
-        mIgnoreDelete.setOnCheckedChangeListener(mCheckedListener);
-        mEditIgnoreListTitle = findViewById(R.id.edit_ignore_list_title);
-        mEditIgnoreListContent = findViewById(R.id.edit_ignore_list_content);
         mSavingOverlay = findViewById(R.id.savingOverlay);
-        editIgnoresContainerView = findViewById(R.id.editIgnoresContainer);
-        mCustomSyncConditionsContainer = findViewById(R.id.customSyncConditionsContainer);
         viewModel.observeSavingOverlay(this, isSaving -> {
             if (mSavingOverlay == null) return;
             mSavingOverlay.setVisibility(isSaving ? View.VISIBLE : View.GONE);
@@ -303,18 +215,10 @@ public class FolderActivity extends SyncthingActivity {
         mSelectAdvancedDirectory.setOnClickListener(view -> onSelectAdvancedDirectoryClick());
 
         mPathView.setOnClickListener(view -> onPathViewClick());
-        mCustomSyncConditionsDialog.setOnClickListener(view -> onCustomSyncConditionsDialogClick());
-
-        mFolderTypeContainer = findViewById(R.id.folderTypeContainer);
-        mFolderTypeContainer.setOnClickListener(v -> viewModel.onFolderTypeClicked());
-        mPullOrderContainer.setOnClickListener(v -> showPullOrderDialog());
-        findViewById(R.id.versioningContainer).setOnClickListener(v -> showVersioningDialog());
-
-        mEditIgnoreListContent.setMaxLines(Integer.MAX_VALUE);
-        mEditIgnoreListContent.addTextChangedListener(mIgnoreListContentTextWatcher);
 
         ComposeView devicesComposeView = findViewById(R.id.devicesComposeView);
-        FolderDevicesSection.bind(devicesComposeView, viewModel, this::showAddDeviceDialog);
+        FolderDevicesSection.bind(devicesComposeView, viewModel, this::showAddDeviceDialog,
+            this::onCustomSyncConditionsDialogClick, this::showPullOrderDialog, this::showVersioningDialog);
 
         Intent intent = getIntent();
         viewModel.initialize(intent.getStringExtra(EXTRA_FOLDER_ID), intent.getStringExtra(EXTRA_FOLDER_LABEL),
@@ -331,12 +235,6 @@ public class FolderActivity extends SyncthingActivity {
     private void render(@NotNull FolderUiState state) {
         setTextSilent(mLabelView, mLabelTextWatcher, state.getLabel());
         setTextSilent(mIdView, mIdTextWatcher, state.getId());
-        setCheckedSilent(mFolderFileWatcher, mCheckedListener, state.getFsWatcherEnabled());
-        setCheckedSilent(mFolderPaused, mCheckedListener, state.getPaused());
-        setCheckedSilent(mIgnoreDelete, mCheckedListener, state.getIgnoreDelete());
-        setCheckedSilent(mRunScriptSwitch, mCheckedListener, state.getRunScriptEnabled());
-        setCheckedSilent(mCustomSyncConditionsSwitch, mCheckedListener, state.getCustomSyncConditionsEnabled());
-        setTextSilent(mEditIgnoreListContent, mIgnoreListContentTextWatcher, state.getIgnoreListText());
 
         boolean idEditable = state.isIdEditable();
         // Add how work explanation
@@ -356,79 +254,12 @@ public class FolderActivity extends SyncthingActivity {
             state.isPathEditable() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R ? View.VISIBLE : View.GONE;
         mSelectAdvancedDirectory.setVisibility(selectAdvancedDirectoryVisibility);
 
-        // Show expert options conditionally.
-        mIgnoreDeleteContainer.setVisibility(state.isExpertOptionsVisible() ? View.VISIBLE : View.GONE);
-        mRunScriptContainer.setVisibility(state.isExpertOptionsVisible() ? View.VISIBLE : View.GONE);
-
-        mCustomSyncConditionsContainer.setVisibility(state.isCustomSyncConditionsVisible() ? View.VISIBLE : View.GONE);
-        mCustomSyncConditionsSwitch.setEnabled(state.isCustomSyncConditionsVisible());
-
-        boolean detailsEnabled = state.isCustomSyncConditionsDetailsEnabled();
-        mCustomSyncConditionsDescription.setEnabled(detailsEnabled);
-        mCustomSyncConditionsDialog.setFocusable(detailsEnabled);
-        mCustomSyncConditionsDialog.setEnabled(detailsEnabled);
-
-        editIgnoresContainerView.setVisibility(state.isIgnoreListVisible() ? View.VISIBLE : View.GONE);
-
-        FolderTypeUi folderType = state.getFolderType();
-        if (folderType != mRenderedFolderType) {
-            mRenderedFolderType = folderType;
-            if (folderType != null) {
-                mFolderTypeView.setText(folderType.getTitleRes());
-                mFolderTypeDescriptionView.setText(folderType.getDescriptionRes());
-                mFolderTypeTitleView.setCompoundDrawablesRelativeWithIntrinsicBounds(folderType.getIconRes(), 0, 0, 0);
-            }
-        }
-        mFolderTypeContainer.setEnabled(state.isFolderTypeContainerEnabled());
-        mPullOrderContainer.setVisibility(state.isPullOrderVisible() ? View.VISIBLE : View.GONE);
-
-        VersioningUi versioning = state.getVersioning();
-        if (!Objects.equals(versioning, mRenderedVersioning)) {
-            mRenderedVersioning = versioning;
-            if (versioning instanceof VersioningUi.None) {
-                mVersioningTypeView.setText(R.string.none);
-                mVersioningDescriptionView.setText("");
-            } else if (versioning instanceof VersioningUi.Simple simple) {
-                mVersioningTypeView.setText(R.string.type_simple);
-                mVersioningDescriptionView.setText(getString(R.string.simple_versioning_info, simple.getKeep()));
-            } else if (versioning instanceof VersioningUi.Trashcan trashcan) {
-                mVersioningTypeView.setText(R.string.type_trashcan);
-                mVersioningDescriptionView.setText(
-                    getString(R.string.trashcan_versioning_info, trashcan.getCleanoutDays()));
-            } else if (versioning instanceof VersioningUi.Staggered staggered) {
-                mVersioningTypeView.setText(R.string.type_staggered);
-                mVersioningDescriptionView.setText(
-                    getString(R.string.staggered_versioning_info, staggered.getMaxAgeDays(),
-                        staggered.getVersionsPath()));
-            } else if (versioning instanceof VersioningUi.External external) {
-                mVersioningTypeView.setText(R.string.type_external);
-                mVersioningDescriptionView.setText(getString(R.string.external_versioning_info, external.getCommand()));
-            }
-        }
-
-        PullOrderUi pullOrder = state.getPullOrder();
-        if (pullOrder != mRenderedPullOrder) {
-            mRenderedPullOrder = pullOrder;
-            if (pullOrder != null) {
-                mPullOrderTypeView.setText(pullOrder.getTitleRes());
-                mPullOrderDescriptionView.setText(pullOrder.getDescriptionRes());
-            }
-        }
-
         if (!mPathView
             .getText()
             .toString()
             .equals(state.getPath())) {
             mPathView.setText(state.getPath());
         }
-        Integer accessExplanationRes = state.getAccessExplanationRes();
-        if (accessExplanationRes != null) {
-            mAccessExplanationView.setText(accessExplanationRes);
-        }
-        mFolderTypeView.setEnabled(state.isFolderTypeViewEnabled());
-        boolean ignoreListEnabled = state.isIgnoreListEnabled();
-        mEditIgnoreListTitle.setEnabled(ignoreListEnabled);
-        mEditIgnoreListContent.setEnabled(ignoreListEnabled);
 
         FolderDialog dialog = state.getActiveDialog();
         if (dialog != mRenderedDialog) {
@@ -501,7 +332,7 @@ public class FolderActivity extends SyncthingActivity {
     }
 
     /**
-     * Invoked after user clicked on the {@link #mCustomSyncConditionsDialog} label.
+     * Invoked after user clicked on the {#mCustomSyncConditionsDialog} label.
      */
     private void onCustomSyncConditionsDialogClick() {
         FolderUiState state = viewModel
@@ -563,7 +394,7 @@ public class FolderActivity extends SyncthingActivity {
         }
         mLabelView.removeTextChangedListener(mLabelTextWatcher);
         mIdView.removeTextChangedListener(mIdTextWatcher);
-        mEditIgnoreListContent.removeTextChangedListener(mIgnoreListContentTextWatcher);
+//        mEditIgnoreListContent.removeTextChangedListener(mIgnoreListContentTextWatcher);
         Util.dismissDialogSafe(mActiveDialog, this);
         mActiveDialog = null;
         mRenderedDialog = null;
