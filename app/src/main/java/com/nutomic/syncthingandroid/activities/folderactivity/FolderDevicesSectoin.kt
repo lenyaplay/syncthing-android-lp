@@ -1,7 +1,6 @@
 @file:JvmName("FolderDevicesSection")
 package com.nutomic.syncthingandroid.activities.folderactivity
 
-import android.os.Build
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,22 +14,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -38,109 +30,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.nutomic.syncthingandroid.R
-import com.nutomic.syncthingandroid.theme.ApplicationTheme
-
-fun bind(
-    composeView: ComposeView,
-    viewModel: FolderViewModel,
-    onAddDeviceClick: Runnable,
-    onCustomSyncConditionsDialogClick: Runnable,
-    onPullOrderClick: Runnable,
-    onVersioningClick: Runnable,
-    onDirectoryClick: Runnable,
-    onAdvancedDirectoryClick: Runnable,
-) {
-    composeView.setViewCompositionStrategy(
-        ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed
-    )
-    composeView.setContent {
-        ApplicationTheme {
-            val state by viewModel.uiState.collectAsState()
-            Surface(
-                color = Color.Transparent,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column {
-                    FolderLabelRow(
-                        label = state.label,
-                        onLabelChanged = viewModel::onLabelChanged,
-                    )
-                    FolderIdRow(
-                        id = state.id,
-                        enabled = state.isIdEditable,
-                        onIdChanged = viewModel::onIdChanged,
-                    )
-                    FolderDirectoryRow(
-                        path = state.path,
-                        enabled = state.isPathEditable,
-                        showAdvancedPicker = state.isPathEditable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
-                        onDirectoryClick = onDirectoryClick::run,
-                        onAdvancedDirectoryClick = onAdvancedDirectoryClick::run,
-                    )
-                    FolderDevicesHeader()
-                    FolderDevicesContent(
-                        devices = state.devices,
-                        onDeviceToggled = viewModel::onDeviceToggled,
-                        onPasswordChanged = viewModel::onDeviceEncryptionPasswordChanged,
-                        onAddDeviceClick = onAddDeviceClick::run,
-                    )
-                    FolderTypeRow(
-                        folderType = state.folderType,
-                        accessExplanationRes = state.accessExplanationRes,
-                        enabled = state.isFolderTypeContainerEnabled,
-                        isTypeEnabled = state.isFolderTypeViewEnabled,
-                        onClick = viewModel::onFolderTypeClicked,
-                    )
-                    FolderFileWatcherRow(
-                        checked = state.fsWatcherEnabled,
-                        onCheckedChange = viewModel::onFsWatcherEnabledChanged,
-                    )
-                    FolderFilePausedRow(
-                        checked = state.paused,
-                        onCheckedChange = viewModel::onPausedChanged,
-                    )
-                    if (state.isCustomSyncConditionsVisible) {
-                        FolderCustomSyncConditionsSection(
-                            checked = state.customSyncConditionsEnabled,
-                            detailsEnabled = state.isCustomSyncConditionsDetailsEnabled,
-                            onCheckedChange = viewModel::onCustomSyncConditionChanged,
-                            onOpenDialogClick = onCustomSyncConditionsDialogClick::run,
-                        )
-                    }
-                    if (state.isPullOrderVisible) {
-                        FolderPullOrderRow(
-                            pullOrder = state.pullOrder,
-                            onClick = onPullOrderClick::run,
-                        )
-                    }
-                    FolderVersioningRow(
-                        versioning = state.versioning,
-                        onClick = onVersioningClick::run,
-                    )
-                    if (state.isExpertOptionsVisible) {
-                        FolderIgnoreDeleteRow(
-                            checked = state.ignoreDelete,
-                            onCheckedChange = viewModel::onIgnoreDeleteChanged,
-                        )
-                        HorizontalDivider()
-                        FolderRunScriptRow(
-                            checked = state.runScriptEnabled,
-                            onCheckedChange = viewModel::onRunScriptChanged,
-                        )
-                    }
-                    if (state.isIgnoreListVisible) {
-                        FolderIgnoreListSection(
-                            ignoreListText = state.ignoreListText,
-                            enabled = state.isIgnoreListEnabled,
-                            onIgnoreListChanged = viewModel::onIgnoreListChanged,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
 
 @Composable
 fun FolderDevicesHeader(

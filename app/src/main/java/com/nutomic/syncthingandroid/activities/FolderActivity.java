@@ -5,7 +5,6 @@ import static com.nutomic.syncthingandroid.service.RunConditionMonitor.EXTRA_BEG
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.app.Dialog;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -14,21 +13,16 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.util.Log;
-import android.view.Menu;
-import android.view.MenuItem;
-import android.view.View;
 import android.widget.Toast;
 
+import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
-import androidx.appcompat.app.AlertDialog;
 import androidx.compose.ui.platform.ComposeView;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
-import com.nutomic.syncthingandroid.R;
 import com.nutomic.syncthingandroid.SyncthingApp;
-import com.nutomic.syncthingandroid.activities.folderactivity.FolderDevicesSection;
-import com.nutomic.syncthingandroid.activities.folderactivity.FolderDialog;
+import com.nutomic.syncthingandroid.activities.folderactivity.FolderScreen;
 import com.nutomic.syncthingandroid.activities.folderactivity.FolderUiEffect;
 import com.nutomic.syncthingandroid.activities.folderactivity.FolderUiState;
 import com.nutomic.syncthingandroid.activities.folderactivity.FolderViewModel;
@@ -39,8 +33,6 @@ import com.nutomic.syncthingandroid.service.SyncthingServiceBinder;
 import com.nutomic.syncthingandroid.util.FileUtils;
 import com.nutomic.syncthingandroid.util.FileUtils.ExternalStorageDirType;
 import com.nutomic.syncthingandroid.util.Util;
-
-import org.jetbrains.annotations.NotNull;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -67,17 +59,8 @@ public class FolderActivity extends SyncthingActivity {
     private static final int CHOOSE_FOLDER_REQUEST = 3459;
     public static final int FOLDER_ADD_CODE = 402;
 
-    private View mSavingOverlay;
-
     @Inject
     SharedPreferences mPreferences;
-
-    public boolean isCreateMode() {
-        return viewModel.isCreateMode();
-    }
-
-    private Dialog mActiveDialog;
-    private FolderDialog mRenderedDialog = null;
 
     private final OnBackPressedCallback mBackPressedCallback = new OnBackPressedCallback(true) {
         @Override
@@ -98,6 +81,7 @@ public class FolderActivity extends SyncthingActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        EdgeToEdge.enable(this);
         super.onCreate(savedInstanceState);
         ((SyncthingApp) getApplication())
             .component()
@@ -131,30 +115,21 @@ public class FolderActivity extends SyncthingActivity {
                 getOnBackPressedDispatcher().onBackPressed();
             }
         });
-        setContentView(R.layout.activity_folder);
 
-        setTitle(isCreateMode() ? R.string.create_folder : R.string.edit_folder);
-
-        mSavingOverlay = findViewById(R.id.savingOverlay);
-        viewModel.observeSavingOverlay(this, isSaving -> {
-            if (mSavingOverlay == null) return;
-            mSavingOverlay.setVisibility(isSaving ? View.VISIBLE : View.GONE);
-            invalidateOptionsMenu();
-        });
-
-        viewModel.observeUiState(this, this::render);
-
-        if (mSavingOverlay != null && mSavingOverlay.getBackground() != null) {
-            mSavingOverlay
-                .getBackground()
-                .mutate()
-                .setAlpha(210);
-        }
-
-        ComposeView devicesComposeView = findViewById(R.id.devicesComposeView);
-        FolderDevicesSection.bind(devicesComposeView, viewModel, this::showAddDeviceDialog,
-            this::onCustomSyncConditionsDialogClick, this::showPullOrderDialog, this::showVersioningDialog,
-             this::onPathViewClick,this::onSelectAdvancedDirectoryClick);
+        ComposeView composeView = new ComposeView(this);
+        setContentView(composeView);
+        FolderScreen.bind(
+            composeView,
+            viewModel,
+            this::showAddDeviceDialog,
+            this::onCustomSyncConditionsDialogClick,
+            this::showPullOrderDialog,
+            this::showVersioningDialog,
+            this::onPathViewClick,
+            this::onSelectAdvancedDirectoryClick,
+            this::onSave,
+            () -> viewModel.onDeleteConfirmed(getApi())
+        );
 
         Intent intent = getIntent();
         viewModel.initialize(intent.getStringExtra(EXTRA_FOLDER_ID), intent.getStringExtra(EXTRA_FOLDER_LABEL),
@@ -162,32 +137,6 @@ public class FolderActivity extends SyncthingActivity {
 
         // Register OnBackPressedCallback
         getOnBackPressedDispatcher().addCallback(this, mBackPressedCallback);
-    }
-
-
-    private void render(@NotNull FolderUiState state) {
-        FolderDialog dialog = state.getActiveDialog();
-        if (dialog != mRenderedDialog) {
-            mRenderedDialog = dialog;
-            Util.dismissDialogSafe(mActiveDialog, this);
-            mActiveDialog = null;
-
-            if (dialog == FolderDialog.DELETE) {
-                mActiveDialog = new AlertDialog.Builder(this)
-                    .setMessage(R.string.remove_folder_confirm)
-                    .setPositiveButton(android.R.string.yes, (d, i) -> viewModel.onDeleteConfirmed(getApi()))
-                    .setNegativeButton(android.R.string.no, (d, i) -> viewModel.onDialogDismissed())
-                    .setOnCancelListener(d -> viewModel.onDialogDismissed())
-                    .show();
-            } else if (dialog == FolderDialog.DISCARD) {
-                mActiveDialog = new AlertDialog.Builder(this)
-                    .setMessage(R.string.dialog_discard_changes)
-                    .setPositiveButton(android.R.string.ok, (d, i) -> viewModel.onDiscardConfirmed())
-                    .setNegativeButton(android.R.string.cancel, (d, i) -> viewModel.onDialogDismissed())
-                    .setOnCancelListener(d -> viewModel.onDialogDismissed())
-                    .show();
-            }
-        }
     }
 
     /**
@@ -297,9 +246,6 @@ public class FolderActivity extends SyncthingActivity {
                 .getNotificationHandler()
                 .cancelConsentNotification(getIntent().getIntExtra(EXTRA_NOTIFICATION_ID, 0));
         }
-        Util.dismissDialogSafe(mActiveDialog, this);
-        mActiveDialog = null;
-        mRenderedDialog = null;
     }
 
     /**
@@ -313,42 +259,6 @@ public class FolderActivity extends SyncthingActivity {
         syncthingService
             .getNotificationHandler()
             .cancelConsentNotification(getIntent().getIntExtra(EXTRA_NOTIFICATION_ID, 0));
-    }
-
-    @Override
-    public boolean onCreateOptionsMenu(Menu menu) {
-        getMenuInflater().inflate(R.menu.folder_settings, menu);
-        return super.onCreateOptionsMenu(menu);
-    }
-
-    @Override
-    public boolean onPrepareOptionsMenu(Menu menu) {
-        MenuItem saveItem = menu.findItem(R.id.save);
-        saveItem.setTitle(isCreateMode() ? R.string.create : R.string.save_title);
-        saveItem.setEnabled(!(viewModel != null && viewModel.isSaving()));
-        MenuItem removeItem = menu.findItem(R.id.remove);
-        removeItem.setVisible(!isCreateMode());
-        removeItem.setEnabled(!(viewModel != null && viewModel.isSaving()));
-        return true;
-    }
-
-    @Override
-    public boolean onOptionsItemSelected(MenuItem item) {
-        if (viewModel != null && viewModel.isSaving()) {
-            return true;
-        }
-        int itemId = item.getItemId();
-        if (itemId == R.id.save) {
-            onSave();
-            return true;
-        } else if (itemId == R.id.remove) {
-            viewModel.onDeleteClicked();
-            return true;
-        } else if (itemId == android.R.id.home) {
-            mBackPressedCallback.handleOnBackPressed();
-            return true;
-        }
-        return super.onOptionsItemSelected(item);
     }
 
     @Override

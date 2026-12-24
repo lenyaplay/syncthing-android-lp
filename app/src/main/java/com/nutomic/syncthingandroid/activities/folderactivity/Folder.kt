@@ -601,17 +601,6 @@ class FolderViewModel(
         }
     }
 
-    fun observeUiState(
-        owner: LifecycleOwner,
-        onState: Consumer<FolderUiState>,
-    ) {
-        owner.lifecycleScope.launch {
-            owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                uiState.collect { onState.accept(it) }
-            }
-        }
-    }
-
     fun observeEffects(
         owner: LifecycleOwner,
         onEffect: Consumer<FolderUiEffect>,
@@ -808,19 +797,6 @@ class FolderViewModel(
             if (dfStVersionsDir != null) {
                 // Create ".stversions/.nomedia" file.
                 safCreateFile(dfStVersionsDir, ".nomedia", "")
-            }
-        }
-    }
-
-    fun observeSavingOverlay(
-        owner: LifecycleOwner,
-        onChanged: Consumer<Boolean>,
-    ) {
-        owner.lifecycleScope.launch {
-            owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                savingFlow.collect { isSaving ->
-                    onChanged.accept(isSaving)
-                }
             }
         }
     }
