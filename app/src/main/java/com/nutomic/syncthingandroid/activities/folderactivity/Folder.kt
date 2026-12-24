@@ -175,6 +175,7 @@ data class FolderUiState(
     val isExpertMode: Boolean = false,
     val path: String = "",
     val canWriteToPath: Boolean = false, // Indicates the result of the write test to mFolder.path on dialog init or after a path change.
+    val ignoreListText: String = "",
     val fsWatcherEnabled: Boolean = false,
     val paused: Boolean = false,
     val ignoreDelete: Boolean = false,
@@ -369,6 +370,19 @@ class FolderViewModel(
         hasUnsavedChanges = true
     }
 
+    fun onIgnoreListLoaded(lines: List<String>?) {
+        if (lines == null) return
+        val text = lines.joinToString("\n")
+        _uiState.update { it.copy(ignoreListText = text) }
+    }
+
+    fun onIgnoreListChanged(newText: String) {
+        if (_uiState.value.ignoreListText == newText) return
+        _uiState.update { it.copy(ignoreListText = newText) }
+        hasIgnoreListChanges = true
+        hasUnsavedChanges = true
+    }
+
     fun observeUiState(
         owner: LifecycleOwner,
         onState: Consumer<FolderUiState>,
@@ -426,7 +440,6 @@ class FolderViewModel(
     }
 
     fun save(
-        getIgnoreList: () -> List<String>,
         restApi: RestApi?,
         configRouter: ConfigRouter,
     ) {
@@ -491,7 +504,12 @@ class FolderViewModel(
 
         // Update folder via restApi and send the config to REST endpoint.
         if (hasIgnoreListChanges) {
-            configRouter.postFolderIgnoreList(restApi, folder, getIgnoreList().toTypedArray())
+            // TODO: понять и перевести
+            // Pattern.compile("\n").split(...) работает 1-в-1 как Java String.split("\n"):
+            // отбрасывает хвостовые пустые строки и возвращает arrayOf("") для пустой строки
+            // (в отличие от Kotlin String.split("\n"), который оставляет хвостовые "").
+            val ignore = java.util.regex.Pattern.compile("\n").split(_uiState.value.ignoreListText)
+            configRouter.postFolderIgnoreList(restApi, folder, ignore)
         }
 
         // Update folder using RestApi or ConfigXml.

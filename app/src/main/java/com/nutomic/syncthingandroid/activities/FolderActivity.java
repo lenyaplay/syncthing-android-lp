@@ -264,8 +264,7 @@ public class FolderActivity extends SyncthingActivity {
     private final TextWatcher mIgnoreListContentTextWatcher = new TextWatcherAdapter() {
         @Override
         public void afterTextChanged(Editable s) {
-            setIgnoreListChanges(true);
-            setUnsavedChanges(true);
+            viewModel.onIgnoreListChanged(mEditIgnoreListContent.getText().toString());
         }
     };
 
@@ -403,6 +402,9 @@ public class FolderActivity extends SyncthingActivity {
         mPullOrderContainer.setOnClickListener(v -> showPullOrderDialog());
         findViewById(R.id.versioningContainer).setOnClickListener(v -> showVersioningDialog());
 
+        mEditIgnoreListContent.setMaxLines(Integer.MAX_VALUE);
+        mEditIgnoreListContent.addTextChangedListener(mIgnoreListContentTextWatcher);
+
         if (savedInstanceState != null) {
             Log.d(TAG, "Retrieving state from savedInstanceState ...");
             Folder restored = new Gson().fromJson(savedInstanceState.getString("mFolder"), Folder.class);
@@ -472,6 +474,7 @@ public class FolderActivity extends SyncthingActivity {
         setCheckedSilent(mIgnoreDelete, mCheckedListener, state.getIgnoreDelete());
         setCheckedSilent(mRunScriptSwitch, mCheckedListener, state.getRunScriptEnabled());
         setCheckedSilent(mCustomSyncConditionsSwitch, mCheckedListener, state.getCustomSyncConditionsEnabled());
+        setTextSilent(mEditIgnoreListContent, mIgnoreListContentTextWatcher, state.getIgnoreListText());
 
         boolean idEditable = state.isIdEditable();
         // Add how work explanation
@@ -720,13 +723,10 @@ public class FolderActivity extends SyncthingActivity {
     }
 
     private void onReceiveFolderIgnoreList(FolderIgnoreList folderIgnoreList) {
-        mEditIgnoreListContent.setMaxLines(Integer.MAX_VALUE);
-        mEditIgnoreListContent.removeTextChangedListener(mIgnoreListContentTextWatcher);
-        if (folderIgnoreList.ignore != null) {
-            String ignoreList = TextUtils.join("\n", folderIgnoreList.ignore);
-            mEditIgnoreListContent.setText(ignoreList);
-        }
-        mEditIgnoreListContent.addTextChangedListener(mIgnoreListContentTextWatcher);
+        List<String> lines = (folderIgnoreList != null && folderIgnoreList.ignore != null)
+                ? Arrays.asList(folderIgnoreList.ignore)
+                : null;
+        viewModel.onIgnoreListLoaded(lines);
     }
 
     private void updateViewsAndSetListeners() {
@@ -906,11 +906,7 @@ public class FolderActivity extends SyncthingActivity {
     }
 
     private void onSave() {
-        viewModel.save(() -> {
-            // Update ignore list.
-            String[] ignore = mEditIgnoreListContent.getText().toString().split("\n");
-            return Arrays.asList(ignore);
-        }, getApi(), mConfig);
+        viewModel.save(getApi(), mConfig);
     }
 
     private void showDiscardDialog() {
