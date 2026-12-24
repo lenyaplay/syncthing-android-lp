@@ -41,6 +41,7 @@ import com.nutomic.syncthingandroid.activities.folderactivity.FolderTypeUi;
 import com.nutomic.syncthingandroid.activities.folderactivity.FolderUiEffect;
 import com.nutomic.syncthingandroid.activities.folderactivity.FolderUiState;
 import com.nutomic.syncthingandroid.activities.folderactivity.FolderViewModel;
+import com.nutomic.syncthingandroid.activities.folderactivity.PullOrderUi;
 import com.nutomic.syncthingandroid.activities.folderactivity.VersioningUi;
 import com.nutomic.syncthingandroid.model.Device;
 import com.nutomic.syncthingandroid.model.Folder;
@@ -156,6 +157,9 @@ public class FolderActivity extends SyncthingActivity {
     private FolderTypeUi mRenderedFolderType = null;
     private ViewGroup mFolderTypeContainer;
     private VersioningUi mRenderedVersioning = null;
+
+    private PullOrderUi mRenderedPullOrder = null;
+
     @Inject
     SharedPreferences mPreferences;
 
@@ -449,10 +453,6 @@ public class FolderActivity extends SyncthingActivity {
             }
         }
 
-        if (isCreateMode()) {
-            mEditIgnoreListTitle.setEnabled(false);
-            mEditIgnoreListContent.setEnabled(false);
-        }
         checkWriteAndUpdateUI();
         updateViewsAndSetListeners();
 
@@ -542,6 +542,27 @@ public class FolderActivity extends SyncthingActivity {
                 mVersioningDescriptionView.setText(getString(R.string.external_versioning_info, external.getCommand()));
             }
         }
+
+        PullOrderUi pullOrder = state.getPullOrder();
+        if (pullOrder != mRenderedPullOrder) {
+            mRenderedPullOrder = pullOrder;
+            if (pullOrder != null) {
+                mPullOrderTypeView.setText(pullOrder.getTitleRes());
+                mPullOrderDescriptionView.setText(pullOrder.getDescriptionRes());
+            }
+        }
+
+        if (!mPathView.getText().toString().equals(state.getPath())) {
+            mPathView.setText(state.getPath());
+        }
+        Integer accessExplanationRes = state.getAccessExplanationRes();
+        if (accessExplanationRes != null) {
+            mAccessExplanationView.setText(accessExplanationRes);
+        }
+        mFolderTypeView.setEnabled(state.isFolderTypeViewEnabled());
+        boolean ignoreListEnabled = state.isIgnoreListEnabled();
+        mEditIgnoreListTitle.setEnabled(ignoreListEnabled);
+        mEditIgnoreListContent.setEnabled(ignoreListEnabled);
     }
 
     private void restoreDialogStates(Bundle savedInstanceState) {
@@ -709,9 +730,6 @@ public class FolderActivity extends SyncthingActivity {
     }
 
     private void updateViewsAndSetListeners() {
-        // Update views
-        updatePullOrderDescription();
-
         // Populate devicesList.
         RestApi restApi = getApi();
         List<Device> devicesList = mConfig.getDevices(restApi, false);
@@ -779,7 +797,6 @@ public class FolderActivity extends SyncthingActivity {
     @Override
     public void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        final var folder = getFolder();
         if (resultCode == Activity.RESULT_OK && requestCode == CHOOSE_FOLDER_REQUEST) {
             // This result case only occurs on API level >= Build.VERSION_CODES.LOLLIPOP (21)
             setFolderUri(data.getData());
@@ -792,24 +809,22 @@ public class FolderActivity extends SyncthingActivity {
                 targetPath = Util.formatPath(targetPath);
             }
             if (targetPath == null || TextUtils.isEmpty(targetPath) || (targetPath.equals(File.separator))) {
-                folder.path = "";
                 setFolderUri(null);
-                checkWriteAndUpdateUI();
+                viewModel.onPathChanged("", false);
                 // Show message to the user suggesting to select a folder on internal or external storage.
                 Toast.makeText(this, R.string.toast_invalid_folder_selected, Toast.LENGTH_LONG).show();
                 return;
             }
-            folder.path = FileUtils.cutTrailingSlash(targetPath);
-            Log.v(TAG, "onActivityResult/CHOOSE_FOLDER_REQUEST: Got directory path '" + folder.path + "'");
+            String cleanPath = FileUtils.cutTrailingSlash(targetPath);
+            Log.v(TAG, "onActivityResult/CHOOSE_FOLDER_REQUEST: Got directory path '" + cleanPath + "'");
+            viewModel.onPathChanged(cleanPath, true);
             checkWriteAndUpdateUI();
-            // Postpone sending the config changes using syncthing REST API.
-            setUnsavedChanges(true);
         } else if (resultCode == Activity.RESULT_OK && requestCode == FolderPickerActivity.DIRECTORY_REQUEST_CODE) {
-            folder.path = FileUtils.cutTrailingSlash(data.getStringExtra(FolderPickerActivity.EXTRA_RESULT_DIRECTORY));
-            Log.v(TAG, "onActivityResult/DIRECTORY_REQUEST_CODE: Got directory path '" + folder.path + "'");
+            String rawPath = data.getStringExtra(FolderPickerActivity.EXTRA_RESULT_DIRECTORY);
+            String cleanPath = rawPath != null ? FileUtils.cutTrailingSlash(rawPath) : "";
+            Log.v(TAG, "onActivityResult/DIRECTORY_REQUEST_CODE: Got directory path '" + cleanPath + "'");
+            viewModel.onPathChanged(cleanPath, true);
             checkWriteAndUpdateUI();
-            // Postpone sending the config changes using syncthing REST API.
-            setUnsavedChanges(true);
         } else if (resultCode == Activity.RESULT_OK && requestCode == FILE_VERSIONING_DIALOG_REQUEST) {
             Bundle extras = data.getExtras();
             if (extras != null) {
@@ -824,7 +839,7 @@ public class FolderActivity extends SyncthingActivity {
             }
         } else if (resultCode == Activity.RESULT_OK && requestCode == FOLDER_TYPE_DIALOG_REQUEST) {
             String newFolderType = data.getStringExtra(FolderTypeDialogActivity.EXTRA_RESULT_FOLDER_TYPE);
-            if (!isCreateMode() && newFolderType.equals(Constants.FOLDER_TYPE_RECEIVE_ENCRYPTED)) {
+            if (!isCreateMode() && Constants.FOLDER_TYPE_RECEIVE_ENCRYPTED.equals(newFolderType)) {
                 // Disallow switching existing folder's type to receiveEncrypted.
                 // SyncthingNative also does this. Posting a wrong config will result in http code 500.
                 Toast.makeText(this, R.string.folder_type_switch_to_receive_encrypted_not_allowed, Toast.LENGTH_LONG).show();
@@ -832,9 +847,8 @@ public class FolderActivity extends SyncthingActivity {
             }
             viewModel.onFolderTypeChanged(newFolderType, true);
         } else if (resultCode == Activity.RESULT_OK && requestCode == PULL_ORDER_DIALOG_REQUEST) {
-            folder.order = data.getStringExtra(PullOrderDialogActivity.EXTRA_RESULT_PULL_ORDER);
-            updatePullOrderDescription();
-            setUnsavedChanges(true);
+            final var newPullOrder = data.getStringExtra(PullOrderDialogActivity.EXTRA_RESULT_PULL_ORDER);
+            viewModel.onPullOrderChanged(newPullOrder);
         } else if (resultCode == Activity.RESULT_OK && requestCode == DeviceActivity.DEVICE_ADD_CODE) {
             updateViewsAndSetListeners();
         }
@@ -844,44 +858,11 @@ public class FolderActivity extends SyncthingActivity {
      * Prerequisite: mFolder.path must be non-empty
      */
     private void checkWriteAndUpdateUI() {
-        final var folder = getFolder();
-        mPathView.setText(folder.path);
-        if (TextUtils.isEmpty(folder.path)) {
+        String path = getFolder().path;
+        if (TextUtils.isEmpty(path)) {
             return;
         }
-
-        /**
-         * Check if the permissions we have on that folder is readonly or readwrite.
-         * Access level readonly: folder can only be configured "sendonly".
-         * Access level readwrite: folder can be configured "sendonly" or "sendreceive".
-         */
-        viewModel.onCanWriteToPathChanged(Util.nativeBinaryCanWriteToPath(FolderActivity.this, folder.path));
-        if (canWriteToPath()) {
-            mAccessExplanationView.setText(R.string.folder_path_readwrite);
-            mFolderTypeView.setEnabled(true);
-            if (!isCreateMode()) {
-                mEditIgnoreListTitle.setEnabled(true);
-                mEditIgnoreListContent.setEnabled(true);
-            }
-            /**
-             * Suggest folder type FOLDER_TYPE_SEND_RECEIVE for folders to be created
-             * because the user most probably intentionally chose a special folder like
-             * "[storage]/Android/data/com.nutomic.syncthingandroid/files"
-             * or enabled root mode thus having write access.
-             * Default from {@link #initFolder} was already set in {@link #onCreate}.
-             *      mFolder.type = Constants.FOLDER_TYPE_SEND_RECEIVE;
-             * We won't set it again here as this would cause user selection to be reset on
-             * screen rotation - as we don't know if we restored the activity or created
-             * a fresh one.
-             */
-        } else {
-            // Force "sendonly" folder.
-            mAccessExplanationView.setText(R.string.folder_path_readonly);
-            mFolderTypeView.setEnabled(false);
-            mEditIgnoreListTitle.setEnabled(false);
-            mEditIgnoreListContent.setEnabled(false);
-            viewModel.onFolderTypeChanged(Constants.FOLDER_TYPE_SEND_ONLY, false);
-        }
+        viewModel.onPathWriteChecked(Util.nativeBinaryCanWriteToPath(FolderActivity.this, path));
     }
 
     private void addEmptyDeviceListView() {
@@ -938,43 +919,5 @@ public class FolderActivity extends SyncthingActivity {
             finish();
         }).setNegativeButton(android.R.string.cancel, null).create();
         mDiscardDialog.show();
-    }
-
-    private void updatePullOrderDescription() {
-        final var mFolder = getFolder();
-        if (mFolder == null) {
-            return;
-        }
-
-        if (TextUtils.isEmpty(mFolder.order)) {
-            setPullOrderDescription(getString(R.string.pull_order_type_random), getString(R.string.pull_order_type_random_description));
-            return;
-        }
-
-        switch (mFolder.order) {
-            case "random":
-                setPullOrderDescription(getString(R.string.pull_order_type_random), getString(R.string.pull_order_type_random_description));
-                break;
-            case "alphabetic":
-                setPullOrderDescription(getString(R.string.pull_order_type_alphabetic), getString(R.string.pull_order_type_alphabetic_description));
-                break;
-            case "smallestFirst":
-                setPullOrderDescription(getString(R.string.pull_order_type_smallestFirst), getString(R.string.pull_order_type_smallestFirst_description));
-                break;
-            case "largestFirst":
-                setPullOrderDescription(getString(R.string.pull_order_type_largestFirst), getString(R.string.pull_order_type_largestFirst_description));
-                break;
-            case "oldestFirst":
-                setPullOrderDescription(getString(R.string.pull_order_type_oldestFirst), getString(R.string.pull_order_type_oldestFirst_description));
-                break;
-            case "newestFirst":
-                setPullOrderDescription(getString(R.string.pull_order_type_newestFirst), getString(R.string.pull_order_type_newestFirst_description));
-                break;
-        }
-    }
-
-    private void setPullOrderDescription(String type, String description) {
-        mPullOrderTypeView.setText(type);
-        mPullOrderDescriptionView.setText(description);
     }
 }

@@ -126,11 +126,54 @@ sealed interface VersioningUi {
     }
 }
 
+enum class PullOrderUi(
+    val apiValue: String,
+    @StringRes val titleRes: Int,
+    @StringRes val descriptionRes: Int,
+) {
+    RANDOM(
+        "random",
+        R.string.pull_order_type_random,
+        R.string.pull_order_type_random_description,
+    ),
+    ALPHABETIC(
+        "alphabetic",
+        R.string.pull_order_type_alphabetic,
+        R.string.pull_order_type_alphabetic_description,
+    ),
+    SMALLEST_FIRST(
+        "smallestFirst",
+        R.string.pull_order_type_smallestFirst,
+        R.string.pull_order_type_smallestFirst_description,
+    ),
+    LARGEST_FIRST(
+        "largestFirst",
+        R.string.pull_order_type_largestFirst,
+        R.string.pull_order_type_largestFirst_description,
+    ),
+    OLDEST_FIRST(
+        "oldestFirst",
+        R.string.pull_order_type_oldestFirst,
+        R.string.pull_order_type_oldestFirst_description,
+    ),
+    NEWEST_FIRST(
+        "newestFirst",
+        R.string.pull_order_type_newestFirst,
+        R.string.pull_order_type_newestFirst_description,
+    );
+
+    companion object {
+        fun fromApiValue(value: String?): PullOrderUi? =
+            if (value.isNullOrEmpty()) RANDOM else entries.firstOrNull { it.apiValue == value }
+    }
+}
+
 data class FolderUiState(
     val label: String = "",
     val id: String = "",
     val isCreateMode: Boolean = false,
     val isExpertMode: Boolean = false,
+    val path: String = "",
     val canWriteToPath: Boolean = false, // Indicates the result of the write test to mFolder.path on dialog init or after a path change.
     val fsWatcherEnabled: Boolean = false,
     val paused: Boolean = false,
@@ -139,6 +182,7 @@ data class FolderUiState(
     val customSyncConditionsEnabled: Boolean = false,
     val folderType: FolderTypeUi? = FolderTypeUi.SEND_RECEIVE,
     val versioning: VersioningUi? = VersioningUi.None,
+    val pullOrder: PullOrderUi? = PullOrderUi.RANDOM,
 ) {
     val isIdEditable: Boolean get() = isCreateMode
     val isPathEditable: Boolean get() = isCreateMode
@@ -151,7 +195,21 @@ data class FolderUiState(
         get() = folderType != FolderTypeUi.RECEIVE_ENCRYPTED
     val isPullOrderVisible: Boolean
         get() = isExpertMode && folderType != FolderTypeUi.SEND_ONLY
+    @get:StringRes
+    val accessExplanationRes: Int?
+        get() = when {
+            path.isEmpty() -> null
+            canWriteToPath -> R.string.folder_path_readwrite
+            else -> R.string.folder_path_readonly
+        }
+
+    val isFolderTypeViewEnabled: Boolean
+        get() = path.isEmpty() || canWriteToPath
+
+    val isIgnoreListEnabled: Boolean
+        get() = !isCreateMode && (path.isEmpty() || canWriteToPath)
 }
+
 
 class FolderViewModel(
     private val sharedPreferences: SharedPreferences,
@@ -179,7 +237,6 @@ class FolderViewModel(
 
     // For java
     val isCreateMode: Boolean get() = _uiState.value.isCreateMode
-    val isExpertModeEnabled: Boolean get() = _uiState.value.isExpertMode
     val canWriteToPath: Boolean get() = _uiState.value.canWriteToPath
 
     var folder: Folder = Folder()
@@ -203,15 +260,33 @@ class FolderViewModel(
                     ),
                     folderType = FolderTypeUi.fromApiValue(value.type),
                     versioning = VersioningUi.fromModel(value.versioning),
+                    pullOrder = PullOrderUi.fromApiValue(value.order),
+                    path = value.path.orEmpty(),
                 )
             }
         }
 
-    fun onCanWriteToPathChanged(canWrite: Boolean) {
-        if (_uiState.value.canWriteToPath == canWrite) return
-        _uiState.update { it.copy(canWriteToPath = canWrite) }
+    fun onPathChanged(newPath: String, markUnsaved: Boolean) {
+        folder.path = newPath
+        _uiState.update { it.copy(path = newPath) }
+        if (markUnsaved) {
+            hasUnsavedChanges = true
+        }
     }
 
+    fun onPathWriteChecked(canWrite: Boolean) {
+        if (!canWrite) {
+            folder.type = Constants.FOLDER_TYPE_SEND_ONLY
+            _uiState.update {
+                it.copy(
+                    canWriteToPath = false,
+                    folderType = FolderTypeUi.SEND_ONLY,
+                )
+            }
+        } else {
+            _uiState.update { it.copy(canWriteToPath = true) }
+        }
+    }
     fun onFolderTypeChanged(newType: String, markUnsaved: Boolean) {
         folder.type = newType
         _uiState.update { it.copy(folderType = FolderTypeUi.fromApiValue(newType)) }
@@ -284,6 +359,13 @@ class FolderViewModel(
             folder.versioning.type = type.orEmpty()
         }
         _uiState.update { it.copy(versioning = VersioningUi.fromModel(folder.versioning)) }
+        hasUnsavedChanges = true
+    }
+
+    fun onPullOrderChanged(newOrder: String?) {
+        if (folder.order == newOrder) return
+        folder.order = newOrder
+        _uiState.update { it.copy(pullOrder = PullOrderUi.fromApiValue(newOrder)) }
         hasUnsavedChanges = true
     }
 
@@ -362,17 +444,16 @@ class FolderViewModel(
             emitEffect(FolderUiEffect.ShowToast(R.string.folder_path_required))
             return
         }
-        setSavingState(true)
-
-        sharedPreferences.edit {
-            putBoolean(
-                Constants.DYN_PREF_OBJECT_FOLDER_RUN_SCRIPT(folder.id),
-                _uiState.value.runScriptEnabled
-            )
-        }
 
         if (_uiState.value.isCreateMode) {
-            Log.v(TAG, "onSave: Adding folder with ID = '" + folder.id + "'")
+            setSavingState(true)
+            sharedPreferences.edit {
+                putBoolean(
+                    Constants.DYN_PREF_OBJECT_FOLDER_RUN_SCRIPT(folder.id),
+                    _uiState.value.runScriptEnabled
+                )
+            }
+            Log.v(TAG, "onSave: Adding folder with ID = '${folder.id}'")
             viewModelScope.launch {
                 try {
                     preCreateFolderStruct(folderUri, folder.path)
@@ -394,9 +475,14 @@ class FolderViewModel(
             return
         }
 
+        setSavingState(true)
         // Save folder specific preferences.
-        Log.v(TAG, "onSave: Updating folder with ID = \'" + folder.id + "\'")
+        Log.v(TAG, "onSave: Updating folder with ID = '${folder.id}'")
         sharedPreferences.edit {
+            putBoolean(
+                Constants.DYN_PREF_OBJECT_FOLDER_RUN_SCRIPT(folder.id),
+                _uiState.value.runScriptEnabled
+            )
             putBoolean(
                 Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id),
                 _uiState.value.customSyncConditionsEnabled
@@ -408,7 +494,7 @@ class FolderViewModel(
             configRouter.postFolderIgnoreList(restApi, folder, getIgnoreList().toTypedArray())
         }
 
-        // Update folder using RestApi or ConfigXml
+        // Update folder using RestApi or ConfigXml.
         configRouter.updateFolder(restApi, folder)
         emitEffect(FolderUiEffect.Finish(AppCompatActivity.RESULT_OK))
     }
