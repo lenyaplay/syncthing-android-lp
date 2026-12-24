@@ -15,15 +15,12 @@ import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
 import android.util.Log;
-import android.util.TypedValue;
-import android.view.LayoutInflater;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.CompoundButton;
 import android.widget.EditText;
-import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -31,12 +28,14 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.SwitchCompat;
+import androidx.compose.ui.platform.ComposeView;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
 import com.google.gson.Gson;
 import com.nutomic.syncthingandroid.R;
 import com.nutomic.syncthingandroid.SyncthingApp;
+import com.nutomic.syncthingandroid.activities.folderactivity.FolderDevicesSection;
 import com.nutomic.syncthingandroid.activities.folderactivity.FolderTypeUi;
 import com.nutomic.syncthingandroid.activities.folderactivity.FolderUiEffect;
 import com.nutomic.syncthingandroid.activities.folderactivity.FolderUiState;
@@ -48,7 +47,6 @@ import com.nutomic.syncthingandroid.model.Folder;
 import com.nutomic.syncthingandroid.model.FolderIgnoreList;
 import com.nutomic.syncthingandroid.model.SharedWithDevice;
 import com.nutomic.syncthingandroid.service.Constants;
-import com.nutomic.syncthingandroid.service.RestApi;
 import com.nutomic.syncthingandroid.service.SyncthingService;
 import com.nutomic.syncthingandroid.service.SyncthingServiceBinder;
 import com.nutomic.syncthingandroid.util.ConfigRouter;
@@ -63,15 +61,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.TimeUnit;
 
 import javax.inject.Inject;
-
-import static android.util.TypedValue.COMPLEX_UNIT_DIP;
-import static android.view.Gravity.CENTER_VERTICAL;
-import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
-import static androidx.core.view.MarginLayoutParamsCompat.setMarginEnd;
-import static androidx.core.view.MarginLayoutParamsCompat.setMarginStart;
 
 import static com.nutomic.syncthingandroid.service.RunConditionMonitor.ACTION_SYNC_TRIGGER_FIRED;
 import static com.nutomic.syncthingandroid.service.RunConditionMonitor.EXTRA_BEGIN_ACTIVE_TIME_WINDOW;
@@ -133,7 +124,6 @@ public class FolderActivity extends SyncthingActivity {
     private TextView mFolderTypeTitleView;
     private TextView mFolderTypeView;
     private TextView mFolderTypeDescriptionView;
-    private ViewGroup mDevicesContainer;
     private SwitchCompat mFolderFileWatcher;
     private SwitchCompat mFolderPaused;
     private SwitchCompat mCustomSyncConditionsSwitch;
@@ -236,31 +226,6 @@ public class FolderActivity extends SyncthingActivity {
         }
     };
 
-    private final TextWatcher mEncryptPassViewWatcher = new TextWatcherAdapter() {
-        @Override
-        public void afterTextChanged(Editable s) {
-            final var mFolder = getFolder();
-            // Loop through devices the folder is shared to and update encryptionPassword property.
-            for (int i = 0; i < mDevicesContainer.getChildCount(); i++) {
-                if (mDevicesContainer.getChildAt(i) instanceof TextView) {
-                    continue;
-                }
-                LinearLayout deviceView = (LinearLayout) mDevicesContainer.getChildAt(i);
-
-                SwitchCompat switchView = (SwitchCompat) deviceView.getChildAt(0);
-                SharedWithDevice device = mFolder.getDevice(((SharedWithDevice) switchView.getTag()).deviceID);
-                if (device != null) {
-                    EditText encryptPassView = (EditText) deviceView.getChildAt(1);
-                    String newEncryptionPassword = encryptPassView.getText().toString();
-                    if (!device.encryptionPassword.equals(newEncryptionPassword)) {
-                        device.encryptionPassword = newEncryptionPassword;
-                        setUnsavedChanges(true);
-                    }
-                }
-            }
-        }
-    };
-
     private final TextWatcher mIgnoreListContentTextWatcher = new TextWatcherAdapter() {
         @Override
         public void afterTextChanged(Editable s) {
@@ -273,7 +238,6 @@ public class FolderActivity extends SyncthingActivity {
     private final CompoundButton.OnCheckedChangeListener mCheckedListener = new CompoundButton.OnCheckedChangeListener() {
         @Override
         public void onCheckedChanged(CompoundButton view, boolean isChecked) {
-            final var mFolder = getFolder();
             int id = view.getId();
             if (id == R.id.fileWatcher) {
                 viewModel.onFsWatcherEnabledChanged(isChecked);
@@ -281,26 +245,6 @@ public class FolderActivity extends SyncthingActivity {
                 viewModel.onPausedChanged(isChecked);
             } else if (id == R.id.customSyncConditionsSwitch) {
                 viewModel.onCustomSyncConditionChanged(isChecked);
-            } else if (id == R.id.device_toggle) {
-                SharedWithDevice device = (SharedWithDevice) view.getTag();
-
-                // Loop through devices the folder is shared to and show/hide encryptionPassword UI.
-                for (int i = 0; i < mDevicesContainer.getChildCount(); i++) {
-                    LinearLayout deviceView = (LinearLayout) mDevicesContainer.getChildAt(i);
-                    SwitchCompat switchView = (SwitchCompat) deviceView.getChildAt(0);
-                    if (device == ((SharedWithDevice) switchView.getTag())) {
-                        EditText encryptPassView = (EditText) deviceView.getChildAt(1);
-                        encryptPassView.setVisibility(isChecked ? View.VISIBLE : View.GONE);
-                        break;
-                    }
-                }
-
-                if (isChecked) {
-                    mFolder.addDevice(device);
-                } else {
-                    mFolder.removeDevice(device.deviceID);
-                }
-                setUnsavedChanges(true);
             } else if (id == R.id.runScriptSwitch) {
                 viewModel.onRunScriptChanged(isChecked);
             } else if (id == R.id.ignoreDelete) {
@@ -374,7 +318,6 @@ public class FolderActivity extends SyncthingActivity {
         mRunScriptSwitch.setOnCheckedChangeListener(mCheckedListener);
         mIgnoreDelete = findViewById(R.id.ignoreDelete);
         mIgnoreDelete.setOnCheckedChangeListener(mCheckedListener);
-        mDevicesContainer = findViewById(R.id.devicesContainer);
         mEditIgnoreListTitle = findViewById(R.id.edit_ignore_list_title);
         mEditIgnoreListContent = findViewById(R.id.edit_ignore_list_content);
         mSavingOverlay = findViewById(R.id.savingOverlay);
@@ -404,6 +347,9 @@ public class FolderActivity extends SyncthingActivity {
 
         mEditIgnoreListContent.setMaxLines(Integer.MAX_VALUE);
         mEditIgnoreListContent.addTextChangedListener(mIgnoreListContentTextWatcher);
+
+        ComposeView devicesComposeView = findViewById(R.id.devicesComposeView);
+        FolderDevicesSection.bind(devicesComposeView, viewModel, this::showAddDeviceDialog);
 
         if (savedInstanceState != null) {
             Log.d(TAG, "Retrieving state from savedInstanceState ...");
@@ -730,17 +676,8 @@ public class FolderActivity extends SyncthingActivity {
     }
 
     private void updateViewsAndSetListeners() {
-        // Populate devicesList.
-        RestApi restApi = getApi();
-        List<Device> devicesList = mConfig.getDevices(restApi, false);
-        mDevicesContainer.removeAllViews();
-        if (devicesList.isEmpty()) {
-            addEmptyDeviceListView();
-        } else {
-            for (Device device : devicesList) {
-                addDeviceViewAndSetListener(device, getLayoutInflater());
-            }
-        }
+        List<Device> devicesList = mConfig.getDevices(getApi(), false);
+        viewModel.onDevicesLoaded(devicesList);
     }
 
     @Override
@@ -863,46 +800,6 @@ public class FolderActivity extends SyncthingActivity {
             return;
         }
         viewModel.onPathWriteChecked(Util.nativeBinaryCanWriteToPath(FolderActivity.this, path));
-    }
-
-    private void addEmptyDeviceListView() {
-        int height = (int) TypedValue.applyDimension(COMPLEX_UNIT_DIP, 48, getResources().getDisplayMetrics());
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(WRAP_CONTENT, height);
-        int dividerInset = getResources().getDimensionPixelOffset(R.dimen.material_divider_inset);
-        int contentInset = getResources().getDimensionPixelOffset(R.dimen.abc_action_bar_content_inset_material);
-        setMarginStart(params, dividerInset);
-        setMarginEnd(params, contentInset);
-        TextView emptyView = new TextView(mDevicesContainer.getContext());
-        emptyView.setGravity(CENTER_VERTICAL);
-        emptyView.setText(R.string.devices_list_empty);
-        mDevicesContainer.addView(emptyView, params);
-        mDevicesContainer.setOnClickListener(view -> showAddDeviceDialog());
-    }
-
-    private void addDeviceViewAndSetListener(Device device, LayoutInflater inflater) {
-        final var folder = getFolder();
-        SharedWithDevice sharedWithDevice = new SharedWithDevice();
-        sharedWithDevice.deviceID = device.deviceID;
-        sharedWithDevice.introducedBy = device.introducedBy;
-
-        inflater.inflate(R.layout.item_device_form, mDevicesContainer);
-        LinearLayout deviceView = (LinearLayout) mDevicesContainer.getChildAt(mDevicesContainer.getChildCount() - 1);
-
-        SwitchCompat switchView = (SwitchCompat) deviceView.getChildAt(0);
-        switchView.setOnCheckedChangeListener(null);
-        switchView.setChecked(folder.getDevice(device.deviceID) != null);
-        switchView.setText(device.getDisplayName());
-        switchView.setTag(sharedWithDevice);
-        switchView.setOnCheckedChangeListener(mCheckedListener);
-
-        EditText encryptPassView = (EditText) deviceView.getChildAt(1);
-        encryptPassView.removeTextChangedListener(mEncryptPassViewWatcher);
-        if (folder.getDevice(device.deviceID) != null) {
-            encryptPassView.setText(folder.getDevice(device.deviceID).encryptionPassword);
-        } else {
-            encryptPassView.setVisibility(View.GONE);
-        }
-        encryptPassView.addTextChangedListener(mEncryptPassViewWatcher);
     }
 
     private void onSave() {

@@ -96,14 +96,19 @@
                     android:focusable="false"
                     android:text="@string/devices" />
 
-                <LinearLayout
-                    android:id="@+id/devicesContainer"
-                    android:background="?selectableItemBackground"
+<!--                <LinearLayout-->
+<!--                    android:id="@+id/devicesContainer"-->
+<!--                    android:background="?selectableItemBackground"-->
+<!--                    android:layout_width="match_parent"-->
+<!--                    android:layout_height="wrap_content"-->
+<!--                    android:orientation="vertical"-->
+<!--                    android:focusable="true">-->
+<!--                </LinearLayout>-->
+
+                <androidx.compose.ui.platform.ComposeView
+                    android:id="@+id/devicesComposeView"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:focusable="true">
-                </LinearLayout>
+                    android:layout_height="wrap_content" />
 
                 <LinearLayout
                     android:id="@+id/folderTypeContainer"

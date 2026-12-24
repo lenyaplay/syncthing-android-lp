@@ -21,7 +21,9 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.nutomic.syncthingandroid.R
+import com.nutomic.syncthingandroid.model.Device
 import com.nutomic.syncthingandroid.model.Folder
+import com.nutomic.syncthingandroid.model.SharedWithDevice
 import com.nutomic.syncthingandroid.service.Constants
 import com.nutomic.syncthingandroid.service.RestApi
 import com.nutomic.syncthingandroid.util.ConfigRouter
@@ -41,6 +43,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileWriter
 import java.util.concurrent.TimeUnit
+import kotlin.collections.map
 import kotlin.random.Random
 
 private const val FOLDER_ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
@@ -168,6 +171,14 @@ enum class PullOrderUi(
     }
 }
 
+data class FolderDeviceUi(
+    val deviceId: String,
+    val displayName: String,
+    val introducedBy: String?,
+    val isShared: Boolean,
+    val encryptionPassword: String,
+)
+
 data class FolderUiState(
     val label: String = "",
     val id: String = "",
@@ -184,6 +195,7 @@ data class FolderUiState(
     val folderType: FolderTypeUi? = FolderTypeUi.SEND_RECEIVE,
     val versioning: VersioningUi? = VersioningUi.None,
     val pullOrder: PullOrderUi? = PullOrderUi.RANDOM,
+    val devices: List<FolderDeviceUi> = emptyList(),
 ) {
     val isIdEditable: Boolean get() = isCreateMode
     val isPathEditable: Boolean get() = isCreateMode
@@ -380,6 +392,60 @@ class FolderViewModel(
         if (_uiState.value.ignoreListText == newText) return
         _uiState.update { it.copy(ignoreListText = newText) }
         hasIgnoreListChanges = true
+        hasUnsavedChanges = true
+    }
+
+    fun onDevicesLoaded(allDevices: List<Device>) {
+        val uiDevices = allDevices.map { device ->
+            val shared = folder.getDevice(device.deviceID)
+            FolderDeviceUi(
+                deviceId = device.deviceID,
+                displayName = device.displayName,
+                introducedBy = device.introducedBy,
+                isShared = shared != null,
+                encryptionPassword = shared?.encryptionPassword.orEmpty(),
+            )
+        }
+        _uiState.update { it.copy(devices = uiDevices) }
+    }
+
+    fun onDeviceToggled(deviceId: String, isShared: Boolean) {
+        val current = _uiState.value.devices.firstOrNull { it.deviceId == deviceId } ?: return
+        if (current.isShared == isShared) return
+
+        if (isShared) {
+            val shared = SharedWithDevice().apply {
+                deviceID = current.deviceId
+                introducedBy = current.introducedBy
+                encryptionPassword = current.encryptionPassword
+            }
+            folder.addDevice(shared)
+        } else {
+            folder.removeDevice(deviceId)
+        }
+
+        _uiState.update { state ->
+            state.copy(
+                devices = state.devices.map {
+                    if (it.deviceId == deviceId) it.copy(isShared = isShared) else it
+                }
+            )
+        }
+        hasUnsavedChanges = true
+    }
+
+    fun onDeviceEncryptionPasswordChanged(deviceId: String, newPassword: String) {
+        val shared = folder.getDevice(deviceId) ?: return
+        if (shared.encryptionPassword == newPassword) return
+
+        shared.encryptionPassword = newPassword
+        _uiState.update { state ->
+            state.copy(
+                devices = state.devices.map {
+                    if (it.deviceId == deviceId) it.copy(encryptionPassword = newPassword) else it
+                }
+            )
+        }
         hasUnsavedChanges = true
     }
 
