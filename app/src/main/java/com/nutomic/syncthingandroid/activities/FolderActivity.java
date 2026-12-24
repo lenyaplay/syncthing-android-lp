@@ -1,5 +1,8 @@
 package com.nutomic.syncthingandroid.activities;
 
+import static com.nutomic.syncthingandroid.service.RunConditionMonitor.ACTION_SYNC_TRIGGER_FIRED;
+import static com.nutomic.syncthingandroid.service.RunConditionMonitor.EXTRA_BEGIN_ACTIVE_TIME_WINDOW;
+
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.Dialog;
@@ -36,38 +39,30 @@ import com.google.gson.Gson;
 import com.nutomic.syncthingandroid.R;
 import com.nutomic.syncthingandroid.SyncthingApp;
 import com.nutomic.syncthingandroid.activities.folderactivity.FolderDevicesSection;
+import com.nutomic.syncthingandroid.activities.folderactivity.FolderDialog;
 import com.nutomic.syncthingandroid.activities.folderactivity.FolderTypeUi;
 import com.nutomic.syncthingandroid.activities.folderactivity.FolderUiEffect;
 import com.nutomic.syncthingandroid.activities.folderactivity.FolderUiState;
 import com.nutomic.syncthingandroid.activities.folderactivity.FolderViewModel;
 import com.nutomic.syncthingandroid.activities.folderactivity.PullOrderUi;
 import com.nutomic.syncthingandroid.activities.folderactivity.VersioningUi;
-import com.nutomic.syncthingandroid.model.Device;
 import com.nutomic.syncthingandroid.model.Folder;
-import com.nutomic.syncthingandroid.model.FolderIgnoreList;
 import com.nutomic.syncthingandroid.model.SharedWithDevice;
 import com.nutomic.syncthingandroid.service.Constants;
 import com.nutomic.syncthingandroid.service.SyncthingService;
 import com.nutomic.syncthingandroid.service.SyncthingServiceBinder;
-import com.nutomic.syncthingandroid.util.ConfigRouter;
 import com.nutomic.syncthingandroid.util.FileUtils;
 import com.nutomic.syncthingandroid.util.FileUtils.ExternalStorageDirType;
 import com.nutomic.syncthingandroid.util.TextWatcherAdapter;
 import com.nutomic.syncthingandroid.util.Util;
 
-import java.io.File;
-import java.util.Arrays;
+import org.jetbrains.annotations.NotNull;
+
 import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
 import javax.inject.Inject;
-
-import static com.nutomic.syncthingandroid.service.RunConditionMonitor.ACTION_SYNC_TRIGGER_FIRED;
-import static com.nutomic.syncthingandroid.service.RunConditionMonitor.EXTRA_BEGIN_ACTIVE_TIME_WINDOW;
-
-import org.jetbrains.annotations.NotNull;
 
 /**
  * Shows folder details and allows changing them.
@@ -83,18 +78,12 @@ public class FolderActivity extends SyncthingActivity {
     public static final String EXTRA_REMOTE_ENCRYPTED = ".activities.FolderActivity.REMOTE_ENCRYPTED";
 
     private static final String TAG = "FolderActivity";
-
-    private static final String IS_SHOWING_DELETE_DIALOG = "DELETE_FOLDER_DIALOG_STATE";
-    private static final String IS_SHOW_DISCARD_DIALOG = "DISCARD_FOLDER_DIALOG_STATE";
-
     private static final int FILE_VERSIONING_DIALOG_REQUEST = 3454;
     private static final int PULL_ORDER_DIALOG_REQUEST = 3455;
     private static final int FOLDER_TYPE_DIALOG_REQUEST = 3456;
     private static final int CHOOSE_FOLDER_REQUEST = 3459;
 
     public static final int FOLDER_ADD_CODE = 402;
-
-    private ConfigRouter mConfig;
 
     private Folder getFolder() {
         return viewModel.getFolder();
@@ -111,6 +100,7 @@ public class FolderActivity extends SyncthingActivity {
     public void setFolderUri(Uri mFolderUri) {
         viewModel.setFolderUri(mFolderUri);
     }
+
     private EditText mLabelView;
     private EditText mIdView;
     private TextView mPathView;
@@ -168,8 +158,8 @@ public class FolderActivity extends SyncthingActivity {
         viewModel.setHasIgnoreListChanges(mIgnoreListNeedsToUpdate);
     }
 
-    private Dialog mDeleteDialog;
-    private Dialog mDiscardDialog;
+    private Dialog mActiveDialog;
+    private FolderDialog mRenderedDialog = null;
 
     private final OnBackPressedCallback mBackPressedCallback = new OnBackPressedCallback(true) {
         @Override
@@ -260,8 +250,6 @@ public class FolderActivity extends SyncthingActivity {
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
-        mConfig = new ConfigRouter(getApplicationContext());
-
         super.onCreate(savedInstanceState);
         ((SyncthingApp) getApplication())
             .component()
@@ -290,8 +278,6 @@ public class FolderActivity extends SyncthingActivity {
                 Intent intent = new Intent(this, FolderTypeDialogActivity.class);
                 intent.putExtra(FolderTypeDialogActivity.EXTRA_FOLDER_TYPE, dialog.getCurrentType());
                 startActivityForResult(intent, FOLDER_TYPE_DIALOG_REQUEST);
-            } else if (effect instanceof FolderUiEffect.ShowDiscardDialog) {
-                showDiscardDialog();
             } else if (effect instanceof FolderUiEffect.NavigateBack) {
                 mBackPressedCallback.setEnabled(false);
                 getOnBackPressedDispatcher().onBackPressed();
@@ -378,7 +364,6 @@ public class FolderActivity extends SyncthingActivity {
             setUnsavedChanges(savedInstanceState.getBoolean("mFolderNeedsToUpdate"));
             setIgnoreListChanges(savedInstanceState.getBoolean("mIgnoreListNeedsToUpdate"));
             setFolderUri(savedInstanceState.getParcelable("mFolderUri"));
-            restoreDialogStates(savedInstanceState);
         } else {
             // Fresh init of the edit or create mode.
             if (isCreateMode()) {
@@ -391,22 +376,13 @@ public class FolderActivity extends SyncthingActivity {
                 // Edit mode.
                 String passedId = getIntent().getStringExtra(EXTRA_FOLDER_ID);
                 Log.d(TAG, "Initializing edit mode: folder.id=" + passedId);
-                // getApi() is unavailable (onCreate > onPostCreate > onServiceConnected)
-                List<Folder> folders = mConfig.getFolders(null);
-                Folder foundFolder = null;
-                for (Folder currentFolder : folders) {
-                    if (currentFolder.id.equals(passedId)) {
-                        foundFolder = currentFolder;
-                        break;
-                    }
-                }
+                Folder foundFolder = viewModel.findFolderForEdit(passedId);
                 if (foundFolder == null) {
                     Log.w(TAG, "Folder not found in API update, maybe it was deleted?");
                     setResult(Activity.RESULT_CANCELED);
                     finish();
                     return;
                 }
-                mConfig.getFolderIgnoreList(null, foundFolder, this::onReceiveFolderIgnoreList);
                 setFolder(foundFolder);
                 setUnsavedChanges(false);
             }
@@ -420,8 +396,7 @@ public class FolderActivity extends SyncthingActivity {
             }
         }
 
-        checkWriteAndUpdateUI();
-        updateViewsAndSetListeners();
+        viewModel.reloadDevices(getApi());
 
         // Open keyboard on label view in edit mode.
         mLabelView.requestFocus();
@@ -532,13 +507,28 @@ public class FolderActivity extends SyncthingActivity {
         boolean ignoreListEnabled = state.isIgnoreListEnabled();
         mEditIgnoreListTitle.setEnabled(ignoreListEnabled);
         mEditIgnoreListContent.setEnabled(ignoreListEnabled);
-    }
 
-    private void restoreDialogStates(Bundle savedInstanceState) {
-        if (savedInstanceState.getBoolean(IS_SHOWING_DELETE_DIALOG)) {
-            showDeleteDialog();
-        } else if (savedInstanceState.getBoolean(IS_SHOW_DISCARD_DIALOG)) {
-            showDiscardDialog();
+        FolderDialog dialog = state.getActiveDialog();
+        if (dialog != mRenderedDialog) {
+            mRenderedDialog = dialog;
+            Util.dismissDialogSafe(mActiveDialog, this);
+            mActiveDialog = null;
+
+            if (dialog == FolderDialog.DELETE) {
+                mActiveDialog = new AlertDialog.Builder(this)
+                    .setMessage(R.string.remove_folder_confirm)
+                    .setPositiveButton(android.R.string.yes, (d, i) -> viewModel.onDeleteConfirmed(getApi()))
+                    .setNegativeButton(android.R.string.no, (d, i) -> viewModel.onDialogDismissed())
+                    .setOnCancelListener(d -> viewModel.onDialogDismissed())
+                    .show();
+            } else if (dialog == FolderDialog.DISCARD) {
+                mActiveDialog = new AlertDialog.Builder(this)
+                    .setMessage(R.string.dialog_discard_changes)
+                    .setPositiveButton(android.R.string.ok, (d, i) -> viewModel.onDiscardConfirmed())
+                    .setNegativeButton(android.R.string.cancel, (d, i) -> viewModel.onDialogDismissed())
+                    .setOnCancelListener(d -> viewModel.onDialogDismissed())
+                    .show();
+            }
         }
     }
 
@@ -646,6 +636,9 @@ public class FolderActivity extends SyncthingActivity {
         mLabelView.removeTextChangedListener(mLabelTextWatcher);
         mIdView.removeTextChangedListener(mIdTextWatcher);
         mEditIgnoreListContent.removeTextChangedListener(mIgnoreListContentTextWatcher);
+        Util.dismissDialogSafe(mActiveDialog, this);
+        mActiveDialog = null;
+        mRenderedDialog = null;
     }
 
     @Override
@@ -655,12 +648,6 @@ public class FolderActivity extends SyncthingActivity {
         outState.putBoolean("mFolderNeedsToUpdate", hasUnsavedChanges());
         outState.putBoolean("mIgnoreListNeedsToUpdate", hasIgnoreListChanges());
         outState.putParcelable("mFolderUri", getFolderUri());
-
-        outState.putBoolean(IS_SHOWING_DELETE_DIALOG, mDeleteDialog != null && mDeleteDialog.isShowing());
-        Util.dismissDialogSafe(mDeleteDialog, this);
-
-        outState.putBoolean(IS_SHOW_DISCARD_DIALOG, mDiscardDialog != null && mDiscardDialog.isShowing());
-        Util.dismissDialogSafe(mDiscardDialog, this);
     }
 
     /**
@@ -674,17 +661,6 @@ public class FolderActivity extends SyncthingActivity {
         syncthingService
             .getNotificationHandler()
             .cancelConsentNotification(getIntent().getIntExtra(EXTRA_NOTIFICATION_ID, 0));
-    }
-
-    private void onReceiveFolderIgnoreList(FolderIgnoreList folderIgnoreList) {
-        List<String> lines = (folderIgnoreList != null && folderIgnoreList.ignore != null) ? Arrays.asList(
-            folderIgnoreList.ignore) : null;
-        viewModel.onIgnoreListLoaded(lines);
-    }
-
-    private void updateViewsAndSetListeners() {
-        List<Device> devicesList = mConfig.getDevices(getApi(), false);
-        viewModel.onDevicesLoaded(devicesList);
     }
 
     @Override
@@ -714,22 +690,13 @@ public class FolderActivity extends SyncthingActivity {
             onSave();
             return true;
         } else if (itemId == R.id.remove) {
-            showDeleteDialog();
+            viewModel.onDeleteClicked();
             return true;
         } else if (itemId == android.R.id.home) {
             mBackPressedCallback.handleOnBackPressed();
             return true;
         }
         return super.onOptionsItemSelected(item);
-    }
-
-    private void showDeleteDialog() {
-        mDeleteDialog = new AlertDialog.Builder(this)
-            .setMessage(R.string.remove_folder_confirm)
-            .setPositiveButton(android.R.string.yes, (dialogInterface, i) -> viewModel.deleteFolder(getApi(), mConfig))
-            .setNegativeButton(android.R.string.no, null)
-            .create();
-        mDeleteDialog.show();
     }
 
     @Override
@@ -744,19 +711,10 @@ public class FolderActivity extends SyncthingActivity {
             if (targetPath != null) {
                 targetPath = Util.formatPath(targetPath);
             }
-            if (viewModel.onSafFolderSelected(uri, targetPath)) {
-                Log.v(TAG, "onActivityResult/CHOOSE_FOLDER_REQUEST: Got directory path '" + viewModel
-                    .getUiState()
-                    .getValue()
-                    .getPath() + "'");
-                checkWriteAndUpdateUI();
-            }
+            viewModel.onSafFolderSelected(uri, targetPath);
         } else if (resultCode == Activity.RESULT_OK && requestCode == FolderPickerActivity.DIRECTORY_REQUEST_CODE) {
             String rawPath = data.getStringExtra(FolderPickerActivity.EXTRA_RESULT_DIRECTORY);
-            String cleanPath = rawPath != null ? FileUtils.cutTrailingSlash(rawPath) : "";
-            Log.v(TAG, "onActivityResult/DIRECTORY_REQUEST_CODE: Got directory path '" + cleanPath + "'");
-            viewModel.onPathChanged(cleanPath, true);
-            checkWriteAndUpdateUI();
+            viewModel.onDirectoryPicked(rawPath);
         } else if (resultCode == Activity.RESULT_OK && requestCode == FILE_VERSIONING_DIALOG_REQUEST) {
             Bundle extras = data.getExtras();
             if (extras != null) {
@@ -776,34 +734,11 @@ public class FolderActivity extends SyncthingActivity {
             final var newPullOrder = data.getStringExtra(PullOrderDialogActivity.EXTRA_RESULT_PULL_ORDER);
             viewModel.onPullOrderChanged(newPullOrder);
         } else if (resultCode == Activity.RESULT_OK && requestCode == DeviceActivity.DEVICE_ADD_CODE) {
-            updateViewsAndSetListeners();
+            viewModel.reloadDevices(getApi());
         }
-    }
-
-    /**
-     * Prerequisite: mFolder.path must be non-empty
-     */
-    private void checkWriteAndUpdateUI() {
-        String path = getFolder().path;
-        if (TextUtils.isEmpty(path)) {
-            return;
-        }
-        viewModel.onPathWriteChecked(Util.nativeBinaryCanWriteToPath(FolderActivity.this, path));
     }
 
     private void onSave() {
-        viewModel.save(getApi(), mConfig);
-    }
-
-    private void showDiscardDialog() {
-        mDiscardDialog = new AlertDialog.Builder(this)
-            .setMessage(R.string.dialog_discard_changes)
-            .setPositiveButton(android.R.string.ok, (dialog, which) -> {
-                setResult(AppCompatActivity.RESULT_CANCELED);
-                finish();
-            })
-            .setNegativeButton(android.R.string.cancel, null)
-            .create();
-        mDiscardDialog.show();
+        viewModel.save(getApi());
     }
 }

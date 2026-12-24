@@ -28,6 +28,7 @@ import com.nutomic.syncthingandroid.service.Constants
 import com.nutomic.syncthingandroid.service.RestApi
 import com.nutomic.syncthingandroid.util.ConfigRouter
 import com.nutomic.syncthingandroid.util.FileUtils
+import com.nutomic.syncthingandroid.util.Util
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -63,7 +64,6 @@ sealed interface FolderUiEffect {
     data object SendSyncTrigger : FolderUiEffect
     data class Finish(val resultCode: Int? = null) : FolderUiEffect
     data class OpenFolderTypeDialog(val currentType: String) : FolderUiEffect
-    data object ShowDiscardDialog : FolderUiEffect
     data object NavigateBack : FolderUiEffect
 }
 
@@ -200,6 +200,7 @@ data class FolderUiState(
     val versioning: VersioningUi? = VersioningUi.None,
     val pullOrder: PullOrderUi? = PullOrderUi.RANDOM,
     val devices: List<FolderDeviceUi> = emptyList(),
+    val activeDialog: FolderDialog? = null,
 ) {
     val isIdEditable: Boolean get() = isCreateMode
     val isPathEditable: Boolean get() = isCreateMode
@@ -228,9 +229,14 @@ data class FolderUiState(
         get() = !isCreateMode && (path.isEmpty() || canWriteToPath)
 }
 
+enum class FolderDialog {
+    DELETE,
+    DISCARD,
+}
 
 class FolderViewModel(
     private val sharedPreferences: SharedPreferences,
+    private val configRouter: ConfigRouter,
     private val fromTreeUri: (treeUri: Uri) -> DocumentFile?,
     private val safCreateFile: (parentFolder: DocumentFile, fileNameAndExtension: String, content: String) -> Unit,
     initialCreateMode: Boolean,
@@ -238,6 +244,7 @@ class FolderViewModel(
     var hasIgnoreListChanges: Boolean,
     // Contains SAF readwrite access URI on API level >= Build.VERSION_CODES.LOLLIPOP (21)
     var folderUri: Uri?,
+    private val checkCanWriteToPath: (path: String) -> Boolean,
 ) : ViewModel() {
     private val _isSavingFlow = MutableStateFlow(false)
     val savingFlow: StateFlow<Boolean> = _isSavingFlow.asStateFlow()
@@ -255,7 +262,6 @@ class FolderViewModel(
 
     // For java
     val isCreateMode: Boolean get() = _uiState.value.isCreateMode
-    val canWriteToPath: Boolean get() = _uiState.value.canWriteToPath
 
     var folder: Folder = Folder()
         set(value) {
@@ -285,6 +291,7 @@ class FolderViewModel(
                     path = value.path.orEmpty(),
                 )
             }
+            checkPathWriteAccess()
         }
 
     fun onPathChanged(newPath: String, markUnsaved: Boolean) {
@@ -293,9 +300,22 @@ class FolderViewModel(
         if (markUnsaved) {
             hasUnsavedChanges = true
         }
+        checkPathWriteAccess()
     }
 
-    fun onPathWriteChecked(canWrite: Boolean) {
+    fun onDirectoryPicked(rawPath: String?) {
+        val cleanPath = rawPath
+            ?.let { FileUtils.cutTrailingSlash(it) }
+            .orEmpty()
+        Log.v(TAG, "onDirectoryPicked: Got directory path '$cleanPath'")
+        onPathChanged(cleanPath, markUnsaved = true)
+    }
+
+    private fun checkPathWriteAccess() {
+        val path = folder.path
+        if (path.isNullOrEmpty()) return
+
+        val canWrite = checkCanWriteToPath(path)
         if (!canWrite) {
             folder.type = Constants.FOLDER_TYPE_SEND_ONLY
             _uiState.update {
@@ -308,6 +328,7 @@ class FolderViewModel(
             _uiState.update { it.copy(canWriteToPath = true) }
         }
     }
+
     fun onLabelChanged(rawLabel: String) {
         if (_uiState.value.label == rawLabel) return
         _uiState.update { it.copy(label = rawLabel) }
@@ -451,10 +472,7 @@ class FolderViewModel(
         hasUnsavedChanges = true
     }
 
-    fun deleteFolder(
-        restApi: RestApi?,
-        configRouter: ConfigRouter,
-    ) {
+    private fun deleteFolder(restApi: RestApi?) {
         if (_isSavingFlow.value) return
         val folderId = folder.id ?: return
 
@@ -505,14 +523,35 @@ class FolderViewModel(
         }
         folderUri = uri
         val cleanPath = FileUtils.cutTrailingSlash(formattedPath)
+        Log.v(TAG, "onSafFolderSelected: Got directory path '$cleanPath'")
         onPathChanged(cleanPath!!, markUnsaved = true)
         return true
+    }
+
+    fun onDeleteClicked() {
+        if (_isSavingFlow.value) return
+        _uiState.update { it.copy(activeDialog = FolderDialog.DELETE) }
+    }
+
+    fun onDeleteConfirmed(restApi: RestApi?) {
+        _uiState.update { it.copy(activeDialog = null) }
+        deleteFolder(restApi)
+    }
+
+    fun onDiscardConfirmed() {
+        _uiState.update { it.copy(activeDialog = null) }
+        emitEffect(FolderUiEffect.Finish(AppCompatActivity.RESULT_CANCELED))
+    }
+
+    fun onDialogDismissed() {
+        if (_uiState.value.activeDialog == null) return
+        _uiState.update { it.copy(activeDialog = null) }
     }
 
     fun onBackPressed() {
         if (_isSavingFlow.value) return
         if (hasUnsavedChanges) {
-            emitEffect(FolderUiEffect.ShowDiscardDialog)
+            _uiState.update { it.copy(activeDialog = FolderDialog.DISCARD) }
         } else {
             emitEffect(FolderUiEffect.NavigateBack)
         }
@@ -574,10 +613,7 @@ class FolderViewModel(
         return folder
     }
 
-    fun save(
-        restApi: RestApi?,
-        configRouter: ConfigRouter,
-    ) {
+    fun save(restApi: RestApi?) {
         if (_isSavingFlow.value) return
         // Validate fields.
         if (folder.id.isNullOrEmpty()) {
@@ -605,7 +641,7 @@ class FolderViewModel(
             viewModelScope.launch {
                 try {
                     preCreateFolderStruct(folderUri, folder.path)
-                    configRouter.addFolderSuspend(restApi, folder)
+                    addFolderSuspend(restApi, folder)
 
                     emitEffect(FolderUiEffect.SendSyncTrigger)
                     emitEffect(FolderUiEffect.Finish(AppCompatActivity.RESULT_OK))
@@ -745,13 +781,27 @@ class FolderViewModel(
         }
     }
 
-
-    suspend fun ConfigRouter.addFolderSuspend(
+    private suspend fun addFolderSuspend(
         restApi: RestApi?,
         folder: Folder,
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     ) = withContext(ioDispatcher) {
-        addFolder(restApi, folder)
+        configRouter.addFolder(restApi, folder)
+    }
+
+    fun reloadDevices(restApi: RestApi?) {
+        val devices = configRouter.getDevices(restApi, false)
+        onDevicesLoaded(devices)
+    }
+
+    fun findFolderForEdit(passedId: String?): Folder? {
+        val foundFolder = configRouter
+            .getFolders(null)
+            .firstOrNull { it.id == passedId } ?: return null
+        configRouter.getFolderIgnoreList(null, foundFolder) { folderIgnoreList ->
+            onIgnoreListLoaded(folderIgnoreList?.ignore?.asList())
+        }
+        return foundFolder
     }
 
     companion object {
@@ -764,6 +814,7 @@ class FolderViewModel(
                 val app = checkNotNull(this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY])
                 FolderViewModel(
                     sharedPreferences = sharedPreferences,
+                    configRouter = ConfigRouter(app),
                     fromTreeUri = { treeUri -> DocumentFile.fromTreeUri(app, treeUri) },
                     safCreateFile = { parent, name, content ->
                         FileUtils.safCreateFile(app, parent, name, content)
@@ -772,6 +823,7 @@ class FolderViewModel(
                     hasUnsavedChanges = false,
                     hasIgnoreListChanges = false,
                     folderUri = null,
+                    checkCanWriteToPath = { path -> Util.nativeBinaryCanWriteToPath(app, path) },
                 )
             }
         }
