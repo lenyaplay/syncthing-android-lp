@@ -1,18 +1,25 @@
 @file:JvmName("FolderDevicesSection")
 package com.nutomic.syncthingandroid.activities.folderactivity
 
+import android.os.Build
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,9 +28,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.dimensionResource
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -38,6 +47,8 @@ fun bind(
     onCustomSyncConditionsDialogClick: Runnable,
     onPullOrderClick: Runnable,
     onVersioningClick: Runnable,
+    onDirectoryClick: Runnable,
+    onAdvancedDirectoryClick: Runnable,
 ) {
     composeView.setViewCompositionStrategy(
         ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed
@@ -45,69 +56,117 @@ fun bind(
     composeView.setContent {
         ApplicationTheme {
             val state by viewModel.uiState.collectAsState()
-            Column {
-                FolderDevicesContent(
-                    devices = state.devices,
-                    onDeviceToggled = viewModel::onDeviceToggled,
-                    onPasswordChanged = viewModel::onDeviceEncryptionPasswordChanged,
-                    onAddDeviceClick = onAddDeviceClick::run,
-                )
-                FolderTypeRow(
-                    folderType = state.folderType,
-                    accessExplanationRes = state.accessExplanationRes,
-                    enabled = state.isFolderTypeContainerEnabled,
-                    isTypeEnabled = state.isFolderTypeViewEnabled,
-                    onClick = viewModel::onFolderTypeClicked,
-                )
-                FolderFileWatcherRow(
-                    checked = state.fsWatcherEnabled,
-                    onCheckedChange = viewModel::onFsWatcherEnabledChanged,
-                )
-                FolderFilePausedRow(
-                    checked = state.paused,
-                    onCheckedChange = viewModel::onPausedChanged,
-                )
-                if (state.isCustomSyncConditionsVisible) {
-                    FolderCustomSyncConditionsSection(
-                        checked = state.customSyncConditionsEnabled,
-                        detailsEnabled = state.isCustomSyncConditionsDetailsEnabled,
-                        onCheckedChange = viewModel::onCustomSyncConditionChanged,
-                        onOpenDialogClick = onCustomSyncConditionsDialogClick::run,
+            Surface(
+                color = Color.Transparent,
+                contentColor = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column {
+                    FolderLabelRow(
+                        label = state.label,
+                        onLabelChanged = viewModel::onLabelChanged,
                     )
-                }
-                if (state.isPullOrderVisible) {
-                    FolderPullOrderRow(
-                        pullOrder = state.pullOrder,
-                        onClick = onPullOrderClick::run,
+                    FolderIdRow(
+                        id = state.id,
+                        enabled = state.isIdEditable,
+                        onIdChanged = viewModel::onIdChanged,
                     )
-                }
-                FolderVersioningRow(
-                    versioning = state.versioning,
-                    onClick = onVersioningClick::run,
-                )
-                if (state.isExpertOptionsVisible) {
-                    FolderIgnoreDeleteRow(
-                        checked = state.ignoreDelete,
-                        onCheckedChange = viewModel::onIgnoreDeleteChanged,
+                    FolderDirectoryRow(
+                        path = state.path,
+                        enabled = state.isPathEditable,
+                        showAdvancedPicker = state.isPathEditable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
+                        onDirectoryClick = onDirectoryClick::run,
+                        onAdvancedDirectoryClick = onAdvancedDirectoryClick::run,
                     )
-                    HorizontalDivider()
-                    FolderRunScriptRow(
-                        checked = state.runScriptEnabled,
-                        onCheckedChange = viewModel::onRunScriptChanged,
+                    FolderDevicesHeader()
+                    FolderDevicesContent(
+                        devices = state.devices,
+                        onDeviceToggled = viewModel::onDeviceToggled,
+                        onPasswordChanged = viewModel::onDeviceEncryptionPasswordChanged,
+                        onAddDeviceClick = onAddDeviceClick::run,
                     )
-                }
-                if (state.isIgnoreListVisible) {
-                    FolderIgnoreListSection(
-                        ignoreListText = state.ignoreListText,
-                        enabled = state.isIgnoreListEnabled,
-                        onIgnoreListChanged = viewModel::onIgnoreListChanged,
+                    FolderTypeRow(
+                        folderType = state.folderType,
+                        accessExplanationRes = state.accessExplanationRes,
+                        enabled = state.isFolderTypeContainerEnabled,
+                        isTypeEnabled = state.isFolderTypeViewEnabled,
+                        onClick = viewModel::onFolderTypeClicked,
                     )
+                    FolderFileWatcherRow(
+                        checked = state.fsWatcherEnabled,
+                        onCheckedChange = viewModel::onFsWatcherEnabledChanged,
+                    )
+                    FolderFilePausedRow(
+                        checked = state.paused,
+                        onCheckedChange = viewModel::onPausedChanged,
+                    )
+                    if (state.isCustomSyncConditionsVisible) {
+                        FolderCustomSyncConditionsSection(
+                            checked = state.customSyncConditionsEnabled,
+                            detailsEnabled = state.isCustomSyncConditionsDetailsEnabled,
+                            onCheckedChange = viewModel::onCustomSyncConditionChanged,
+                            onOpenDialogClick = onCustomSyncConditionsDialogClick::run,
+                        )
+                    }
+                    if (state.isPullOrderVisible) {
+                        FolderPullOrderRow(
+                            pullOrder = state.pullOrder,
+                            onClick = onPullOrderClick::run,
+                        )
+                    }
+                    FolderVersioningRow(
+                        versioning = state.versioning,
+                        onClick = onVersioningClick::run,
+                    )
+                    if (state.isExpertOptionsVisible) {
+                        FolderIgnoreDeleteRow(
+                            checked = state.ignoreDelete,
+                            onCheckedChange = viewModel::onIgnoreDeleteChanged,
+                        )
+                        HorizontalDivider()
+                        FolderRunScriptRow(
+                            checked = state.runScriptEnabled,
+                            onCheckedChange = viewModel::onRunScriptChanged,
+                        )
+                    }
+                    if (state.isIgnoreListVisible) {
+                        FolderIgnoreListSection(
+                            ignoreListText = state.ignoreListText,
+                            enabled = state.isIgnoreListEnabled,
+                            onIgnoreListChanged = viewModel::onIgnoreListChanged,
+                        )
+                    }
                 }
             }
         }
     }
 }
 
+@Composable
+fun FolderDevicesHeader(
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 56.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_device_hub_black_24dp_active),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(24.dp),
+        )
+        Spacer(modifier = Modifier.width(32.dp))
+        Text(
+            text = stringResource(R.string.devices),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
 @Composable
 fun FolderDevicesContent(
     devices: List<FolderDeviceUi>,
