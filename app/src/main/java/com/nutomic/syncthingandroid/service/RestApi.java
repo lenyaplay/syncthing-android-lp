@@ -595,7 +595,7 @@ public class RestApi {
         synchronized (mConfigLock) {
             jsonConfig = mGson.toJson(mConfig);
         }
-        LogVMultipleLines("sendConfig: config=" + jsonToPrettyFormat(jsonConfig));
+//        LogVMultipleLines("sendConfig: config=" + jsonToPrettyFormat(jsonConfig));
         new PostRequest(mContext, mUrl, PostRequest.URI_SYSTEM_CONFIG, mApiKey, null, jsonConfig, listener);
         mUrl = getWebGuiUrl();
         mOnConfigChangedListener.onConfigChanged();
