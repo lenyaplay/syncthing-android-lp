@@ -12,9 +12,13 @@ import java.util.concurrent.TimeUnit
 
 sealed interface FolderUiEffect {
     data class ShowToast(val resId: Int, val length: Int = Toast.LENGTH_LONG) : FolderUiEffect
+
     data object SendSyncTrigger : FolderUiEffect
+
     data class Finish(val resultCode: Int? = null) : FolderUiEffect
+
     data class OpenFolderTypeDialog(val currentType: String) : FolderUiEffect
+
     data object NavigateBack : FolderUiEffect
 }
 
@@ -50,21 +54,33 @@ enum class FolderTypeUi(
     );
 
     companion object {
-        fun fromApiValueOrNull(value: String?): FolderTypeUi? = entries.firstOrNull { it.apiValue == value }
-        fun fromApiValueOrDefault(value: String?): FolderTypeUi = fromApiValueOrNull(value) ?: run {
-            if (!value.isNullOrEmpty()) {
-                Log.w("FolderTypeUi", "Unknown folder type '$value', falling back to SEND_RECEIVE")
-            }
-            SEND_RECEIVE
+        fun fromApiValueOrNull(value: String?): FolderTypeUi? = entries.firstOrNull {
+            it.apiValue == value
         }
+
+        fun fromApiValueOrDefault(value: String?): FolderTypeUi =
+            fromApiValueOrNull(value)
+                ?: run {
+                    if (!value.isNullOrEmpty()) {
+                        Log.w(
+                            "FolderTypeUi",
+                            "Unknown folder type '$value', falling back to SEND_RECEIVE",
+                        )
+                    }
+                    SEND_RECEIVE
+                }
     }
 }
 
 sealed interface VersioningUi {
     data object None : VersioningUi
+
     data class Simple(val keep: String?) : VersioningUi
+
     data class Trashcan(val cleanoutDays: String?) : VersioningUi
+
     data class Staggered(val maxAgeDays: Int, val versionsPath: String?) : VersioningUi
+
     data class External(val command: String?) : VersioningUi
 
     companion object {
@@ -77,9 +93,7 @@ sealed interface VersioningUi {
                 "trashcan" -> Trashcan(params["cleanoutDays"])
                 "staggered" -> {
                     val maxAgeSeconds = params["maxAge"]?.toLongOrNull() ?: 0L
-                    val maxAgeDays = TimeUnit.SECONDS
-                        .toDays(maxAgeSeconds)
-                        .toInt()
+                    val maxAgeDays = TimeUnit.SECONDS.toDays(maxAgeSeconds).toInt()
                     Staggered(maxAgeDays, params["versionsPath"])
                 }
 
@@ -158,7 +172,8 @@ data class FolderUiState(
     val draft: FolderDraft = FolderDraft(),
     val isCreateMode: Boolean = false,
     val isExpertMode: Boolean = false,
-    val canWriteToPath: Boolean = false, // Indicates the result of the write test to mFolder.path on dialog init or after a path change.
+    // Indicates the result of the write test to mFolder.path on dialog init or after a path change.
+    val canWriteToPath: Boolean = false,
     val ignoreListText: String = "",
     val runScriptEnabled: Boolean = false,
     val customSyncConditionsEnabled: Boolean = false,
@@ -168,25 +183,38 @@ data class FolderUiState(
     val isSaving: Boolean,
     val hasUnsavedChanges: Boolean,
 ) {
-    val isIdEditable: Boolean get() = isCreateMode
-    val isPathEditable: Boolean get() = isCreateMode
-    val isExpertOptionsVisible: Boolean get() = isExpertMode
-    val isIgnoreListVisible: Boolean get() = !isCreateMode
-    val isCustomSyncConditionsVisible: Boolean get() = !isCreateMode
+    val isIdEditable: Boolean
+        get() = isCreateMode
+
+    val isPathEditable: Boolean
+        get() = isCreateMode
+
+    val isExpertOptionsVisible: Boolean
+        get() = isExpertMode
+
+    val isIgnoreListVisible: Boolean
+        get() = !isCreateMode
+
+    val isCustomSyncConditionsVisible: Boolean
+        get() = !isCreateMode
+
     val isCustomSyncConditionsDetailsEnabled: Boolean
         get() = isCustomSyncConditionsVisible && customSyncConditionsEnabled
+
     val isFolderTypeContainerEnabled: Boolean
         get() = draft.folderType != FolderTypeUi.RECEIVE_ENCRYPTED
+
     val isPullOrderVisible: Boolean
         get() = isExpertMode && draft.folderType != FolderTypeUi.SEND_ONLY
 
     @get:StringRes
     val accessExplanationRes: Int?
-        get() = when {
-            draft.path.isEmpty() -> null
-            canWriteToPath -> R.string.folder_path_readwrite
-            else -> R.string.folder_path_readonly
-        }
+        get() =
+            when {
+                draft.path.isEmpty() -> null
+                canWriteToPath -> R.string.folder_path_readwrite
+                else -> R.string.folder_path_readonly
+            }
 
     val isFolderTypeViewEnabled: Boolean
         get() = draft.path.isEmpty() || canWriteToPath
@@ -196,5 +224,6 @@ data class FolderUiState(
 }
 
 enum class FolderDialog {
-    DELETE, DISCARD,
+    DELETE,
+    DISCARD,
 }

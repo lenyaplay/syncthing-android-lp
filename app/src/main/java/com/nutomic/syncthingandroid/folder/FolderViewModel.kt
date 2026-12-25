@@ -1,6 +1,5 @@
 package com.nutomic.syncthingandroid.folder
 
-
 import android.content.SharedPreferences
 import android.net.Uri
 import android.util.Log
@@ -26,6 +25,10 @@ import com.nutomic.syncthingandroid.service.RestApi
 import com.nutomic.syncthingandroid.util.ConfigRouter
 import com.nutomic.syncthingandroid.util.FileUtils
 import com.nutomic.syncthingandroid.util.Util
+import java.io.File
+import java.io.FileWriter
+import java.util.regex.Pattern
+import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -38,20 +41,17 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileWriter
-import java.util.regex.Pattern
-import kotlin.random.Random
 
 private const val FOLDER_ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
 
 @JvmOverloads
-fun generateRandomFolderId(random: Random = Random.Default): String = buildString(11) {
-    repeat(10) { i ->
-        if (i == 5) append('-')
-        append(FOLDER_ID_CHARS.random(random))
+fun generateRandomFolderId(random: Random = Random.Default): String =
+    buildString(11) {
+        repeat(10) { i ->
+            if (i == 5) append('-')
+            append(FOLDER_ID_CHARS.random(random))
+        }
     }
-}
 
 private const val TAG = "FolderViewModel"
 
@@ -59,7 +59,8 @@ class FolderViewModel(
     private val sharedPreferences: SharedPreferences,
     private val configRouter: ConfigRouter,
     private val fromTreeUri: (treeUri: Uri) -> DocumentFile?,
-    private val safCreateFile: (parentFolder: DocumentFile, fileNameAndExtension: String, content: String) -> Unit,
+    private val safCreateFile:
+        (parentFolder: DocumentFile, fileNameAndExtension: String, content: String) -> Unit,
     initialCreateMode: Boolean,
     var hasIgnoreListChanges: Boolean,
     private val checkCanWriteToPath: (path: String) -> Boolean,
@@ -67,52 +68,63 @@ class FolderViewModel(
     private var isInitialized = false
     private val _effects = Channel<FolderUiEffect>(Channel.BUFFERED)
     val effects: Flow<FolderUiEffect> = _effects.receiveAsFlow()
-    private val _uiState = MutableStateFlow(
-        FolderUiState(
-            isCreateMode = initialCreateMode,
-            isExpertMode = sharedPreferences.getBoolean(Constants.PREF_EXPERT_MODE, false),
-            folderUri = null,
-            isSaving = false,
-            hasUnsavedChanges = false,
-        ),
-    )
+    private val _uiState =
+        MutableStateFlow(
+            FolderUiState(
+                isCreateMode = initialCreateMode,
+                isExpertMode = sharedPreferences.getBoolean(Constants.PREF_EXPERT_MODE, false),
+                folderUri = null,
+                isSaving = false,
+                hasUnsavedChanges = false,
+            ),
+        )
     var hasUnsavedChanges: Boolean
-        get() = _uiState.value.hasUnsavedChanges || initialDraft.label != uiState.value.draft.label.trim() || initialDraft.folderType != uiState.value.draft.folderType
+        get() =
+            _uiState.value.hasUnsavedChanges ||
+                initialDraft.label != uiState.value.draft.label.trim() ||
+                initialDraft.folderType != uiState.value.draft.folderType ||
+                initialDraft.path != uiState.value.draft.path
         set(value) = _uiState.update { it.copy(hasUnsavedChanges = value) }
 
     val uiState: StateFlow<FolderUiState> = _uiState.asStateFlow()
-    val isCreateMode: Boolean get() = _uiState.value.isCreateMode
+    val isCreateMode: Boolean
+        get() = _uiState.value.isCreateMode
+
     var initialDraft: FolderDraft = FolderDraft()
     var folder: Folder = Folder()
 
     fun setInitialFolder(folder: Folder) {
         this.folder = folder
-        initialDraft = FolderDraft(
-            id = folder.id.orEmpty(),
-            label = folder.label.orEmpty(),
-            fsWatcherEnabled = folder.fsWatcherEnabled,
-            folderType = FolderTypeUi.fromApiValueOrDefault(folder.type),
-            versioning = VersioningUi.fromModel(folder.versioning),
-            pullOrder = PullOrderUi.fromApiValue(folder.order),
-            path = folder.path.orEmpty(),
-            ignoreDelete = folder.ignoreDelete,
-            paused = folder.paused,
-        )
+        initialDraft =
+            FolderDraft(
+                id = folder.id.orEmpty(),
+                label = folder.label.orEmpty(),
+                fsWatcherEnabled = folder.fsWatcherEnabled,
+                folderType = FolderTypeUi.fromApiValueOrDefault(folder.type),
+                versioning = VersioningUi.fromModel(folder.versioning),
+                pullOrder = PullOrderUi.fromApiValue(folder.order),
+                path = folder.path.orEmpty(),
+                ignoreDelete = folder.ignoreDelete,
+                paused = folder.paused,
+            )
         _uiState.update {
             it.copy(
                 draft = initialDraft,
-                runScriptEnabled = sharedPreferences.getBoolean(
-                    Constants.DYN_PREF_OBJECT_FOLDER_RUN_SCRIPT(
-                        folder.id,
+                runScriptEnabled =
+                    sharedPreferences.getBoolean(
+                        Constants.DYN_PREF_OBJECT_FOLDER_RUN_SCRIPT(
+                            folder.id,
+                        ),
+                        false,
                     ),
-                    false,
-                ),
-                customSyncConditionsEnabled = !isCreateMode && sharedPreferences.getBoolean(
-                    Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(
-                        Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id,
-                    ),
-                    false,
-                ),
+                customSyncConditionsEnabled =
+                    !isCreateMode &&
+                        sharedPreferences.getBoolean(
+                            Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(
+                                Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id,
+                            ),
+                            false,
+                        ),
             )
         }
         checkPathWriteAccess()
@@ -146,9 +158,10 @@ class FolderViewModel(
         }
 
         if (shareDeviceId != null) {
-            val device = SharedWithDevice().apply {
-                deviceID = shareDeviceId
-            }
+            val device =
+                SharedWithDevice().apply {
+                    deviceID = shareDeviceId
+                }
             folder.addDevice(device)
             hasUnsavedChanges = true
         }
@@ -167,26 +180,20 @@ class FolderViewModel(
         _uiState.update { it.copy(draft = it.draft.copy(label = rawLabel)) }
     }
 
-    fun onPathChanged(newPath: String, markUnsaved: Boolean) {
-        folder.path = newPath
+    fun onPathChanged(newPath: String) {
         _uiState.update { it.copy(draft = it.draft.copy(path = newPath)) }
-        if (markUnsaved) {
-            hasUnsavedChanges = true
-        }
         checkPathWriteAccess()
     }
 
     fun onDirectoryPicked(rawPath: String?) {
-        val cleanPath = rawPath
-            ?.let { FileUtils.cutTrailingSlash(it) }
-            .orEmpty()
+        val cleanPath = rawPath?.let { FileUtils.cutTrailingSlash(it) }.orEmpty()
         Log.v(TAG, "onDirectoryPicked: Got directory path '$cleanPath'")
-        onPathChanged(cleanPath, markUnsaved = true)
+        onPathChanged(cleanPath)
     }
 
     private fun checkPathWriteAccess() {
-        val path = folder.path
-        if (path.isNullOrEmpty()) return
+        val path = _uiState.value.draft.path
+        if (path.isBlank()) return
 
         val canWrite = checkCanWriteToPath(path)
         if (!canWrite) {
@@ -241,9 +248,8 @@ class FolderViewModel(
             folder.versioning = Folder.Versioning()
         }
         if (type == "none") {
-            folder.versioning = Folder
-                .Versioning()
-                .apply {
+            folder.versioning =
+                Folder.Versioning().apply {
                     this.type = ""
                 }
         } else {
@@ -252,14 +258,18 @@ class FolderViewModel(
             }
             folder.versioning.type = type.orEmpty()
         }
-        _uiState.update { it.copy(draft = it.draft.copy(versioning = VersioningUi.fromModel(folder.versioning))) }
+        _uiState.update {
+            it.copy(draft = it.draft.copy(versioning = VersioningUi.fromModel(folder.versioning)))
+        }
         hasUnsavedChanges = true
     }
 
     fun onPullOrderChanged(newOrder: String?) {
         if (folder.order == newOrder) return
         folder.order = newOrder
-        _uiState.update { it.copy(draft = it.draft.copy(pullOrder = PullOrderUi.fromApiValue(newOrder))) }
+        _uiState.update {
+            it.copy(draft = it.draft.copy(pullOrder = PullOrderUi.fromApiValue(newOrder)))
+        }
         hasUnsavedChanges = true
     }
 
@@ -295,11 +305,12 @@ class FolderViewModel(
         if (current.isShared == isShared) return
 
         if (isShared) {
-            val shared = SharedWithDevice().apply {
-                deviceID = current.deviceId
-                introducedBy = current.introducedBy
-                encryptionPassword = current.encryptionPassword
-            }
+            val shared =
+                SharedWithDevice().apply {
+                    deviceID = current.deviceId
+                    introducedBy = current.introducedBy
+                    encryptionPassword = current.encryptionPassword
+                }
             folder.addDevice(shared)
         } else {
             folder.removeDevice(deviceId)
@@ -307,11 +318,13 @@ class FolderViewModel(
 
         _uiState.update { state ->
             state.copy(
-                draft = state.draft.copy(
-                    devices = state.draft.devices.map {
-                        if (it.deviceId == deviceId) it.copy(isShared = isShared) else it
-                    },
-                ),
+                draft =
+                    state.draft.copy(
+                        devices =
+                            state.draft.devices.map {
+                                if (it.deviceId == deviceId) it.copy(isShared = isShared) else it
+                            },
+                    ),
             )
         }
         hasUnsavedChanges = true
@@ -324,11 +337,15 @@ class FolderViewModel(
         shared.encryptionPassword = newPassword
         _uiState.update { state ->
             state.copy(
-                draft = state.draft.copy(
-                    devices = state.draft.devices.map {
-                        if (it.deviceId == deviceId) it.copy(encryptionPassword = newPassword) else it
-                    },
-                ),
+                draft =
+                    state.draft.copy(
+                        devices =
+                            state.draft.devices.map {
+                                if (it.deviceId == deviceId)
+                                    it.copy(encryptionPassword = newPassword)
+                                else it
+                            },
+                    ),
             )
         }
         hasUnsavedChanges = true
@@ -361,7 +378,7 @@ class FolderViewModel(
     }
 
     fun onFolderTypeClicked() {
-        if (_uiState.value.draft.path.isEmpty()) {
+        if (_uiState.value.draft.path.isBlank()) {
             emitEffect(FolderUiEffect.ShowToast(R.string.folder_path_required))
             return
         }
@@ -379,7 +396,11 @@ class FolderViewModel(
         // Disallow switching existing folder's type to receiveEncrypted.
         // SyncthingNative also does this. Posting a wrong config will result in http code 500.
         if (!_uiState.value.isCreateMode && newFolderType == FolderTypeUi.RECEIVE_ENCRYPTED) {
-            emitEffect(FolderUiEffect.ShowToast(R.string.folder_type_switch_to_receive_encrypted_not_allowed))
+            emitEffect(
+                FolderUiEffect.ShowToast(
+                    R.string.folder_type_switch_to_receive_encrypted_not_allowed,
+                ),
+            )
             return
         }
         _uiState.update { it.copy(draft = it.draft.copy(folderType = newFolderType)) }
@@ -387,18 +408,16 @@ class FolderViewModel(
 
     fun onSafFolderSelected(uri: Uri?, formattedPath: String?) {
         if (uri == null) return
-        if (formattedPath.isNullOrEmpty() || formattedPath == File.separator) {
+        if (formattedPath.isNullOrBlank() || formattedPath == File.separator) {
             _uiState.update { it.copy(folderUri = null) }
-            onPathChanged("", markUnsaved = false)
+            onPathChanged("")
             emitEffect(FolderUiEffect.ShowToast(R.string.toast_invalid_folder_selected))
             return
         }
         _uiState.update { it.copy(folderUri = uri) }
-        val cleanPath = FileUtils
-            .cutTrailingSlash(formattedPath)
-            .orEmpty()
+        val cleanPath = FileUtils.cutTrailingSlash(formattedPath).orEmpty()
         Log.v(TAG, "onSafFolderSelected: Got directory path '$cleanPath'")
-        onPathChanged(cleanPath, markUnsaved = true)
+        onPathChanged(cleanPath)
     }
 
     fun onDeleteClicked() {
@@ -481,20 +500,22 @@ class FolderViewModel(
         if (draft.folderType != initialDraft.folderType) {
             folder.type = draft.folderType.apiValue
         }
+        folder.path = draft.path
     }
 
     fun save(restApi: RestApi?) {
         if (_uiState.value.isSaving) return
         // Validate fields.
+        val draft = _uiState.value.draft
         if (folder.id.isNullOrEmpty()) {
             emitEffect(FolderUiEffect.ShowToast(R.string.folder_id_required))
             return
         }
-        if (_uiState.value.draft.label.isBlank()) {
+        if (draft.label.isBlank()) {
             emitEffect(FolderUiEffect.ShowToast(R.string.folder_label_required))
             return
         }
-        if (folder.path.isNullOrEmpty()) {
+        if (draft.path.isBlank()) {
             emitEffect(FolderUiEffect.ShowToast(R.string.folder_path_required))
             return
         }
@@ -539,7 +560,9 @@ class FolderViewModel(
                 _uiState.value.runScriptEnabled,
             )
             putBoolean(
-                Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id),
+                Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(
+                    Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id,
+                ),
                 _uiState.value.customSyncConditionsEnabled,
             )
         }
@@ -550,9 +573,7 @@ class FolderViewModel(
             // Pattern.compile("\n").split(...) работает 1-в-1 как Java String.split("\n"):
             // отбрасывает хвостовые пустые строки и возвращает arrayOf("") для пустой строки
             // (в отличие от Kotlin String.split("\n"), который оставляет хвостовые "").
-            val ignore = Pattern
-                .compile("\n")
-                .split(_uiState.value.ignoreListText)
+            val ignore = Pattern.compile("\n").split(_uiState.value.ignoreListText)
             configRouter.postFolderIgnoreList(restApi, folder, ignore)
         }
 
@@ -572,30 +593,31 @@ class FolderViewModel(
     ) {
         withContext(ioDispatcher) {
             /**
-             * Normally, syncthing takes care of creating the ".stfolder" marker.
-             * This fails on Android 5+ if the syncthing binary only has
-             * readonly access on the path and the user tries to configure a
-             * sendOnly folder. To fix this, we'll precreate the marker using java code.
+             * Normally, syncthing takes care of creating the ".stfolder" marker. This fails on
+             * Android 5+ if the syncthing binary only has readonly access on the path and the user
+             * tries to configure a sendOnly folder. To fix this, we'll precreate the marker using
+             * java code.
              */
             val FOLDER_MARKER_DIR_NAME = Folder().markerName
             val strFolderMarkerPath = absolutePath + File.separator + FOLDER_MARKER_DIR_NAME
 
             /**
-             * Name of the dummy file created within the marker directory.
-             * Creating the file is a workaround for issue where manufacturer
-             * specific cleaning routines silently wipe out empty directories like
-             * the marker directory.
+             * Name of the dummy file created within the marker directory. Creating the file is a
+             * workaround for issue where manufacturer specific cleaning routines silently wipe out
+             * empty directories like the marker directory.
              */
             val DO_NOT_DELETE_FILE_NAME = "DO_NOT_DELETE"
             val strDoNotDeleteFile = strFolderMarkerPath + File.separator + DO_NOT_DELETE_FILE_NAME
 
             /**
-             * Precreate .stversions directory so we can put ".nomedia" in place to keep the gallery clean.
+             * Precreate .stversions directory so we can put ".nomedia" in place to keep the gallery
+             * clean.
              */
             val strStVersionsPath = absolutePath + File.separator + Constants.FOLDER_NAME_STVERSIONS
             val strStVersionsNoMediaFile = strStVersionsPath + File.separator + ".nomedia"
 
-            // Fall back to classic API if uriFolderRoot is missing. E.g. in case FolderPickerActivity was used which only returns an absolute path.
+            // Fall back to classic API if uriFolderRoot is missing. E.g. in case
+            // FolderPickerActivity was used which only returns an absolute path.
             if (uriFolderRoot == null) {
                 Log.w(TAG, "preCreateFolderStruct: uriFolderRoot == null. Using absolute path.")
                 try {
@@ -626,12 +648,15 @@ class FolderViewModel(
             if (dfFolderMarkerDir != null) {
                 // Create ".stfolder/DO_NOT_DELETE.txt" file.
                 safCreateFile(
-                    dfFolderMarkerDir, "$DO_NOT_DELETE_FILE_NAME.txt", DO_NOT_DELETE_FILE_NAME,
+                    dfFolderMarkerDir,
+                    "$DO_NOT_DELETE_FILE_NAME.txt",
+                    DO_NOT_DELETE_FILE_NAME,
                 )
             }
 
             // Create ".stversions" directory.
-            val dfStVersionsDir = FileUtils.safCreateDirectory(dfFolder, Constants.FOLDER_NAME_STVERSIONS)
+            val dfStVersionsDir =
+                FileUtils.safCreateDirectory(dfFolder, Constants.FOLDER_NAME_STVERSIONS)
             if (dfStVersionsDir != null) {
                 // Create ".stversions/.nomedia" file.
                 safCreateFile(dfStVersionsDir, ".nomedia", "")
@@ -643,9 +668,10 @@ class FolderViewModel(
         restApi: RestApi?,
         folder: Folder,
         ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    ) = withContext(ioDispatcher) {
-        configRouter.addFolder(restApi, folder)
-    }
+    ) =
+        withContext(ioDispatcher) {
+            configRouter.addFolder(restApi, folder)
+        }
 
     fun reloadDevices(restApi: RestApi?) {
         val devices = configRouter.getDevices(restApi, false)
@@ -653,9 +679,8 @@ class FolderViewModel(
     }
 
     fun findFolderForEdit(passedId: String?): Folder? {
-        val foundFolder = configRouter
-            .getFolders(null)
-            .firstOrNull { it.id == passedId } ?: return null
+        val foundFolder =
+            configRouter.getFolders(null).firstOrNull { it.id == passedId } ?: return null
         configRouter.getFolderIgnoreList(null, foundFolder) { folderIgnoreList ->
             onIgnoreListLoaded(folderIgnoreList?.ignore?.asList())
         }
@@ -669,7 +694,8 @@ class FolderViewModel(
             isCreateMode: Boolean,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
-                val app = checkNotNull(this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY])
+                val app =
+                    checkNotNull(this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY])
                 FolderViewModel(
                     sharedPreferences = sharedPreferences,
                     configRouter = ConfigRouter(app),
@@ -685,4 +711,3 @@ class FolderViewModel(
         }
     }
 }
-
