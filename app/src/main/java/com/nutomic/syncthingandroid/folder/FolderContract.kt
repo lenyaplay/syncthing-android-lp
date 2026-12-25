@@ -179,6 +179,11 @@ data class FolderDraft(
     val pullOrder: PullOrderUi = PullOrderUi.RANDOM,
     val ignoreDelete: Boolean = false,
     val paused: Boolean = false,
+    // Stored in SharedPreferences rather than in the Syncthing core folder config
+    val runScriptEnabled: Boolean = false,
+    val customSyncConditionsEnabled: Boolean = false,
+    // Stored in the folder's .stignore file rather than in config.xml
+    val ignoreListText: String = "",
 )
 
 data class FolderUiState(
@@ -187,9 +192,6 @@ data class FolderUiState(
     val isExpertMode: Boolean = false,
     // Indicates the result of the write test to mFolder.path on dialog init or after a path change.
     val canWriteToPath: Boolean = false,
-    val ignoreListText: String = "",
-    val runScriptEnabled: Boolean = false,
-    val customSyncConditionsEnabled: Boolean = false,
     val activeDialog: FolderDialog? = null,
     // Contains SAF readwrite access URI on API level >= Build.VERSION_CODES.LOLLIPOP (21)
     val folderUri: Uri?,
@@ -212,7 +214,7 @@ data class FolderUiState(
         get() = !isCreateMode
 
     val isCustomSyncConditionsDetailsEnabled: Boolean
-        get() = isCustomSyncConditionsVisible && customSyncConditionsEnabled
+        get() = isCustomSyncConditionsVisible && draft.customSyncConditionsEnabled
 
     val isFolderTypeContainerEnabled: Boolean
         get() = draft.folderType != FolderTypeUi.RECEIVE_ENCRYPTED

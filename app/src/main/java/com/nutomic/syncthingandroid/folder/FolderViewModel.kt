@@ -62,7 +62,6 @@ class FolderViewModel(
     private val safCreateFile:
         (parentFolder: DocumentFile, fileNameAndExtension: String, content: String) -> Unit,
     initialCreateMode: Boolean,
-    var hasIgnoreListChanges: Boolean,
     private val checkCanWriteToPath: (path: String) -> Boolean,
 ) : ViewModel() {
     private var isInitialized = false
@@ -79,16 +78,21 @@ class FolderViewModel(
             ),
         )
     val hasUnsavedChanges: Boolean
-        get() =
-            _uiState.value.hasLegacyChanges ||
-                initialDraft.id != uiState.value.draft.id ||
-                initialDraft.label.trim() != uiState.value.draft.label.trim() ||
-                initialDraft.folderType != uiState.value.draft.folderType ||
-                initialDraft.path != uiState.value.draft.path ||
-                initialDraft.fsWatcherEnabled != uiState.value.draft.fsWatcherEnabled ||
-                initialDraft.pullOrder != uiState.value.draft.pullOrder ||
-                initialDraft.ignoreDelete != uiState.value.draft.ignoreDelete ||
-                initialDraft.paused != uiState.value.draft.paused
+        get() {
+            val draft = _uiState.value.draft
+            return _uiState.value.hasLegacyChanges ||
+                initialDraft.id != draft.id ||
+                initialDraft.label.trim() != draft.label.trim() ||
+                initialDraft.folderType != draft.folderType ||
+                initialDraft.path != draft.path ||
+                initialDraft.fsWatcherEnabled != draft.fsWatcherEnabled ||
+                initialDraft.pullOrder != draft.pullOrder ||
+                initialDraft.ignoreDelete != draft.ignoreDelete ||
+                initialDraft.paused != draft.paused ||
+                initialDraft.customSyncConditionsEnabled != draft.customSyncConditionsEnabled ||
+                initialDraft.runScriptEnabled != draft.runScriptEnabled ||
+                initialDraft.ignoreListText != draft.ignoreListText
+        }
 
     val uiState: StateFlow<FolderUiState> = _uiState.asStateFlow()
     val isCreateMode: Boolean
@@ -110,10 +114,6 @@ class FolderViewModel(
                 path = folder.path.orEmpty(),
                 ignoreDelete = folder.ignoreDelete,
                 paused = folder.paused,
-            )
-        _uiState.update {
-            it.copy(
-                draft = initialDraft,
                 runScriptEnabled =
                     sharedPreferences.getBoolean(
                         Constants.DYN_PREF_OBJECT_FOLDER_RUN_SCRIPT(
@@ -130,7 +130,7 @@ class FolderViewModel(
                             false,
                         ),
             )
-        }
+        _uiState.update { it.copy(draft = initialDraft) }
         checkPathWriteAccess()
     }
 
@@ -159,6 +159,9 @@ class FolderViewModel(
             }
             setInitialFolder(foundFolder)
             _uiState.update { it.copy(hasLegacyChanges = false) }
+            configRouter.getFolderIgnoreList(null, foundFolder) { folderIgnoreList ->
+                onIgnoreListLoaded(folderIgnoreList?.ignore?.asList())
+            }
         }
 
         if (shareDeviceId != null) {
@@ -223,20 +226,15 @@ class FolderViewModel(
     }
 
     fun onCustomSyncConditionChanged(customSyncConditionsEnabled: Boolean) {
-        if (_uiState.value.customSyncConditionsEnabled == customSyncConditionsEnabled) return
-        // Will save after save click
         _uiState.update {
             it.copy(
-                customSyncConditionsEnabled = customSyncConditionsEnabled,
-                hasLegacyChanges = true,
+                draft = it.draft.copy(customSyncConditionsEnabled = customSyncConditionsEnabled),
             )
         }
     }
 
     fun onRunScriptChanged(runScriptEnabled: Boolean) {
-        if (_uiState.value.runScriptEnabled == runScriptEnabled) return
-        // Will save after save click
-        _uiState.update { it.copy(runScriptEnabled = runScriptEnabled, hasLegacyChanges = true) }
+        _uiState.update { it.copy(draft = it.draft.copy(runScriptEnabled = runScriptEnabled)) }
     }
 
     fun onVersioningChanged(type: String?, params: Map<String, String?>) {
@@ -267,16 +265,28 @@ class FolderViewModel(
         _uiState.update { it.copy(draft = it.draft.copy(pullOrder = pullOrder)) }
     }
 
+    /**
+     * After the screen loads, we start loading the ignore list. It is an async operation, so it may
+     * finish a bit later.
+     *
+     * By then, the user might have already edited the list. So we always set the loaded value as
+     * the baseline in [initialDraft].
+     *
+     * We only update the active draft if the user hasn't typed anything yet, otherwise we would
+     * overwrite their changes.
+     */
     fun onIgnoreListLoaded(lines: List<String>?) {
         if (lines == null) return
+        val wasPristine = _uiState.value.draft.ignoreListText == initialDraft.ignoreListText
         val text = lines.joinToString("\n")
-        _uiState.update { it.copy(ignoreListText = text) }
+        initialDraft = initialDraft.copy(ignoreListText = text)
+        if (wasPristine) {
+            _uiState.update { it.copy(draft = it.draft.copy(ignoreListText = text)) }
+        }
     }
 
     fun onIgnoreListChanged(newText: String) {
-        if (_uiState.value.ignoreListText == newText) return
-        _uiState.update { it.copy(ignoreListText = newText, hasLegacyChanges = true) }
-        hasIgnoreListChanges = true
+        _uiState.update { it.copy(draft = it.draft.copy(ignoreListText = newText)) }
     }
 
     fun onDevicesLoaded(allDevices: List<Device>) {
@@ -524,7 +534,7 @@ class FolderViewModel(
             sharedPreferences.edit {
                 putBoolean(
                     Constants.DYN_PREF_OBJECT_FOLDER_RUN_SCRIPT(folder.id),
-                    _uiState.value.runScriptEnabled,
+                    draft.runScriptEnabled,
                 )
             }
             Log.v(TAG, "onSave: Adding folder with ID = '${folder.id}'")
@@ -555,23 +565,23 @@ class FolderViewModel(
         sharedPreferences.edit {
             putBoolean(
                 Constants.DYN_PREF_OBJECT_FOLDER_RUN_SCRIPT(folder.id),
-                _uiState.value.runScriptEnabled,
+                draft.runScriptEnabled,
             )
             putBoolean(
                 Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(
                     Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id,
                 ),
-                _uiState.value.customSyncConditionsEnabled,
+                draft.customSyncConditionsEnabled,
             )
         }
 
         // Update folder via restApi and send the config to REST endpoint.
-        if (hasIgnoreListChanges) {
+        if (initialDraft.ignoreListText != draft.ignoreListText) {
             // TODO: понять и перевести
             // Pattern.compile("\n").split(...) работает 1-в-1 как Java String.split("\n"):
             // отбрасывает хвостовые пустые строки и возвращает arrayOf("") для пустой строки
             // (в отличие от Kotlin String.split("\n"), который оставляет хвостовые "").
-            val ignore = Pattern.compile("\n").split(_uiState.value.ignoreListText)
+            val ignore = Pattern.compile("\n").split(draft.ignoreListText)
             configRouter.postFolderIgnoreList(restApi, folder, ignore)
         }
 
@@ -679,9 +689,6 @@ class FolderViewModel(
     fun findFolderForEdit(passedId: String?): Folder? {
         val foundFolder =
             configRouter.getFolders(null).firstOrNull { it.id == passedId } ?: return null
-        configRouter.getFolderIgnoreList(null, foundFolder) { folderIgnoreList ->
-            onIgnoreListLoaded(folderIgnoreList?.ignore?.asList())
-        }
         return foundFolder
     }
 
@@ -702,7 +709,6 @@ class FolderViewModel(
                         FileUtils.safCreateFile(app, parent, name, content)
                     },
                     initialCreateMode = isCreateMode,
-                    hasIgnoreListChanges = false,
                     checkCanWriteToPath = { path -> Util.nativeBinaryCanWriteToPath(app, path) },
                 )
             }

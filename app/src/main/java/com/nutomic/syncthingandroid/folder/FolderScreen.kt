@@ -159,7 +159,7 @@ fun FolderScreenContent(
                 if (state.isCustomSyncConditionsVisible) {
                     HorizontalDivider()
                     FolderCustomSyncConditionsSection(
-                        checked = state.customSyncConditionsEnabled,
+                        checked = state.draft.customSyncConditionsEnabled,
                         detailsEnabled = state.isCustomSyncConditionsDetailsEnabled,
                         onCheckedChange = onCustomSyncConditionChanged,
                         onOpenDialogClick = onCustomSyncConditionsDialogClick,
@@ -185,14 +185,14 @@ fun FolderScreenContent(
                     )
                     HorizontalDivider()
                     FolderRunScriptRow(
-                        checked = state.runScriptEnabled,
+                        checked = state.draft.runScriptEnabled,
                         onCheckedChange = onRunScriptChanged,
                     )
                 }
                 if (state.isIgnoreListVisible) {
                     HorizontalDivider()
                     FolderIgnoreListSection(
-                        ignoreListText = state.ignoreListText,
+                        ignoreListText = state.draft.ignoreListText,
                         enabled = state.isIgnoreListEnabled,
                         onIgnoreListChanged = onIgnoreListChanged,
                     )
