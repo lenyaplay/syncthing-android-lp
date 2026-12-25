@@ -1,5 +1,7 @@
 package com.nutomic.syncthingandroid.folder
 
+import android.net.Uri
+import android.util.Log
 import android.widget.Toast
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
@@ -48,7 +50,13 @@ enum class FolderTypeUi(
     );
 
     companion object {
-        fun fromApiValue(value: String?): FolderTypeUi? = entries.firstOrNull { it.apiValue == value }
+        fun fromApiValueOrNull(value: String?): FolderTypeUi? = entries.firstOrNull { it.apiValue == value }
+        fun fromApiValueOrDefault(value: String?): FolderTypeUi = fromApiValueOrNull(value) ?: run {
+            if (!value.isNullOrEmpty()) {
+                Log.w("FolderTypeUi", "Unknown folder type '$value', falling back to SEND_RECEIVE")
+            }
+            SEND_RECEIVE
+        }
     }
 }
 
@@ -132,24 +140,33 @@ data class FolderDeviceUi(
     val encryptionPassword: String,
 )
 
-data class FolderUiState(
-    val label: String = "",
+data class FolderDraft(
     val id: String = "",
-    val isCreateMode: Boolean = false,
-    val isExpertMode: Boolean = false,
+    // Raw label from user input, no trim()
+    val label: String = "",
     val path: String = "",
-    val canWriteToPath: Boolean = false, // Indicates the result of the write test to mFolder.path on dialog init or after a path change.
-    val ignoreListText: String = "",
+    val folderType: FolderTypeUi = FolderTypeUi.SEND_RECEIVE,
+    val devices: List<FolderDeviceUi> = emptyList(),
     val fsWatcherEnabled: Boolean = false,
-    val paused: Boolean = false,
-    val ignoreDelete: Boolean = false,
-    val runScriptEnabled: Boolean = false,
-    val customSyncConditionsEnabled: Boolean = false,
-    val folderType: FolderTypeUi? = FolderTypeUi.SEND_RECEIVE,
     val versioning: VersioningUi? = VersioningUi.None,
     val pullOrder: PullOrderUi? = PullOrderUi.RANDOM,
-    val devices: List<FolderDeviceUi> = emptyList(),
+    val ignoreDelete: Boolean = false,
+    val paused: Boolean = false,
+)
+
+data class FolderUiState(
+    val draft: FolderDraft = FolderDraft(),
+    val isCreateMode: Boolean = false,
+    val isExpertMode: Boolean = false,
+    val canWriteToPath: Boolean = false, // Indicates the result of the write test to mFolder.path on dialog init or after a path change.
+    val ignoreListText: String = "",
+    val runScriptEnabled: Boolean = false,
+    val customSyncConditionsEnabled: Boolean = false,
     val activeDialog: FolderDialog? = null,
+    // Contains SAF readwrite access URI on API level >= Build.VERSION_CODES.LOLLIPOP (21)
+    val folderUri: Uri?,
+    val isSaving: Boolean,
+    val hasUnsavedChanges: Boolean,
 ) {
     val isIdEditable: Boolean get() = isCreateMode
     val isPathEditable: Boolean get() = isCreateMode
@@ -159,23 +176,23 @@ data class FolderUiState(
     val isCustomSyncConditionsDetailsEnabled: Boolean
         get() = isCustomSyncConditionsVisible && customSyncConditionsEnabled
     val isFolderTypeContainerEnabled: Boolean
-        get() = folderType != FolderTypeUi.RECEIVE_ENCRYPTED
+        get() = draft.folderType != FolderTypeUi.RECEIVE_ENCRYPTED
     val isPullOrderVisible: Boolean
-        get() = isExpertMode && folderType != FolderTypeUi.SEND_ONLY
+        get() = isExpertMode && draft.folderType != FolderTypeUi.SEND_ONLY
 
     @get:StringRes
     val accessExplanationRes: Int?
         get() = when {
-            path.isEmpty() -> null
+            draft.path.isEmpty() -> null
             canWriteToPath -> R.string.folder_path_readwrite
             else -> R.string.folder_path_readonly
         }
 
     val isFolderTypeViewEnabled: Boolean
-        get() = path.isEmpty() || canWriteToPath
+        get() = draft.path.isEmpty() || canWriteToPath
 
     val isIgnoreListEnabled: Boolean
-        get() = !isCreateMode && (path.isEmpty() || canWriteToPath)
+        get() = !isCreateMode && (draft.path.isEmpty() || canWriteToPath)
 }
 
 enum class FolderDialog {

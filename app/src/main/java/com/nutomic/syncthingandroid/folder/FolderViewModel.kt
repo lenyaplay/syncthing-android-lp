@@ -61,56 +61,62 @@ class FolderViewModel(
     private val fromTreeUri: (treeUri: Uri) -> DocumentFile?,
     private val safCreateFile: (parentFolder: DocumentFile, fileNameAndExtension: String, content: String) -> Unit,
     initialCreateMode: Boolean,
-    var hasUnsavedChanges: Boolean,
     var hasIgnoreListChanges: Boolean,
-    // Contains SAF readwrite access URI on API level >= Build.VERSION_CODES.LOLLIPOP (21)
-    var folderUri: Uri?,
     private val checkCanWriteToPath: (path: String) -> Boolean,
 ) : ViewModel() {
     private var isInitialized = false
-    private val _isSavingFlow = MutableStateFlow(false)
-    val savingFlow: StateFlow<Boolean> = _isSavingFlow.asStateFlow()
     private val _effects = Channel<FolderUiEffect>(Channel.BUFFERED)
     val effects: Flow<FolderUiEffect> = _effects.receiveAsFlow()
     private val _uiState = MutableStateFlow(
         FolderUiState(
             isCreateMode = initialCreateMode,
             isExpertMode = sharedPreferences.getBoolean(Constants.PREF_EXPERT_MODE, false),
+            folderUri = null,
+            isSaving = false,
+            hasUnsavedChanges = false,
         ),
     )
+    var hasUnsavedChanges: Boolean
+        get() = _uiState.value.hasUnsavedChanges || initialDraft.label != uiState.value.draft.label.trim() || initialDraft.folderType != uiState.value.draft.folderType
+        set(value) = _uiState.update { it.copy(hasUnsavedChanges = value) }
+
     val uiState: StateFlow<FolderUiState> = _uiState.asStateFlow()
     val isCreateMode: Boolean get() = _uiState.value.isCreateMode
-
+    var initialDraft: FolderDraft = FolderDraft()
     var folder: Folder = Folder()
-        set(value) {
-            field = value
-            _uiState.update {
-                it.copy(
-                    label = value.label.orEmpty(),
-                    id = value.id.orEmpty(),
-                    fsWatcherEnabled = value.fsWatcherEnabled,
-                    paused = value.paused,
-                    ignoreDelete = value.ignoreDelete,
-                    runScriptEnabled = sharedPreferences.getBoolean(
-                        Constants.DYN_PREF_OBJECT_FOLDER_RUN_SCRIPT(
-                            folder.id,
-                        ),
-                        false,
+
+    fun setInitialFolder(folder: Folder) {
+        this.folder = folder
+        initialDraft = FolderDraft(
+            id = folder.id.orEmpty(),
+            label = folder.label.orEmpty(),
+            fsWatcherEnabled = folder.fsWatcherEnabled,
+            folderType = FolderTypeUi.fromApiValueOrDefault(folder.type),
+            versioning = VersioningUi.fromModel(folder.versioning),
+            pullOrder = PullOrderUi.fromApiValue(folder.order),
+            path = folder.path.orEmpty(),
+            ignoreDelete = folder.ignoreDelete,
+            paused = folder.paused,
+        )
+        _uiState.update {
+            it.copy(
+                draft = initialDraft,
+                runScriptEnabled = sharedPreferences.getBoolean(
+                    Constants.DYN_PREF_OBJECT_FOLDER_RUN_SCRIPT(
+                        folder.id,
                     ),
-                    customSyncConditionsEnabled = !isCreateMode && sharedPreferences.getBoolean(
-                        Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(
-                            Constants.PREF_OBJECT_PREFIX_FOLDER + value.id,
-                        ),
-                        false,
+                    false,
+                ),
+                customSyncConditionsEnabled = !isCreateMode && sharedPreferences.getBoolean(
+                    Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(
+                        Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id,
                     ),
-                    folderType = FolderTypeUi.fromApiValue(value.type),
-                    versioning = VersioningUi.fromModel(value.versioning),
-                    pullOrder = PullOrderUi.fromApiValue(value.order),
-                    path = value.path.orEmpty(),
-                )
-            }
-            checkPathWriteAccess()
+                    false,
+                ),
+            )
         }
+        checkPathWriteAccess()
+    }
 
     fun initialize(
         folderId: String?,
@@ -124,7 +130,8 @@ class FolderViewModel(
 
         if (_uiState.value.isCreateMode) {
             Log.d(TAG, "Initializing create mode ...")
-            folder = initFolder(folderId, folderLabel, receiveEncrypted)
+            val folder = initFolder(folderId, folderLabel, receiveEncrypted)
+            setInitialFolder(folder)
             hasUnsavedChanges = true
         } else {
             Log.d(TAG, "Initializing edit mode: folder.id=$folderId")
@@ -134,7 +141,7 @@ class FolderViewModel(
                 emitEffect(FolderUiEffect.Finish(AppCompatActivity.RESULT_CANCELED))
                 return
             }
-            folder = foundFolder
+            setInitialFolder(foundFolder)
             hasUnsavedChanges = false
         }
 
@@ -149,9 +156,20 @@ class FolderViewModel(
         reloadDevices(restApi)
     }
 
+    fun onIdChanged(rawId: String) {
+        if (_uiState.value.draft.id == rawId) return
+        _uiState.update { it.copy(draft = it.draft.copy(id = rawId)) }
+        folder.id = rawId
+        hasUnsavedChanges = true
+    }
+
+    fun onLabelChanged(rawLabel: String) {
+        _uiState.update { it.copy(draft = it.draft.copy(label = rawLabel)) }
+    }
+
     fun onPathChanged(newPath: String, markUnsaved: Boolean) {
         folder.path = newPath
-        _uiState.update { it.copy(path = newPath) }
+        _uiState.update { it.copy(draft = it.draft.copy(path = newPath)) }
         if (markUnsaved) {
             hasUnsavedChanges = true
         }
@@ -172,11 +190,10 @@ class FolderViewModel(
 
         val canWrite = checkCanWriteToPath(path)
         if (!canWrite) {
-            folder.type = Constants.FOLDER_TYPE_SEND_ONLY
             _uiState.update {
                 it.copy(
                     canWriteToPath = false,
-                    folderType = FolderTypeUi.SEND_ONLY,
+                    draft = it.draft.copy(folderType = FolderTypeUi.SEND_ONLY),
                 )
             }
         } else {
@@ -184,37 +201,23 @@ class FolderViewModel(
         }
     }
 
-    fun onLabelChanged(rawLabel: String) {
-        if (_uiState.value.label == rawLabel) return
-        _uiState.update { it.copy(label = rawLabel) }
-        folder.label = rawLabel.trim()
-        hasUnsavedChanges = true
-    }
-
-    fun onIdChanged(rawId: String) {
-        if (_uiState.value.id == rawId) return
-        _uiState.update { it.copy(id = rawId) }
-        folder.id = rawId
-        hasUnsavedChanges = true
-    }
-
     fun onFsWatcherEnabledChanged(enabled: Boolean) {
-        if (_uiState.value.fsWatcherEnabled == enabled) return
-        _uiState.update { it.copy(fsWatcherEnabled = enabled) }
+        if (_uiState.value.draft.fsWatcherEnabled == enabled) return
+        _uiState.update { it.copy(draft = it.draft.copy(fsWatcherEnabled = enabled)) }
         folder.fsWatcherEnabled = enabled
         hasUnsavedChanges = true
     }
 
     fun onPausedChanged(paused: Boolean) {
-        if (_uiState.value.paused == paused) return
-        _uiState.update { it.copy(paused = paused) }
+        if (_uiState.value.draft.paused == paused) return
+        _uiState.update { it.copy(draft = it.draft.copy(paused = paused)) }
         folder.paused = paused
         hasUnsavedChanges = true
     }
 
     fun onIgnoreDeleteChanged(ignoreDelete: Boolean) {
-        if (_uiState.value.ignoreDelete == ignoreDelete) return
-        _uiState.update { it.copy(ignoreDelete = ignoreDelete) }
+        if (_uiState.value.draft.ignoreDelete == ignoreDelete) return
+        _uiState.update { it.copy(draft = it.draft.copy(ignoreDelete = ignoreDelete)) }
         folder.ignoreDelete = ignoreDelete
         hasUnsavedChanges = true
     }
@@ -249,14 +252,14 @@ class FolderViewModel(
             }
             folder.versioning.type = type.orEmpty()
         }
-        _uiState.update { it.copy(versioning = VersioningUi.fromModel(folder.versioning)) }
+        _uiState.update { it.copy(draft = it.draft.copy(versioning = VersioningUi.fromModel(folder.versioning))) }
         hasUnsavedChanges = true
     }
 
     fun onPullOrderChanged(newOrder: String?) {
         if (folder.order == newOrder) return
         folder.order = newOrder
-        _uiState.update { it.copy(pullOrder = PullOrderUi.fromApiValue(newOrder)) }
+        _uiState.update { it.copy(draft = it.draft.copy(pullOrder = PullOrderUi.fromApiValue(newOrder))) }
         hasUnsavedChanges = true
     }
 
@@ -284,11 +287,11 @@ class FolderViewModel(
                 encryptionPassword = shared?.encryptionPassword.orEmpty(),
             )
         }
-        _uiState.update { it.copy(devices = uiDevices) }
+        _uiState.update { it.copy(draft = it.draft.copy(devices = uiDevices)) }
     }
 
     fun onDeviceToggled(deviceId: String, isShared: Boolean) {
-        val current = _uiState.value.devices.firstOrNull { it.deviceId == deviceId } ?: return
+        val current = _uiState.value.draft.devices.firstOrNull { it.deviceId == deviceId } ?: return
         if (current.isShared == isShared) return
 
         if (isShared) {
@@ -304,9 +307,11 @@ class FolderViewModel(
 
         _uiState.update { state ->
             state.copy(
-                devices = state.devices.map {
-                    if (it.deviceId == deviceId) it.copy(isShared = isShared) else it
-                },
+                draft = state.draft.copy(
+                    devices = state.draft.devices.map {
+                        if (it.deviceId == deviceId) it.copy(isShared = isShared) else it
+                    },
+                ),
             )
         }
         hasUnsavedChanges = true
@@ -319,16 +324,18 @@ class FolderViewModel(
         shared.encryptionPassword = newPassword
         _uiState.update { state ->
             state.copy(
-                devices = state.devices.map {
-                    if (it.deviceId == deviceId) it.copy(encryptionPassword = newPassword) else it
-                },
+                draft = state.draft.copy(
+                    devices = state.draft.devices.map {
+                        if (it.deviceId == deviceId) it.copy(encryptionPassword = newPassword) else it
+                    },
+                ),
             )
         }
         hasUnsavedChanges = true
     }
 
     private fun deleteFolder(restApi: RestApi?) {
-        if (_isSavingFlow.value) return
+        if (_uiState.value.isSaving) return
         val folderId = folder.id ?: return
 
         configRouter.removeFolder(restApi, folderId)
@@ -354,7 +361,7 @@ class FolderViewModel(
     }
 
     fun onFolderTypeClicked() {
-        if (_uiState.value.path.isEmpty()) {
+        if (_uiState.value.draft.path.isEmpty()) {
             emitEffect(FolderUiEffect.ShowToast(R.string.folder_path_required))
             return
         }
@@ -362,39 +369,40 @@ class FolderViewModel(
             emitEffect(FolderUiEffect.ShowToast(R.string.folder_path_readonly))
             return
         }
-        emitEffect(FolderUiEffect.OpenFolderTypeDialog(folder.type.orEmpty()))
+        emitEffect(FolderUiEffect.OpenFolderTypeDialog(_uiState.value.draft.folderType.apiValue))
     }
 
     fun onFolderTypeSelected(newType: String?) {
-        if (newType == null) return
-        if (!_uiState.value.isCreateMode && newType == Constants.FOLDER_TYPE_RECEIVE_ENCRYPTED) {
-            // Disallow switching existing folder's type to receiveEncrypted.
-            // SyncthingNative also does this. Posting a wrong config will result in http code 500.
+        val newFolderType = FolderTypeUi.fromApiValueOrNull(newType) ?: return
+        if (_uiState.value.draft.folderType == newFolderType) return
+
+        // Disallow switching existing folder's type to receiveEncrypted.
+        // SyncthingNative also does this. Posting a wrong config will result in http code 500.
+        if (!_uiState.value.isCreateMode && newFolderType == FolderTypeUi.RECEIVE_ENCRYPTED) {
             emitEffect(FolderUiEffect.ShowToast(R.string.folder_type_switch_to_receive_encrypted_not_allowed))
             return
         }
-        if (folder.type == newType) return
-        folder.type = newType
-        _uiState.update { it.copy(folderType = FolderTypeUi.fromApiValue(newType)) }
-        hasUnsavedChanges = true
+        _uiState.update { it.copy(draft = it.draft.copy(folderType = newFolderType)) }
     }
 
     fun onSafFolderSelected(uri: Uri?, formattedPath: String?) {
         if (uri == null) return
         if (formattedPath.isNullOrEmpty() || formattedPath == File.separator) {
-            folderUri = null
+            _uiState.update { it.copy(folderUri = null) }
             onPathChanged("", markUnsaved = false)
             emitEffect(FolderUiEffect.ShowToast(R.string.toast_invalid_folder_selected))
             return
         }
-        folderUri = uri
-        val cleanPath = FileUtils.cutTrailingSlash(formattedPath).orEmpty()
+        _uiState.update { it.copy(folderUri = uri) }
+        val cleanPath = FileUtils
+            .cutTrailingSlash(formattedPath)
+            .orEmpty()
         Log.v(TAG, "onSafFolderSelected: Got directory path '$cleanPath'")
         onPathChanged(cleanPath, markUnsaved = true)
     }
 
     fun onDeleteClicked() {
-        if (_isSavingFlow.value) return
+        if (_uiState.value.isSaving) return
         _uiState.update { it.copy(activeDialog = FolderDialog.DELETE) }
     }
 
@@ -414,7 +422,7 @@ class FolderViewModel(
     }
 
     fun onBackPressed() {
-        if (_isSavingFlow.value) return
+        if (_uiState.value.isSaving) return
         if (hasUnsavedChanges) {
             _uiState.update { it.copy(activeDialog = FolderDialog.DISCARD) }
         } else {
@@ -467,14 +475,22 @@ class FolderViewModel(
         return folder
     }
 
+    fun applyDraftToFolder() {
+        val draft = _uiState.value.draft
+        folder.label = draft.label.trim()
+        if (draft.folderType != initialDraft.folderType) {
+            folder.type = draft.folderType.apiValue
+        }
+    }
+
     fun save(restApi: RestApi?) {
-        if (_isSavingFlow.value) return
+        if (_uiState.value.isSaving) return
         // Validate fields.
         if (folder.id.isNullOrEmpty()) {
             emitEffect(FolderUiEffect.ShowToast(R.string.folder_id_required))
             return
         }
-        if (folder.label.isNullOrEmpty()) {
+        if (_uiState.value.draft.label.isBlank()) {
             emitEffect(FolderUiEffect.ShowToast(R.string.folder_label_required))
             return
         }
@@ -483,6 +499,7 @@ class FolderViewModel(
             return
         }
 
+        applyDraftToFolder()
         if (_uiState.value.isCreateMode) {
             setSavingState(true)
             sharedPreferences.edit {
@@ -494,7 +511,7 @@ class FolderViewModel(
             Log.v(TAG, "onSave: Adding folder with ID = '${folder.id}'")
             viewModelScope.launch {
                 try {
-                    preCreateFolderStruct(folderUri, folder.path)
+                    preCreateFolderStruct(_uiState.value.folderUri, folder.path)
                     addFolderSuspend(restApi, folder)
 
                     emitEffect(FolderUiEffect.SendSyncTrigger)
@@ -545,7 +562,7 @@ class FolderViewModel(
     }
 
     fun setSavingState(isSaving: Boolean) {
-        _isSavingFlow.value = isSaving
+        _uiState.update { it.copy(isSaving = isSaving) }
     }
 
     suspend fun preCreateFolderStruct(
@@ -661,9 +678,7 @@ class FolderViewModel(
                         FileUtils.safCreateFile(app, parent, name, content)
                     },
                     initialCreateMode = isCreateMode,
-                    hasUnsavedChanges = false,
                     hasIgnoreListChanges = false,
-                    folderUri = null,
                     checkCanWriteToPath = { path -> Util.nativeBinaryCanWriteToPath(app, path) },
                 )
             }

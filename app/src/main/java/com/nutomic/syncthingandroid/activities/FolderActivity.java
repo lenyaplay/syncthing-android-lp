@@ -174,6 +174,7 @@ public class FolderActivity extends SyncthingActivity {
             startActivityForResult(FolderPickerActivity.createIntent(this, viewModel
                 .getUiState()
                 .getValue()
+                .getDraft()
                 .getPath(), null), FolderPickerActivity.DIRECTORY_REQUEST_CODE);
         }
     }
@@ -193,7 +194,10 @@ public class FolderActivity extends SyncthingActivity {
             .getUiState()
             .getValue();
         startActivityForResult(
-            SyncConditionsActivity.createIntent(this, Constants.PREF_OBJECT_PREFIX_FOLDER + state.getId(), state
+            SyncConditionsActivity.createIntent(this, Constants.PREF_OBJECT_PREFIX_FOLDER + state
+                .getDraft()
+                .getId(), state
+                .getDraft()
                 .getLabel()
                 .trim()), 0);
     }
@@ -205,6 +209,7 @@ public class FolderActivity extends SyncthingActivity {
         String path = viewModel
             .getUiState()
             .getValue()
+            .getDraft()
             .getPath();
         startActivityForResult(FolderPickerActivity.createIntent(this, path, null),
             FolderPickerActivity.DIRECTORY_REQUEST_CODE);
@@ -214,6 +219,7 @@ public class FolderActivity extends SyncthingActivity {
         PullOrderUi pullOrder = viewModel
             .getUiState()
             .getValue()
+            .getDraft()
             .getPullOrder();
         String orderValue = pullOrder != null ? pullOrder.getApiValue() : PullOrderUi.RANDOM.getApiValue();
         Intent intent = new Intent(this, PullOrderDialogActivity.class);

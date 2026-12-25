@@ -41,11 +41,9 @@ fun bind(
     composeView.setContent {
         ApplicationTheme {
             val state by viewModel.uiState.collectAsState()
-            val isSaving by viewModel.savingFlow.collectAsState()
 
             FolderScreenContent(
                 state = state,
-                isSaving = isSaving,
                 onBackClick = viewModel::onBackPressed,
                 onSaveClick = onSaveClick::run,
                 onDeleteClick = viewModel::onDeleteClicked,
@@ -77,7 +75,6 @@ fun bind(
 @Composable
 fun FolderScreenContent(
     state: FolderUiState,
-    isSaving: Boolean,
     onBackClick: () -> Unit,
     onSaveClick: () -> Unit,
     onDeleteClick: () -> Unit,
@@ -107,7 +104,7 @@ fun FolderScreenContent(
             topBar = {
                 FolderTopAppBar(
                     isCreateMode = state.isCreateMode,
-                    isSaving = isSaving,
+                    isSaving = state.isSaving,
                     onBackClick = onBackClick,
                     onSaveClick = onSaveClick,
                     onDeleteClick = onDeleteClick,
@@ -122,12 +119,12 @@ fun FolderScreenContent(
                     .verticalScroll(rememberScrollState())
                     .padding(vertical = 8.dp),
             ) {
-                FolderLabelRow(label = state.label, onLabelChanged = onLabelChanged)
+                FolderLabelRow(label = state.draft.label, onLabelChanged = onLabelChanged)
                 HorizontalDivider()
-                FolderIdRow(id = state.id, enabled = state.isIdEditable, onIdChanged = onIdChanged)
+                FolderIdRow(id = state.draft.id, enabled = state.isIdEditable, onIdChanged = onIdChanged)
                 HorizontalDivider()
                 FolderDirectoryRow(
-                    path = state.path,
+                    path = state.draft.path,
                     enabled = state.isPathEditable,
                     showAdvancedPicker = state.isPathEditable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
                     onDirectoryClick = onDirectoryClick,
@@ -136,14 +133,14 @@ fun FolderScreenContent(
                 HorizontalDivider()
                 FolderDevicesHeader()
                 FolderDevicesContent(
-                    devices = state.devices,
+                    devices = state.draft.devices,
                     onDeviceToggled = onDeviceToggled,
                     onPasswordChanged = onPasswordChanged,
                     onAddDeviceClick = onAddDeviceClick,
                 )
                 HorizontalDivider()
                 FolderTypeRow(
-                    folderType = state.folderType,
+                    folderType = state.draft.folderType,
                     accessExplanationRes = state.accessExplanationRes,
                     enabled = state.isFolderTypeContainerEnabled,
                     isTypeEnabled = state.isFolderTypeViewEnabled,
@@ -151,12 +148,12 @@ fun FolderScreenContent(
                 )
                 HorizontalDivider()
                 FolderFileWatcherRow(
-                    checked = state.fsWatcherEnabled,
+                    checked = state.draft.fsWatcherEnabled,
                     onCheckedChange = onFsWatcherChanged,
                 )
                 HorizontalDivider()
                 FolderFilePausedRow(
-                    checked = state.paused,
+                    checked = state.draft.paused,
                     onCheckedChange = onPausedChanged,
                 )
                 if (state.isCustomSyncConditionsVisible) {
@@ -171,19 +168,19 @@ fun FolderScreenContent(
                 if (state.isPullOrderVisible) {
                     HorizontalDivider()
                     FolderPullOrderRow(
-                        pullOrder = state.pullOrder,
+                        pullOrder = state.draft.pullOrder,
                         onClick = onPullOrderClick,
                     )
                 }
                 HorizontalDivider()
                 FolderVersioningRow(
-                    versioning = state.versioning,
+                    versioning = state.draft.versioning,
                     onClick = onVersioningClick,
                 )
                 if (state.isExpertOptionsVisible) {
                     HorizontalDivider()
                     FolderIgnoreDeleteRow(
-                        checked = state.ignoreDelete,
+                        checked = state.draft.ignoreDelete,
                         onCheckedChange = onIgnoreDeleteChanged,
                     )
                     HorizontalDivider()
@@ -202,7 +199,7 @@ fun FolderScreenContent(
                 }
             }
         }
-        SavingOverlay(visible = isSaving)
+        SavingOverlay(visible = state.isSaving)
         FolderDialogs(
             activeDialog = state.activeDialog,
             onDeleteConfirmed = onDeleteConfirmed,
