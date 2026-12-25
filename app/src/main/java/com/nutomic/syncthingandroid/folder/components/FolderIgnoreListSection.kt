@@ -1,4 +1,4 @@
-package com.nutomic.syncthingandroid.activities.folderactivity
+package com.nutomic.syncthingandroid.folder.components
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row

@@ -1,6 +1,8 @@
-package com.nutomic.syncthingandroid.activities.folderactivity
+package com.nutomic.syncthingandroid.ui.components
 
+import android.content.res.Configuration
 import androidx.annotation.DrawableRes
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -10,63 +12,24 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import com.nutomic.syncthingandroid.R
+import com.nutomic.syncthingandroid.theme.ApplicationTheme
 
 @Composable
-fun FolderLabelRow(
-    label: String,
-    onLabelChanged: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    FolderTextFieldRow(
-        iconRes = R.drawable.baseline_sort_by_alpha_24,
-        value = label,
-        onValueChange = onLabelChanged,
-        placeholder = stringResource(R.string.folder_label),
-        keyboardOptions = KeyboardOptions(
-            capitalization = KeyboardCapitalization.Words,
-            autoCorrectEnabled = false,
-            imeAction = ImeAction.Done,
-        ),
-        modifier = modifier,
-    )
-}
-@Composable
-fun FolderIdRow(
-    id: String,
-    enabled: Boolean,
-    onIdChanged: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    FolderTextFieldRow(
-        iconRes = R.drawable.ic_id,
-        value = id,
-        onValueChange = onIdChanged,
-        placeholder = stringResource(R.string.folder_id),
-        enabled = enabled,
-        keyboardOptions = KeyboardOptions(
-            capitalization = KeyboardCapitalization.None,
-            autoCorrectEnabled = false,
-            imeAction = ImeAction.Done,
-        ),
-        modifier = modifier,
-    )
-}
-@Composable
-fun FolderTextFieldRow(
+fun FormTextFieldRow(
     @DrawableRes iconRes: Int,
     value: String,
     onValueChange: (String) -> Unit,
@@ -108,5 +71,37 @@ fun FolderTextFieldRow(
             ),
             modifier = Modifier.weight(1f),
         )
+    }
+}
+
+@ThemePreviews
+@Composable
+private fun FormTextFieldRowPreview() {
+    ApplicationTheme {
+        Surface {
+            Column {
+                FormTextFieldRow(
+                    iconRes = R.drawable.baseline_sort_by_alpha_24,
+                    value = "Camera",
+                    onValueChange = {},
+                    placeholder = "Folder Label",
+                )
+                HorizontalDivider()
+                FormTextFieldRow(
+                    iconRes = R.drawable.baseline_sort_by_alpha_24,
+                    value = "",
+                    onValueChange = {},
+                    placeholder = "Folder Label",
+                )
+                HorizontalDivider()
+                FormTextFieldRow(
+                    iconRes = R.drawable.ic_id,
+                    value = "abcde-12345",
+                    onValueChange = {},
+                    placeholder = "Folder ID",
+                    enabled = false,
+                )
+            }
+        }
     }
 }

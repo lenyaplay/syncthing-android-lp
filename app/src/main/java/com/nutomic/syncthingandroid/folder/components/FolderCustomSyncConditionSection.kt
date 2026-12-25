@@ -1,4 +1,4 @@
-package com.nutomic.syncthingandroid.activities.folderactivity
+package com.nutomic.syncthingandroid.folder.components
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -15,6 +15,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.nutomic.syncthingandroid.R
+import com.nutomic.syncthingandroid.ui.components.FormSwitchRow
 
 @Composable
 fun FolderCustomSyncConditionsSection(
@@ -25,7 +26,7 @@ fun FolderCustomSyncConditionsSection(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
-        FolderSwitchRow(
+        FormSwitchRow(
             iconRes = R.drawable.outline_autorenew_24,
             title = stringResource(R.string.custom_sync_conditions_title),
             description = stringResource(R.string.custom_sync_conditions_description),

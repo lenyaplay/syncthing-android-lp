@@ -1,12 +1,8 @@
 @file:JvmName("FolderScreen")
 
-package com.nutomic.syncthingandroid.activities.folderactivity
+package com.nutomic.syncthingandroid.folder
 
 import android.os.Build
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,23 +10,18 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.nutomic.syncthingandroid.R
+import com.nutomic.syncthingandroid.folder.components.*
 import com.nutomic.syncthingandroid.theme.ApplicationTheme
+import com.nutomic.syncthingandroid.ui.components.SavingOverlay
 
 fun bind(
     composeView: ComposeView,
@@ -211,9 +202,7 @@ fun FolderScreenContent(
                 }
             }
         }
-
-        FolderSavingOverlay(visible = isSaving)
-
+        SavingOverlay(visible = isSaving)
         FolderDialogs(
             activeDialog = state.activeDialog,
             onDeleteConfirmed = onDeleteConfirmed,
@@ -223,34 +212,3 @@ fun FolderScreenContent(
     }
 }
 
-@Composable
-fun FolderSavingOverlay(
-    visible: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    if (!visible) return
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.82f))
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {},
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            CircularProgressIndicator()
-            Text(
-                text = stringResource(R.string.state_saving),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-        }
-    }
-}

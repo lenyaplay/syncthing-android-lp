@@ -1,28 +1,60 @@
-package com.nutomic.syncthingandroid.activities.folderactivity
+package com.nutomic.syncthingandroid.folder.components
 
-import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.material3.Icon
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import com.nutomic.syncthingandroid.R
+import com.nutomic.syncthingandroid.folder.*
+import com.nutomic.syncthingandroid.ui.components.FormClickableRow
+import com.nutomic.syncthingandroid.ui.components.FormTextFieldRow
+
+@Composable
+fun FolderLabelRow(
+    label: String,
+    onLabelChanged: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    FormTextFieldRow(
+        iconRes = R.drawable.baseline_sort_by_alpha_24,
+        value = label,
+        onValueChange = onLabelChanged,
+        placeholder = stringResource(R.string.folder_label),
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.Words,
+            autoCorrectEnabled = false,
+            imeAction = ImeAction.Done,
+        ),
+        modifier = modifier,
+    )
+}
+@Composable
+fun FolderIdRow(
+    id: String,
+    enabled: Boolean,
+    onIdChanged: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    FormTextFieldRow(
+        iconRes = R.drawable.ic_id,
+        value = id,
+        onValueChange = onIdChanged,
+        placeholder = stringResource(R.string.folder_id),
+        enabled = enabled,
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.None,
+            autoCorrectEnabled = false,
+            imeAction = ImeAction.Done,
+        ),
+        modifier = modifier,
+    )
+}
+
 
 @Composable
 fun FolderTypeRow(
@@ -36,7 +68,7 @@ fun FolderTypeRow(
     val captionColor = MaterialTheme.colorScheme.onSurfaceVariant
     val disabledCaptionColor = captionColor.copy(alpha = 0.38f)
 
-    FolderClickableRow(
+    FormClickableRow(
         iconRes = folderType?.iconRes ?: R.drawable.filled_lock_24,
         title = stringResource(R.string.folder_type),
         enabled = enabled,
@@ -71,7 +103,7 @@ fun FolderPullOrderRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    FolderClickableRow(
+    FormClickableRow(
         iconRes = R.drawable.baseline_content_copy_24,
         title = stringResource(R.string.pull_order),
         onClick = onClick,
@@ -132,7 +164,7 @@ fun FolderVersioningRow(
         }
     }
 
-    FolderClickableRow(
+    FormClickableRow(
         iconRes = R.drawable.outline_restore_24,
         title = stringResource(R.string.file_versioning),
         onClick = onClick,
@@ -156,57 +188,6 @@ fun FolderVersioningRow(
                 style = MaterialTheme.typography.bodySmall,
                 color = captionColor,
             )
-        }
-    }
-}
-@Composable
-fun FolderClickableRow(
-    @DrawableRes iconRes: Int,
-    title: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    subtitleContent: @Composable ColumnScope.() -> Unit,
-) {
-    val titleColor = if (enabled) {
-        MaterialTheme.colorScheme.onSurface
-    } else {
-        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-    }
-    val iconTint = if (enabled) {
-        MaterialTheme.colorScheme.onSurfaceVariant
-    } else {
-        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
-    }
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .defaultMinSize(minHeight = 56.dp)
-            .clickable(
-                enabled = enabled,
-                role = Role.Button,
-                onClick = onClick,
-            )
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        Icon(
-            painter = painterResource(iconRes),
-            contentDescription = null,
-            tint = iconTint,
-            modifier = Modifier
-                .padding(top = 2.dp)
-                .size(24.dp),
-        )
-        Spacer(modifier = Modifier.width(32.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                color = titleColor,
-            )
-            subtitleContent()
         }
     }
 }

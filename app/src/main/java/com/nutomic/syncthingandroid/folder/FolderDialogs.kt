@@ -1,4 +1,4 @@
-package com.nutomic.syncthingandroid.activities.folderactivity
+package com.nutomic.syncthingandroid.folder
 
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text

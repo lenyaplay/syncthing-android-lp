@@ -48,7 +48,8 @@ dependencies {
     testImplementation(libs.bundles.unit.testing)
     androidTestImplementation(libs.bundles.android.testing)
     androidTestUtil(libs.androidx.test.orchestrator)
-
+    implementation(libs.compose.ui.tooling.preview)
+    debugImplementation(libs.compose.ui.tooling)
     androidTestImplementation(project(":test-support"))
 }
 
@@ -88,10 +89,10 @@ android {
             if (localFile.exists()) {
                 localFile.inputStream().use { localProps.load(it) }
             }
-            
+
             fun propOrEnv(key: String): String? =
                 localProps.getProperty(key) ?: System.getenv(key)
-            
+
             storeFile = propOrEnv("SYNCTHING_RELEASE_STORE_FILE")?.let(::file)
             storePassword = propOrEnv("SIGNING_PASSWORD")
             keyAlias = propOrEnv("SYNCTHING_RELEASE_KEY_ALIAS")
@@ -178,6 +179,10 @@ android {
         includeInBundle = false
     }
 
+}
+
+dependencies {
+    "autotestImplementation"(libs.compose.ui.tooling)
 }
 
 abstract class ValidateAppVersionCode : DefaultTask() {

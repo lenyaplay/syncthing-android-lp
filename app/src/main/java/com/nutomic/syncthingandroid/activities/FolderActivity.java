@@ -22,11 +22,11 @@ import androidx.lifecycle.ViewModelProvider;
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
 import com.nutomic.syncthingandroid.SyncthingApp;
-import com.nutomic.syncthingandroid.activities.folderactivity.FolderScreen;
-import com.nutomic.syncthingandroid.activities.folderactivity.FolderUiEffect;
-import com.nutomic.syncthingandroid.activities.folderactivity.FolderUiState;
-import com.nutomic.syncthingandroid.activities.folderactivity.FolderViewModel;
-import com.nutomic.syncthingandroid.activities.folderactivity.PullOrderUi;
+import com.nutomic.syncthingandroid.folder.FolderScreen;
+import com.nutomic.syncthingandroid.folder.FolderUiEffect;
+import com.nutomic.syncthingandroid.folder.FolderUiState;
+import com.nutomic.syncthingandroid.folder.FolderViewModel;
+import com.nutomic.syncthingandroid.folder.PullOrderUi;
 import com.nutomic.syncthingandroid.service.Constants;
 import com.nutomic.syncthingandroid.service.SyncthingService;
 import com.nutomic.syncthingandroid.service.SyncthingServiceBinder;
