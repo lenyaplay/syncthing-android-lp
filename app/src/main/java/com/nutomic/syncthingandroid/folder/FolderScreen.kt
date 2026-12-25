@@ -174,7 +174,7 @@ fun FolderScreenContent(
                 }
                 HorizontalDivider()
                 FolderVersioningRow(
-                    versioning = state.draft.versioning,
+                    versioning = state.versioningUi,
                     onClick = onVersioningClick,
                 )
                 if (state.isExpertOptionsVisible) {

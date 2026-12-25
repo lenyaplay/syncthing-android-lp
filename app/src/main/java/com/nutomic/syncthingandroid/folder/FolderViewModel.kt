@@ -91,7 +91,8 @@ class FolderViewModel(
                 initialDraft.paused != draft.paused ||
                 initialDraft.customSyncConditionsEnabled != draft.customSyncConditionsEnabled ||
                 initialDraft.runScriptEnabled != draft.runScriptEnabled ||
-                initialDraft.ignoreListText != draft.ignoreListText
+                initialDraft.ignoreListText != draft.ignoreListText ||
+                initialDraft.versioning != draft.versioning
         }
 
     val uiState: StateFlow<FolderUiState> = _uiState.asStateFlow()
@@ -109,7 +110,7 @@ class FolderViewModel(
                 label = folder.label.orEmpty(),
                 fsWatcherEnabled = folder.fsWatcherEnabled,
                 folderType = FolderTypeUi.fromApiValueOrDefault(folder.type),
-                versioning = VersioningUi.fromModel(folder.versioning),
+                versioning = VersioningDraft.fromModel(folder.versioning),
                 pullOrder = PullOrderUi.fromApiValueOrDefault(folder.order),
                 path = folder.path.orEmpty(),
                 ignoreDelete = folder.ignoreDelete,
@@ -238,25 +239,20 @@ class FolderViewModel(
     }
 
     fun onVersioningChanged(type: String?, params: Map<String, String?>) {
-        if (folder.versioning == null) {
-            folder.versioning = Folder.Versioning()
-        }
-        if (type == "none") {
-            folder.versioning =
-                Folder.Versioning().apply {
-                    this.type = ""
+        _uiState.update { state ->
+            val current = state.draft.versioning
+            val updated =
+                if (type == "none" || type.isNullOrEmpty()) {
+                    current.copy(type = "", params = emptyMap())
+                } else {
+                    val cleanParams = buildMap {
+                        params.forEach { (key, value) ->
+                            if (value != null) put(key, value)
+                        }
+                    }
+                    current.copy(type = type, params = cleanParams)
                 }
-        } else {
-            params.forEach { (key, value) ->
-                folder.versioning.params[key] = value
-            }
-            folder.versioning.type = type.orEmpty()
-        }
-        _uiState.update {
-            it.copy(
-                draft = it.draft.copy(versioning = VersioningUi.fromModel(folder.versioning)),
-                hasLegacyChanges = true,
-            )
+            state.copy(draft = state.draft.copy(versioning = updated))
         }
     }
 
@@ -369,14 +365,7 @@ class FolderViewModel(
     }
 
     fun getVersioningExtras(): Map<String, String?> {
-        val versioning = folder.versioning
-        val result = LinkedHashMap<String, String?>()
-        versioning?.params?.forEach { (key, value) ->
-            result[key] = value
-        }
-        val type = versioning?.type
-        result["type"] = if (type.isNullOrEmpty()) "none" else type
-        return result
+        return _uiState.value.draft.versioning.toExtras()
     }
 
     fun onFolderTypeClicked() {
@@ -506,6 +495,7 @@ class FolderViewModel(
         folder.type = draft.folderType.apiValue
         folder.path = draft.path
         folder.fsWatcherEnabled = draft.fsWatcherEnabled
+        folder.versioning = draft.versioning.toModel()
         folder.order = draft.pullOrder.apiValue
         folder.ignoreDelete = draft.ignoreDelete
         folder.paused = draft.paused

@@ -84,20 +84,17 @@ sealed interface VersioningUi {
     data class External(val command: String?) : VersioningUi
 
     companion object {
-        fun fromModel(versioning: Folder.Versioning?): VersioningUi? {
-            val type = versioning?.type
-            if (type.isNullOrEmpty()) return None
-            val params = versioning.params ?: emptyMap()
-            return when (type) {
-                "simple" -> Simple(params["keep"])
-                "trashcan" -> Trashcan(params["cleanoutDays"])
+        fun fromDraft(draft: VersioningDraft): VersioningUi? {
+            if (draft.type.isEmpty()) return None
+            return when (draft.type) {
+                "simple" -> Simple(draft.params["keep"])
+                "trashcan" -> Trashcan(draft.params["cleanoutDays"])
                 "staggered" -> {
-                    val maxAgeSeconds = params["maxAge"]?.toLongOrNull() ?: 0L
+                    val maxAgeSeconds = draft.params["maxAge"]?.toLongOrNull() ?: 0L
                     val maxAgeDays = TimeUnit.SECONDS.toDays(maxAgeSeconds).toInt()
-                    Staggered(maxAgeDays, params["versionsPath"])
+                    Staggered(maxAgeDays, draft.params["versionsPath"])
                 }
-
-                "external" -> External(params["command"])
+                "external" -> External(draft.params["command"])
                 else -> null
             }
         }
@@ -175,7 +172,7 @@ data class FolderDraft(
     val folderType: FolderTypeUi = FolderTypeUi.SEND_RECEIVE,
     val devices: List<FolderDeviceUi> = emptyList(),
     val fsWatcherEnabled: Boolean = false,
-    val versioning: VersioningUi? = VersioningUi.None,
+    val versioning: VersioningDraft = VersioningDraft(),
     val pullOrder: PullOrderUi = PullOrderUi.RANDOM,
     val ignoreDelete: Boolean = false,
     val paused: Boolean = false,
@@ -185,6 +182,54 @@ data class FolderDraft(
     // Stored in the folder's .stignore file rather than in config.xml
     val ignoreListText: String = "",
 )
+
+data class VersioningDraft(
+    val type: String = "",
+    val params: Map<String, String> = emptyMap(),
+    val cleanupIntervalS: Int = 0,
+    val fsPath: String = "",
+    val fsType: String = "basic",
+) {
+    fun toModel(): Folder.Versioning {
+        if (type.isEmpty()) {
+            return Folder.Versioning().apply {
+                type = ""
+            }
+        }
+        return Folder.Versioning().also {
+            it.type = this.type
+            it.params = HashMap(this.params)
+            it.cleanupIntervalS = this.cleanupIntervalS
+            it.fsPath = this.fsPath
+            it.fsType = this.fsType
+        }
+    }
+
+    fun toExtras(): Map<String, String> = buildMap {
+        putAll(params)
+        put("type", type.ifEmpty { "none" })
+    }
+
+    companion object {
+        fun fromModel(versioning: Folder.Versioning?): VersioningDraft {
+            if (versioning == null) return VersioningDraft()
+            val cleanParams = buildMap {
+                versioning.params?.forEach { (key, value) ->
+                    if (key != null && value != null) {
+                        put(key, value)
+                    }
+                }
+            }
+            return VersioningDraft(
+                type = versioning.type.orEmpty(),
+                params = cleanParams,
+                cleanupIntervalS = versioning.cleanupIntervalS,
+                fsPath = versioning.fsPath.orEmpty(),
+                fsType = versioning.fsType.orEmpty().ifEmpty { "basic" },
+            )
+        }
+    }
+}
 
 data class FolderUiState(
     val draft: FolderDraft = FolderDraft(),
@@ -236,6 +281,9 @@ data class FolderUiState(
 
     val isIgnoreListEnabled: Boolean
         get() = !isCreateMode && (draft.path.isBlank() || canWriteToPath)
+
+    val versioningUi: VersioningUi?
+        get() = VersioningUi.fromDraft(draft.versioning)
 }
 
 enum class FolderDialog {
