@@ -141,8 +141,21 @@ enum class PullOrderUi(
     );
 
     companion object {
-        fun fromApiValue(value: String?): PullOrderUi? =
-            if (value.isNullOrEmpty()) RANDOM else entries.firstOrNull { it.apiValue == value }
+        fun fromApiValueOrNull(value: String?): PullOrderUi? = entries.firstOrNull {
+            it.apiValue == value
+        }
+
+        fun fromApiValueOrDefault(value: String?): PullOrderUi =
+            fromApiValueOrNull(value)
+                ?: run {
+                    if (!value.isNullOrEmpty()) {
+                        Log.w(
+                            "PullOrderUi",
+                            "Unknown order '$value', falling back to RANDOM",
+                        )
+                    }
+                    RANDOM
+                }
     }
 }
 
@@ -163,7 +176,7 @@ data class FolderDraft(
     val devices: List<FolderDeviceUi> = emptyList(),
     val fsWatcherEnabled: Boolean = false,
     val versioning: VersioningUi? = VersioningUi.None,
-    val pullOrder: PullOrderUi? = PullOrderUi.RANDOM,
+    val pullOrder: PullOrderUi = PullOrderUi.RANDOM,
     val ignoreDelete: Boolean = false,
     val paused: Boolean = false,
 )
@@ -181,7 +194,7 @@ data class FolderUiState(
     // Contains SAF readwrite access URI on API level >= Build.VERSION_CODES.LOLLIPOP (21)
     val folderUri: Uri?,
     val isSaving: Boolean,
-    val hasUnsavedChanges: Boolean,
+    val hasLegacyChanges: Boolean,
 ) {
     val isIdEditable: Boolean
         get() = isCreateMode
@@ -211,16 +224,16 @@ data class FolderUiState(
     val accessExplanationRes: Int?
         get() =
             when {
-                draft.path.isEmpty() -> null
+                draft.path.isBlank() -> null
                 canWriteToPath -> R.string.folder_path_readwrite
                 else -> R.string.folder_path_readonly
             }
 
     val isFolderTypeViewEnabled: Boolean
-        get() = draft.path.isEmpty() || canWriteToPath
+        get() = draft.path.isBlank() || canWriteToPath
 
     val isIgnoreListEnabled: Boolean
-        get() = !isCreateMode && (draft.path.isEmpty() || canWriteToPath)
+        get() = !isCreateMode && (draft.path.isBlank() || canWriteToPath)
 }
 
 enum class FolderDialog {

@@ -75,16 +75,20 @@ class FolderViewModel(
                 isExpertMode = sharedPreferences.getBoolean(Constants.PREF_EXPERT_MODE, false),
                 folderUri = null,
                 isSaving = false,
-                hasUnsavedChanges = false,
+                hasLegacyChanges = false,
             ),
         )
-    var hasUnsavedChanges: Boolean
+    val hasUnsavedChanges: Boolean
         get() =
-            _uiState.value.hasUnsavedChanges ||
-                initialDraft.label != uiState.value.draft.label.trim() ||
+            _uiState.value.hasLegacyChanges ||
+                initialDraft.id != uiState.value.draft.id ||
+                initialDraft.label.trim() != uiState.value.draft.label.trim() ||
                 initialDraft.folderType != uiState.value.draft.folderType ||
-                initialDraft.path != uiState.value.draft.path
-        set(value) = _uiState.update { it.copy(hasUnsavedChanges = value) }
+                initialDraft.path != uiState.value.draft.path ||
+                initialDraft.fsWatcherEnabled != uiState.value.draft.fsWatcherEnabled ||
+                initialDraft.pullOrder != uiState.value.draft.pullOrder ||
+                initialDraft.ignoreDelete != uiState.value.draft.ignoreDelete ||
+                initialDraft.paused != uiState.value.draft.paused
 
     val uiState: StateFlow<FolderUiState> = _uiState.asStateFlow()
     val isCreateMode: Boolean
@@ -102,7 +106,7 @@ class FolderViewModel(
                 fsWatcherEnabled = folder.fsWatcherEnabled,
                 folderType = FolderTypeUi.fromApiValueOrDefault(folder.type),
                 versioning = VersioningUi.fromModel(folder.versioning),
-                pullOrder = PullOrderUi.fromApiValue(folder.order),
+                pullOrder = PullOrderUi.fromApiValueOrDefault(folder.order),
                 path = folder.path.orEmpty(),
                 ignoreDelete = folder.ignoreDelete,
                 paused = folder.paused,
@@ -144,7 +148,7 @@ class FolderViewModel(
             Log.d(TAG, "Initializing create mode ...")
             val folder = initFolder(folderId, folderLabel, receiveEncrypted)
             setInitialFolder(folder)
-            hasUnsavedChanges = true
+            _uiState.update { it.copy(hasLegacyChanges = true) }
         } else {
             Log.d(TAG, "Initializing edit mode: folder.id=$folderId")
             val foundFolder = findFolderForEdit(folderId)
@@ -154,7 +158,7 @@ class FolderViewModel(
                 return
             }
             setInitialFolder(foundFolder)
-            hasUnsavedChanges = false
+            _uiState.update { it.copy(hasLegacyChanges = false) }
         }
 
         if (shareDeviceId != null) {
@@ -163,17 +167,14 @@ class FolderViewModel(
                     deviceID = shareDeviceId
                 }
             folder.addDevice(device)
-            hasUnsavedChanges = true
+            _uiState.update { it.copy(hasLegacyChanges = true) }
         }
 
         reloadDevices(restApi)
     }
 
     fun onIdChanged(rawId: String) {
-        if (_uiState.value.draft.id == rawId) return
         _uiState.update { it.copy(draft = it.draft.copy(id = rawId)) }
-        folder.id = rawId
-        hasUnsavedChanges = true
     }
 
     fun onLabelChanged(rawLabel: String) {
@@ -188,6 +189,7 @@ class FolderViewModel(
     fun onDirectoryPicked(rawPath: String?) {
         val cleanPath = rawPath?.let { FileUtils.cutTrailingSlash(it) }.orEmpty()
         Log.v(TAG, "onDirectoryPicked: Got directory path '$cleanPath'")
+        _uiState.update { it.copy(folderUri = null) }
         onPathChanged(cleanPath)
     }
 
@@ -209,38 +211,32 @@ class FolderViewModel(
     }
 
     fun onFsWatcherEnabledChanged(enabled: Boolean) {
-        if (_uiState.value.draft.fsWatcherEnabled == enabled) return
         _uiState.update { it.copy(draft = it.draft.copy(fsWatcherEnabled = enabled)) }
-        folder.fsWatcherEnabled = enabled
-        hasUnsavedChanges = true
     }
 
     fun onPausedChanged(paused: Boolean) {
-        if (_uiState.value.draft.paused == paused) return
         _uiState.update { it.copy(draft = it.draft.copy(paused = paused)) }
-        folder.paused = paused
-        hasUnsavedChanges = true
     }
 
     fun onIgnoreDeleteChanged(ignoreDelete: Boolean) {
-        if (_uiState.value.draft.ignoreDelete == ignoreDelete) return
         _uiState.update { it.copy(draft = it.draft.copy(ignoreDelete = ignoreDelete)) }
-        folder.ignoreDelete = ignoreDelete
-        hasUnsavedChanges = true
     }
 
     fun onCustomSyncConditionChanged(customSyncConditionsEnabled: Boolean) {
         if (_uiState.value.customSyncConditionsEnabled == customSyncConditionsEnabled) return
         // Will save after save click
-        _uiState.update { it.copy(customSyncConditionsEnabled = customSyncConditionsEnabled) }
-        hasUnsavedChanges = true
+        _uiState.update {
+            it.copy(
+                customSyncConditionsEnabled = customSyncConditionsEnabled,
+                hasLegacyChanges = true,
+            )
+        }
     }
 
     fun onRunScriptChanged(runScriptEnabled: Boolean) {
         if (_uiState.value.runScriptEnabled == runScriptEnabled) return
         // Will save after save click
-        _uiState.update { it.copy(runScriptEnabled = runScriptEnabled) }
-        hasUnsavedChanges = true
+        _uiState.update { it.copy(runScriptEnabled = runScriptEnabled, hasLegacyChanges = true) }
     }
 
     fun onVersioningChanged(type: String?, params: Map<String, String?>) {
@@ -259,18 +255,16 @@ class FolderViewModel(
             folder.versioning.type = type.orEmpty()
         }
         _uiState.update {
-            it.copy(draft = it.draft.copy(versioning = VersioningUi.fromModel(folder.versioning)))
+            it.copy(
+                draft = it.draft.copy(versioning = VersioningUi.fromModel(folder.versioning)),
+                hasLegacyChanges = true,
+            )
         }
-        hasUnsavedChanges = true
     }
 
     fun onPullOrderChanged(newOrder: String?) {
-        if (folder.order == newOrder) return
-        folder.order = newOrder
-        _uiState.update {
-            it.copy(draft = it.draft.copy(pullOrder = PullOrderUi.fromApiValue(newOrder)))
-        }
-        hasUnsavedChanges = true
+        val pullOrder = PullOrderUi.fromApiValueOrNull(newOrder) ?: return
+        _uiState.update { it.copy(draft = it.draft.copy(pullOrder = pullOrder)) }
     }
 
     fun onIgnoreListLoaded(lines: List<String>?) {
@@ -281,9 +275,8 @@ class FolderViewModel(
 
     fun onIgnoreListChanged(newText: String) {
         if (_uiState.value.ignoreListText == newText) return
-        _uiState.update { it.copy(ignoreListText = newText) }
+        _uiState.update { it.copy(ignoreListText = newText, hasLegacyChanges = true) }
         hasIgnoreListChanges = true
-        hasUnsavedChanges = true
     }
 
     fun onDevicesLoaded(allDevices: List<Device>) {
@@ -325,9 +318,9 @@ class FolderViewModel(
                                 if (it.deviceId == deviceId) it.copy(isShared = isShared) else it
                             },
                     ),
+                hasLegacyChanges = true,
             )
         }
-        hasUnsavedChanges = true
     }
 
     fun onDeviceEncryptionPasswordChanged(deviceId: String, newPassword: String) {
@@ -346,9 +339,9 @@ class FolderViewModel(
                                 else it
                             },
                     ),
+                hasLegacyChanges = true,
             )
         }
-        hasUnsavedChanges = true
     }
 
     private fun deleteFolder(restApi: RestApi?) {
@@ -362,7 +355,6 @@ class FolderViewModel(
                 putBoolean(Constants.PREF_ENABLE_SYNCTHING_CAMERA, false)
             }
         }
-        hasUnsavedChanges = false
         emitEffect(FolderUiEffect.Finish())
     }
 
@@ -495,19 +487,25 @@ class FolderViewModel(
     }
 
     fun applyDraftToFolder() {
+        // Unsupported folder.type or folder.order values from Syncthing core are intentionally
+        // coerced to defaults earlier via fromApiValueOrDefault and overwritten here. In the
+        // future, the UI will notify the user when values are replaced.
         val draft = _uiState.value.draft
+        folder.id = draft.id
         folder.label = draft.label.trim()
-        if (draft.folderType != initialDraft.folderType) {
-            folder.type = draft.folderType.apiValue
-        }
+        folder.type = draft.folderType.apiValue
         folder.path = draft.path
+        folder.fsWatcherEnabled = draft.fsWatcherEnabled
+        folder.order = draft.pullOrder.apiValue
+        folder.ignoreDelete = draft.ignoreDelete
+        folder.paused = draft.paused
     }
 
     fun save(restApi: RestApi?) {
         if (_uiState.value.isSaving) return
         // Validate fields.
         val draft = _uiState.value.draft
-        if (folder.id.isNullOrEmpty()) {
+        if (draft.id.isBlank()) {
             emitEffect(FolderUiEffect.ShowToast(R.string.folder_id_required))
             return
         }
