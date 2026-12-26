@@ -190,13 +190,14 @@ data class VersioningDraft(
     val fsPath: String = "",
     val fsType: String = "basic",
 ) {
-    fun toModel(): Folder.Versioning = Folder.Versioning().also {
-        it.type = type
-        it.params = if (type.isEmpty()) HashMap() else HashMap(params)
-        it.cleanupIntervalS = cleanupIntervalS
-        it.fsPath = fsPath
-        it.fsType = fsType
-    }
+    fun toModel(): Folder.Versioning =
+        Folder.Versioning().also {
+            it.type = type
+            it.params = if (type.isEmpty()) HashMap() else HashMap(params)
+            it.cleanupIntervalS = cleanupIntervalS
+            it.fsPath = fsPath
+            it.fsType = fsType
+        }
 
     fun toExtras(): Map<String, String> = buildMap {
         putAll(params)
@@ -206,15 +207,19 @@ data class VersioningDraft(
     companion object {
         fun fromModel(versioning: Folder.Versioning?): VersioningDraft {
             if (versioning == null) return VersioningDraft()
-            val cleanParams = buildMap {
-                versioning.params?.forEach { (key, value) ->
-                    if (key != null && value != null) {
-                        put(key, value)
+            val type = versioning.type.orEmpty()
+            val cleanParams =
+                if (type.isEmpty()) emptyMap()
+                else
+                    buildMap {
+                        versioning.params?.forEach { (key, value) ->
+                            if (key != null && value != null) {
+                                put(key, value)
+                            }
+                        }
                     }
-                }
-            }
             return VersioningDraft(
-                type = versioning.type.orEmpty(),
+                type = type,
                 params = cleanParams,
                 cleanupIntervalS = versioning.cleanupIntervalS,
                 fsPath = versioning.fsPath.orEmpty(),
