@@ -98,8 +98,8 @@ class FolderViewModel(
     val isCreateMode: Boolean
         get() = _uiState.value.isCreateMode
 
-    var initialDraft: FolderDraft = FolderDraft()
-    var folder: Folder = Folder()
+    private var initialDraft: FolderDraft = FolderDraft()
+    private var folder: Folder = Folder()
 
     fun setInitialFolder(folder: Folder) {
         this.folder = folder
@@ -298,7 +298,6 @@ class FolderViewModel(
             AvailableDevice(
                 deviceId = device.deviceID,
                 displayName = device.displayName,
-                introducedBy = device.introducedBy,
             )
         }
         _uiState.update { it.copy(availableDevices = available) }

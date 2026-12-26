@@ -159,7 +159,6 @@ enum class PullOrderUi(
 data class AvailableDevice(
     val deviceId: String,
     val displayName: String,
-    val introducedBy: String?,
 )
 
 data class FolderDeviceUi(
