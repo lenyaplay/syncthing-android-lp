@@ -476,12 +476,11 @@ class FolderViewModel(
             folder.type = Constants.FOLDER_TYPE_SEND_RECEIVE
         }
         folder.minDiskFree = Folder.MinDiskFree()
-        folder.versioning = Folder.Versioning()
-        folder.versioning.type = "trashcan"
-        folder.versioning.params["cleanoutDays"] = 14.toString()
-        folder.versioning.cleanupIntervalS = 0
-        folder.versioning.fsPath = ""
-        folder.versioning.fsType = "basic"
+        folder.versioning =
+            VersioningDraft(
+                type = "trashcan",
+                params = mapOf("cleanoutDays" to "14"),
+            ).toModel()
         return folder
     }
 
