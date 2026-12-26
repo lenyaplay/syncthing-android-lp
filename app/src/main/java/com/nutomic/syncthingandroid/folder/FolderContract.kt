@@ -1,6 +1,5 @@
 package com.nutomic.syncthingandroid.folder
 
-import android.net.Uri
 import android.util.Log
 import android.widget.Toast
 import androidx.annotation.DrawableRes
@@ -173,6 +172,8 @@ data class FolderDraft(
     // Raw label from user input, no trim()
     val label: String = "",
     val path: String = "",
+    // Contains SAF readwrite access URI on API level >= Build.VERSION_CODES.LOLLIPOP (21)
+    val folderUri: String? = null,
     val folderType: FolderTypeUi = FolderTypeUi.SEND_RECEIVE,
     val sharedDeviceIds: Set<String> = emptySet(),
     val devicePasswords: Map<String, String> = emptyMap(),
@@ -245,8 +246,6 @@ data class FolderUiState(
     // Indicates the result of the write test to mFolder.path on dialog init or after a path change.
     val canWriteToPath: Boolean = false,
     val activeDialog: FolderDialog? = null,
-    // Contains SAF readwrite access URI on API level >= Build.VERSION_CODES.LOLLIPOP (21)
-    val folderUri: Uri?,
     val isSaving: Boolean,
     val availableDevices: List<AvailableDevice> = emptyList(),
     val isFolderTypeContainerEnabled: Boolean = true,

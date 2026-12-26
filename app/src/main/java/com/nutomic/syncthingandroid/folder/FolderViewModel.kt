@@ -5,6 +5,7 @@ import android.net.Uri
 import android.util.Log
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.edit
+import androidx.core.net.toUri
 import androidx.core.util.Consumer
 import androidx.documentfile.provider.DocumentFile
 import androidx.lifecycle.Lifecycle
@@ -72,7 +73,6 @@ class FolderViewModel(
             FolderUiState(
                 isCreateMode = initialCreateMode,
                 isExpertMode = sharedPreferences.getBoolean(Constants.PREF_EXPERT_MODE, false),
-                folderUri = null,
                 isSaving = false,
             ),
         )
@@ -138,7 +138,8 @@ class FolderViewModel(
         _uiState.update {
             it.copy(
                 draft = initialDraft,
-                isFolderTypeContainerEnabled = initialDraft.folderType != FolderTypeUi.RECEIVE_ENCRYPTED,
+                isFolderTypeContainerEnabled =
+                    initialDraft.folderType != FolderTypeUi.RECEIVE_ENCRYPTED,
             )
         }
         checkPathWriteAccess()
@@ -190,16 +191,17 @@ class FolderViewModel(
         _uiState.update { it.copy(draft = it.draft.copy(label = rawLabel)) }
     }
 
-    fun onPathChanged(newPath: String) {
-        _uiState.update { it.copy(draft = it.draft.copy(path = newPath)) }
+    fun onPathChanged(newPath: String, folderUri: Uri?) {
+        _uiState.update {
+            it.copy(draft = it.draft.copy(path = newPath, folderUri = folderUri?.toString()))
+        }
         checkPathWriteAccess()
     }
 
     fun onDirectoryPicked(rawPath: String?) {
         val cleanPath = rawPath?.let { FileUtils.cutTrailingSlash(it) }.orEmpty()
         Log.v(TAG, "onDirectoryPicked: Got directory path '$cleanPath'")
-        _uiState.update { it.copy(folderUri = null) }
-        onPathChanged(cleanPath)
+        onPathChanged(cleanPath, folderUri = null)
     }
 
     private fun checkPathWriteAccess() {
@@ -369,15 +371,13 @@ class FolderViewModel(
     fun onSafFolderSelected(uri: Uri?, formattedPath: String?) {
         if (uri == null) return
         if (formattedPath.isNullOrBlank() || formattedPath == File.separator) {
-            _uiState.update { it.copy(folderUri = null) }
-            onPathChanged("")
+            onPathChanged("", folderUri = null)
             emitEffect(FolderUiEffect.ShowToast(R.string.toast_invalid_folder_selected))
             return
         }
-        _uiState.update { it.copy(folderUri = uri) }
         val cleanPath = FileUtils.cutTrailingSlash(formattedPath).orEmpty()
         Log.v(TAG, "onSafFolderSelected: Got directory path '$cleanPath'")
-        onPathChanged(cleanPath)
+        onPathChanged(cleanPath, folderUri = uri)
     }
 
     fun onDeleteClicked() {
@@ -527,7 +527,7 @@ class FolderViewModel(
             Log.v(TAG, "onSave: Adding folder with ID = '${folder.id}'")
             viewModelScope.launch {
                 try {
-                    preCreateFolderStruct(_uiState.value.folderUri, folder.path)
+                    preCreateFolderStruct(draft.folderUri?.toUri(), folder.path)
                     addFolderSuspend(restApi, folder)
 
                     emitEffect(FolderUiEffect.SendSyncTrigger)
