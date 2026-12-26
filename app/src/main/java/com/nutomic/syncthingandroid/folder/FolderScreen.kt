@@ -133,7 +133,7 @@ fun FolderScreenContent(
                 HorizontalDivider()
                 FolderDevicesHeader()
                 FolderDevicesContent(
-                    devices = state.draft.devices,
+                    devices = state.devices,
                     onDeviceToggled = onDeviceToggled,
                     onPasswordChanged = onPasswordChanged,
                     onAddDeviceClick = onAddDeviceClick,

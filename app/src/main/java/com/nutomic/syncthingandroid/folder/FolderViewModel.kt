@@ -74,14 +74,12 @@ class FolderViewModel(
                 isExpertMode = sharedPreferences.getBoolean(Constants.PREF_EXPERT_MODE, false),
                 folderUri = null,
                 isSaving = false,
-                hasLegacyChanges = false,
             ),
         )
     val hasUnsavedChanges: Boolean
         get() {
             val draft = _uiState.value.draft
-            return _uiState.value.hasLegacyChanges ||
-                initialDraft.id != draft.id ||
+            return initialDraft.id != draft.id ||
                 initialDraft.label.trim() != draft.label.trim() ||
                 initialDraft.folderType != draft.folderType ||
                 initialDraft.path != draft.path ||
@@ -92,7 +90,8 @@ class FolderViewModel(
                 initialDraft.customSyncConditionsEnabled != draft.customSyncConditionsEnabled ||
                 initialDraft.runScriptEnabled != draft.runScriptEnabled ||
                 initialDraft.ignoreListText != draft.ignoreListText ||
-                initialDraft.versioning != draft.versioning
+                initialDraft.versioning != draft.versioning ||
+                initialDraft.sharedDevicesSnapshot() != draft.sharedDevicesSnapshot()
         }
 
     val uiState: StateFlow<FolderUiState> = _uiState.asStateFlow()
@@ -104,12 +103,17 @@ class FolderViewModel(
 
     fun setInitialFolder(folder: Folder) {
         this.folder = folder
+        val existingDevices =
+            folder.sharedWithDevices.orEmpty().filter { !it.deviceID.isNullOrEmpty() }
         initialDraft =
             FolderDraft(
                 id = folder.id.orEmpty(),
                 label = folder.label.orEmpty(),
                 fsWatcherEnabled = folder.fsWatcherEnabled,
                 folderType = FolderTypeUi.fromApiValueOrDefault(folder.type),
+                sharedDeviceIds = existingDevices.map { it.deviceID }.toSet(),
+                devicePasswords =
+                    existingDevices.associate { it.deviceID to it.encryptionPassword.orEmpty() },
                 versioning = VersioningDraft.fromModel(folder.versioning),
                 pullOrder = PullOrderUi.fromApiValueOrDefault(folder.order),
                 path = folder.path.orEmpty(),
@@ -149,7 +153,6 @@ class FolderViewModel(
             Log.d(TAG, "Initializing create mode ...")
             val folder = initFolder(folderId, folderLabel, receiveEncrypted)
             setInitialFolder(folder)
-            _uiState.update { it.copy(hasLegacyChanges = true) }
         } else {
             Log.d(TAG, "Initializing edit mode: folder.id=$folderId")
             val foundFolder = findFolderForEdit(folderId)
@@ -159,19 +162,16 @@ class FolderViewModel(
                 return
             }
             setInitialFolder(foundFolder)
-            _uiState.update { it.copy(hasLegacyChanges = false) }
             configRouter.getFolderIgnoreList(null, foundFolder) { folderIgnoreList ->
                 onIgnoreListLoaded(folderIgnoreList?.ignore?.asList())
             }
         }
 
-        if (shareDeviceId != null) {
-            val device =
-                SharedWithDevice().apply {
-                    deviceID = shareDeviceId
-                }
-            folder.addDevice(device)
-            _uiState.update { it.copy(hasLegacyChanges = true) }
+        if (!shareDeviceId.isNullOrBlank()) {
+            _uiState.update { state ->
+                val newSharedDevices = state.draft.sharedDeviceIds + shareDeviceId
+                state.copy(draft = state.draft.copy(sharedDeviceIds = newSharedDevices))
+            }
         }
 
         reloadDevices(restApi)
@@ -286,73 +286,34 @@ class FolderViewModel(
     }
 
     fun onDevicesLoaded(allDevices: List<Device>) {
-        val uiDevices = allDevices.map { device ->
-            val shared = folder.getDevice(device.deviceID)
-            FolderDeviceUi(
+        val available = allDevices.map { device ->
+            AvailableDevice(
                 deviceId = device.deviceID,
                 displayName = device.displayName,
-                introducedBy = device.introducedBy,
-                isShared = shared != null,
-                encryptionPassword = shared?.encryptionPassword.orEmpty(),
             )
         }
-        _uiState.update { it.copy(draft = it.draft.copy(devices = uiDevices)) }
+        _uiState.update { it.copy(availableDevices = available) }
     }
 
     fun onDeviceToggled(deviceId: String, isShared: Boolean) {
-        val current = _uiState.value.draft.devices.firstOrNull { it.deviceId == deviceId } ?: return
-        if (current.isShared == isShared) return
-
-        if (isShared) {
-            val shared =
-                SharedWithDevice().apply {
-                    deviceID = current.deviceId
-                    introducedBy = current.introducedBy
-                    encryptionPassword = current.encryptionPassword
-                }
-            folder.addDevice(shared)
-        } else {
-            folder.removeDevice(deviceId)
-        }
-
         _uiState.update { state ->
-            state.copy(
-                draft =
-                    state.draft.copy(
-                        devices =
-                            state.draft.devices.map {
-                                if (it.deviceId == deviceId) it.copy(isShared = isShared) else it
-                            },
-                    ),
-                hasLegacyChanges = true,
-            )
+            val updatedIds =
+                if (isShared) state.draft.sharedDeviceIds + deviceId
+                else state.draft.sharedDeviceIds - deviceId
+            state.copy(draft = state.draft.copy(sharedDeviceIds = updatedIds))
         }
     }
 
     fun onDeviceEncryptionPasswordChanged(deviceId: String, newPassword: String) {
-        val shared = folder.getDevice(deviceId) ?: return
-        if (shared.encryptionPassword == newPassword) return
-
-        shared.encryptionPassword = newPassword
         _uiState.update { state ->
-            state.copy(
-                draft =
-                    state.draft.copy(
-                        devices =
-                            state.draft.devices.map {
-                                if (it.deviceId == deviceId)
-                                    it.copy(encryptionPassword = newPassword)
-                                else it
-                            },
-                    ),
-                hasLegacyChanges = true,
-            )
+            val newDevicePasswords = state.draft.devicePasswords + (deviceId to newPassword)
+            state.copy(draft = state.draft.copy(devicePasswords = newDevicePasswords))
         }
     }
 
     private fun deleteFolder(restApi: RestApi?) {
         if (_uiState.value.isSaving) return
-        val folderId = folder.id ?: return
+        val folderId = initialDraft.id
 
         configRouter.removeFolder(restApi, folderId)
         if (folderId == Constants.syncthingCameraFolderId) {
@@ -478,9 +439,10 @@ class FolderViewModel(
         folder.minDiskFree = Folder.MinDiskFree()
         folder.versioning =
             VersioningDraft(
-                type = "trashcan",
-                params = mapOf("cleanoutDays" to "14"),
-            ).toModel()
+                    type = "trashcan",
+                    params = mapOf("cleanoutDays" to "14"),
+                )
+                .toModel()
         return folder
     }
 
@@ -498,6 +460,20 @@ class FolderViewModel(
         folder.order = draft.pullOrder.apiValue
         folder.ignoreDelete = draft.ignoreDelete
         folder.paused = draft.paused
+
+        (initialDraft.sharedDeviceIds - draft.sharedDeviceIds).forEach { removedId ->
+            folder.removeDevice(removedId)
+        }
+        draft.sharedDeviceIds.forEach { deviceId ->
+            val existing = folder.getDevice(deviceId)
+            folder.addDevice(
+                SharedWithDevice().apply {
+                    deviceID = deviceId
+                    encryptionPassword = draft.devicePasswords[deviceId].orEmpty()
+                    introducedBy = existing?.introducedBy.orEmpty()
+                },
+            )
+        }
     }
 
     fun save(restApi: RestApi?) {
@@ -517,8 +493,8 @@ class FolderViewModel(
             return
         }
 
-        applyDraftToFolder()
         if (_uiState.value.isCreateMode) {
+            applyDraftToFolder()
             setSavingState(true)
             sharedPreferences.edit {
                 putBoolean(
@@ -548,6 +524,7 @@ class FolderViewModel(
             return
         }
 
+        applyDraftToFolder()
         setSavingState(true)
         // Save folder specific preferences.
         Log.v(TAG, "onSave: Updating folder with ID = '${folder.id}'")

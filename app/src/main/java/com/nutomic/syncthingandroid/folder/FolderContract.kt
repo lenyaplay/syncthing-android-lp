@@ -156,10 +156,14 @@ enum class PullOrderUi(
     }
 }
 
+data class AvailableDevice(
+    val deviceId: String,
+    val displayName: String,
+)
+
 data class FolderDeviceUi(
     val deviceId: String,
     val displayName: String,
-    val introducedBy: String?,
     val isShared: Boolean,
     val encryptionPassword: String,
 )
@@ -170,7 +174,8 @@ data class FolderDraft(
     val label: String = "",
     val path: String = "",
     val folderType: FolderTypeUi = FolderTypeUi.SEND_RECEIVE,
-    val devices: List<FolderDeviceUi> = emptyList(),
+    val sharedDeviceIds: Set<String> = emptySet(),
+    val devicePasswords: Map<String, String> = emptyMap(),
     val fsWatcherEnabled: Boolean = false,
     val versioning: VersioningDraft = VersioningDraft(),
     val pullOrder: PullOrderUi = PullOrderUi.RANDOM,
@@ -181,7 +186,10 @@ data class FolderDraft(
     val customSyncConditionsEnabled: Boolean = false,
     // Stored in the folder's .stignore file rather than in config.xml
     val ignoreListText: String = "",
-)
+) {
+    fun sharedDevicesSnapshot(): Map<String, String> =
+        sharedDeviceIds.associateWith { devicePasswords[it].orEmpty() }
+}
 
 data class VersioningDraft(
     val type: String = "",
@@ -239,7 +247,7 @@ data class FolderUiState(
     // Contains SAF readwrite access URI on API level >= Build.VERSION_CODES.LOLLIPOP (21)
     val folderUri: Uri?,
     val isSaving: Boolean,
-    val hasLegacyChanges: Boolean,
+    val availableDevices: List<AvailableDevice> = emptyList(),
 ) {
     val isIdEditable: Boolean
         get() = isCreateMode
@@ -279,6 +287,16 @@ data class FolderUiState(
 
     val isIgnoreListEnabled: Boolean
         get() = !isCreateMode && (draft.path.isBlank() || canWriteToPath)
+
+    val devices: List<FolderDeviceUi>
+        get() = availableDevices.map { device ->
+            FolderDeviceUi(
+                deviceId = device.deviceId,
+                displayName = device.displayName,
+                isShared = device.deviceId in draft.sharedDeviceIds,
+                encryptionPassword = draft.devicePasswords[device.deviceId].orEmpty(),
+            )
+        }
 
     val versioningUi: VersioningUi?
         get() = VersioningUi.fromDraft(draft.versioning)
