@@ -199,7 +199,10 @@ class FolderViewModel(
 
     private fun checkPathWriteAccess() {
         val path = _uiState.value.draft.path
-        if (path.isBlank()) return
+        if (path.isBlank()) {
+            _uiState.update { it.copy(canWriteToPath = false) }
+            return
+        }
 
         val canWrite = checkCanWriteToPath(path)
         if (!canWrite) {
