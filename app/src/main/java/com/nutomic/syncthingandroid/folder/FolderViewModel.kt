@@ -290,6 +290,7 @@ class FolderViewModel(
             AvailableDevice(
                 deviceId = device.deviceID,
                 displayName = device.displayName,
+                introducedBy = device.introducedBy,
             )
         }
         _uiState.update { it.copy(availableDevices = available) }
@@ -461,18 +462,32 @@ class FolderViewModel(
         folder.ignoreDelete = draft.ignoreDelete
         folder.paused = draft.paused
 
-        (initialDraft.sharedDeviceIds - draft.sharedDeviceIds).forEach { removedId ->
-            folder.removeDevice(removedId)
+        applyDevicesToFolder(draft)
+    }
+
+    private fun applyDevicesToFolder(draft: FolderDraft) {
+        // Toggling a device off removes its ID from draft.sharedDeviceIds
+        val removedDevices = initialDraft.sharedDeviceIds - draft.sharedDeviceIds
+        for (deviceId in removedDevices) {
+            folder.removeDevice(deviceId)
         }
-        draft.sharedDeviceIds.forEach { deviceId ->
-            val existing = folder.getDevice(deviceId)
-            folder.addDevice(
-                SharedWithDevice().apply {
-                    deviceID = deviceId
-                    encryptionPassword = draft.devicePasswords[deviceId].orEmpty()
-                    introducedBy = existing?.introducedBy.orEmpty()
-                },
-            )
+
+        for (deviceId in draft.sharedDeviceIds) {
+            val password = draft.devicePasswords[deviceId].orEmpty()
+            val existingDevice = folder.getDevice(deviceId)
+            if (existingDevice != null) {
+                // Already shared: only update the encryption password
+                existingDevice.encryptionPassword = password
+            } else {
+                // Newly shared device
+                folder.addDevice(
+                    SharedWithDevice().apply {
+                        deviceID = deviceId
+                        encryptionPassword = password
+                        introducedBy = ""
+                    },
+                )
+            }
         }
     }
 
