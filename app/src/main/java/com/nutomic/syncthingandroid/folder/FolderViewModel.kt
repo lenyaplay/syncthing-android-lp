@@ -135,7 +135,12 @@ class FolderViewModel(
                             false,
                         ),
             )
-        _uiState.update { it.copy(draft = initialDraft) }
+        _uiState.update {
+            it.copy(
+                draft = initialDraft,
+                isFolderTypeContainerEnabled = initialDraft.folderType != FolderTypeUi.RECEIVE_ENCRYPTED,
+            )
+        }
         checkPathWriteAccess()
     }
 

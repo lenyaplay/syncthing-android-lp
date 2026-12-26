@@ -159,7 +159,7 @@ enum class PullOrderUi(
 data class AvailableDevice(
     val deviceId: String,
     val displayName: String,
-    val introducedBy: String?
+    val introducedBy: String?,
 )
 
 data class FolderDeviceUi(
@@ -188,8 +188,9 @@ data class FolderDraft(
     // Stored in the folder's .stignore file rather than in config.xml
     val ignoreListText: String = "",
 ) {
-    fun sharedDevicesSnapshot(): Map<String, String> =
-        sharedDeviceIds.associateWith { devicePasswords[it].orEmpty() }
+    fun sharedDevicesSnapshot(): Map<String, String> = sharedDeviceIds.associateWith {
+        devicePasswords[it].orEmpty()
+    }
 }
 
 data class VersioningDraft(
@@ -249,6 +250,7 @@ data class FolderUiState(
     val folderUri: Uri?,
     val isSaving: Boolean,
     val availableDevices: List<AvailableDevice> = emptyList(),
+    val isFolderTypeContainerEnabled: Boolean = true,
 ) {
     val isIdEditable: Boolean
         get() = isCreateMode
@@ -267,9 +269,6 @@ data class FolderUiState(
 
     val isCustomSyncConditionsDetailsEnabled: Boolean
         get() = isCustomSyncConditionsVisible && draft.customSyncConditionsEnabled
-
-    val isFolderTypeContainerEnabled: Boolean
-        get() = draft.folderType != FolderTypeUi.RECEIVE_ENCRYPTED
 
     val isPullOrderVisible: Boolean
         get() = isExpertMode && draft.folderType != FolderTypeUi.SEND_ONLY
