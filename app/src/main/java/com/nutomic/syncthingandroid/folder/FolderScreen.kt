@@ -3,6 +3,7 @@ package com.nutomic.syncthingandroid.folder
 import android.os.Build
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -110,6 +111,7 @@ fun FolderScreenContent(
                 modifier =
                     Modifier.fillMaxSize()
                         .padding(innerPadding)
+                        .consumeWindowInsets(innerPadding)
                         .imePadding()
                         .verticalScroll(rememberScrollState())
                         .padding(vertical = 8.dp),
