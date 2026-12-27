@@ -26,6 +26,7 @@ import com.nutomic.syncthingandroid.activities.PullOrderDialogActivity
 import com.nutomic.syncthingandroid.activities.SyncConditionsActivity
 import com.nutomic.syncthingandroid.activities.SyncthingActivity
 import com.nutomic.syncthingandroid.activities.VersioningDialogActivity
+import com.nutomic.syncthingandroid.http.retrofit.DeviceRepository
 import com.nutomic.syncthingandroid.http.retrofit.FolderRepository
 import com.nutomic.syncthingandroid.service.Constants
 import com.nutomic.syncthingandroid.service.RunConditionMonitor.ACTION_SYNC_TRIGGER_FIRED
@@ -43,14 +44,14 @@ import kotlinx.coroutines.withContext
 class FolderActivity : SyncthingActivity() {
 
     @Inject lateinit var preferences: SharedPreferences
-
     @Inject lateinit var folderRepository: FolderRepository
-
+    @Inject lateinit var deviceRepository: DeviceRepository
     private val viewModel: FolderViewModel by viewModels {
         FolderViewModel.factory(
             sharedPreferences = preferences,
             launchArgs = readLaunchArgs(),
             folderRepository = folderRepository,
+            deviceRepository = deviceRepository,
         )
     }
 
@@ -110,13 +111,13 @@ class FolderActivity : SyncthingActivity() {
     private val addDeviceLauncher =
         registerForActivityResult(StartActivityForResult()) { result ->
             if (result.resultCode != RESULT_OK) return@registerForActivityResult
-            viewModel.reloadDevices(api)
+            viewModel.reloadDevices()
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
-        super.onCreate(savedInstanceState)
         (application as SyncthingApp).component().inject(this)
+        super.onCreate(savedInstanceState)
 
         observeEffects()
         onBackPressedDispatcher.addCallback(this, backPressedCallback)

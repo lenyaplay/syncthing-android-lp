@@ -1,8 +1,12 @@
 package com.nutomic.syncthingandroid.http.retrofit
 
-import android.util.Log
+import android.content.Context
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.SetFolderIgnoresDto
+import com.nutomic.syncthingandroid.http.retrofit.data.mapper.toFolderConfigDto
 import com.nutomic.syncthingandroid.service.Constants
+import com.nutomic.syncthingandroid.util.ConfigXml
+import com.nutomic.syncthingandroid.util.FileUtils
 import java.io.File
 import java.io.IOException
 import javax.inject.Inject
@@ -15,42 +19,114 @@ import kotlinx.coroutines.withContext
 @Singleton
 class FolderRepository(
     private val clientHolder: SyncthingClientHolder,
+    private val readLocalFolders: () -> List<FolderConfigDto>,
+    private val tildeAbsolutePath: String,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
-    @Inject constructor(clientHolder: SyncthingClientHolder) : this(clientHolder, Dispatchers.IO)
+    @Inject
+    constructor(
+        clientHolder: SyncthingClientHolder,
+        context: Context,
+    ) : this(
+        clientHolder = clientHolder,
+        readLocalFolders = {
+            val configXml = ConfigXml(context)
+            configXml.loadConfig()
+            configXml.folders.map { it.toFolderConfigDto() }
+        },
+        tildeAbsolutePath = FileUtils.getSyncthingTildeAbsolutePath(),
+        ioDispatcher = Dispatchers.IO,
+    )
+
+    /**
+     * Loads all folders via Syncthing REST API when available, falling back to local `config.xml`
+     * if offline, on I/O failure, or on HTTP 5xx.
+     */
+    suspend fun getFolders(): Result<List<FolderConfigDto>> {
+        val configApi = clientHolder.configApiFlow.value ?: return readFoldersFromXml()
+        return runRestWithFallback(
+            restCall = {
+                val folders = configApi.getFolders().map { it.normalizePath() }
+                Result.success(folders.sortedWith(FOLDERS_COMPARATOR))
+            },
+            shouldFallbackOnHttp = { it.code() in 500..599 },
+            fallback = { readFoldersFromXml() },
+        )
+    }
+
+    /**
+     * Loads a single folder by [folderId] via REST API when available, falling back to local
+     * `config.xml` if offline, on I/O failure, or on HTTP 5xx.
+     *
+     * Returns `Result.success(null)` if the folder does not exist (including HTTP 404).
+     */
+    suspend fun getFolder(folderId: String): Result<FolderConfigDto?> {
+        if (folderId.isBlank()) {
+            return Result.success(null)
+        }
+
+        val configApi =
+            clientHolder.configApiFlow.value
+                ?: return readFoldersFromXml().map { folders ->
+                    folders.firstOrNull { it.id == folderId }
+                }
+
+        return runRestWithFallback(
+            restCall = { Result.success(configApi.getFolder(folderId).normalizePath()) },
+            onHttpError = { if (it.code() == 404) Result.success(null) else null },
+            shouldFallbackOnHttp = { it.code() in 500..599 },
+            fallback = {
+                readFoldersFromXml().map { folders -> folders.firstOrNull { it.id == folderId } }
+            },
+        )
+    }
+
+    private fun FolderConfigDto.normalizePath(): FolderConfigDto =
+        if (path == "~" || path.startsWith("~/")) {
+            copy(path = tildeAbsolutePath + path.removePrefix("~"))
+        } else {
+            this
+        }
+
+    private suspend fun readFoldersFromXml(): Result<List<FolderConfigDto>> =
+        withContext(ioDispatcher) {
+            try {
+                val folders = readLocalFolders().map { it.normalizePath() }
+                Result.success(folders.sortedWith(FOLDERS_COMPARATOR))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
 
     /**
      * Loads the folder's `.stignore` patterns via the Syncthing REST API when available, falling
-     * back to reading the local `.stignore` file if offline or on I/O failure. Returns an empty
-     * list if no ignore file exists.
+     * back to reading the local `.stignore` file if offline, on I/O failure, or on HTTP 5xx.
+     * Returns an empty list if no ignore file exists.
      */
     suspend fun getFolderIgnoreList(
         folderId: String,
         folderPath: String,
     ): Result<List<String>> {
-        val dbApi = clientHolder.dbApiFlow.value
-        if (dbApi != null) {
-            try {
+        val dbApi = clientHolder.dbApiFlow.value ?: return readIgnoreFile(folderPath)
+        return runRestWithFallback(
+            restCall = {
                 val dto = dbApi.getFolderIgnores(folderId = folderId)
                 if (!dto.error.isNullOrBlank()) {
-                    return Result.failure(IllegalStateException(dto.error))
+                    Result.failure(IllegalStateException(dto.error))
+                } else {
+                    Result.success(dto.ignore.orEmpty())
                 }
-                return Result.success(dto.ignore.orEmpty())
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: IOException) {
-                Log.w(TAG, "getFolderIgnoreList: REST failed, falling back to local file", e)
-            } catch (e: Exception) {
-                return Result.failure(e)
-            }
-        }
-
-        return readIgnoreFile(folderPath)
+            },
+            shouldFallbackOnHttp = { it.code() in 500..599 },
+            fallback = { readIgnoreFile(folderPath) },
+        )
     }
 
     /**
      * Saves the folder's `.stignore` patterns via the Syncthing REST API when available, falling
-     * back to writing the local `.stignore` file if offline or on I/O failure.
+     * back to writing the local `.stignore` file if offline, on I/O failure, or on HTTP 503.
      */
     suspend fun saveFolderIgnoreList(
         folderId: String,
@@ -58,28 +134,23 @@ class FolderRepository(
         ignoreText: String,
     ): Result<Unit> {
         val lines = if (ignoreText.isEmpty()) emptyList() else ignoreText.lines()
-        val dbApi = clientHolder.dbApiFlow.value
-        if (dbApi != null) {
-            try {
+        val dbApi = clientHolder.dbApiFlow.value ?: return writeIgnoreFile(folderPath, lines)
+        return runRestWithFallback(
+            restCall = {
                 val dto =
                     dbApi.postFolderIgnores(
                         folderId = folderId,
                         body = SetFolderIgnoresDto(ignore = lines),
                     )
                 if (!dto.error.isNullOrBlank()) {
-                    return Result.failure(IllegalStateException(dto.error))
+                    Result.failure(IllegalStateException(dto.error))
+                } else {
+                    Result.success(Unit)
                 }
-                return Result.success(Unit)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: IOException) {
-                Log.w(TAG, "saveFolderIgnoreList: REST failed, falling back to local file", e)
-            } catch (e: Exception) {
-                return Result.failure(e)
-            }
-        }
-
-        return writeIgnoreFile(folderPath, lines)
+            },
+            shouldFallbackOnHttp = { it.code() == 503 },
+            fallback = { writeIgnoreFile(folderPath, lines) },
+        )
     }
 
     private suspend fun readIgnoreFile(folderPath: String): Result<List<String>> =
@@ -94,12 +165,7 @@ class FolderRepository(
                 } else {
                     Result.success(file.readLines(Charsets.UTF_8))
                 }
-            } catch (e: IOException) {
-                Log.e(
-                    TAG,
-                    "readIgnoreFile: Failed to read '$folderPath/${Constants.FILENAME_STIGNORE}'",
-                    e,
-                )
+            } catch (e: Exception) {
                 Result.failure(e)
             }
         }
@@ -116,17 +182,16 @@ class FolderRepository(
                 val file = File(folderPath, Constants.FILENAME_STIGNORE)
                 file.writeText(lines.joinToString("\n"), Charsets.UTF_8)
                 Result.success(Unit)
-            } catch (e: IOException) {
-                Log.w(
-                    TAG,
-                    "writeIgnoreFile: Failed to write '$folderPath/${Constants.FILENAME_STIGNORE}'",
-                    e,
-                )
+            } catch (e: Exception) {
                 Result.failure(e)
             }
         }
 
     companion object {
-        private const val TAG = "FolderRepository"
+        private val FOLDERS_COMPARATOR =
+            compareBy<FolderConfigDto, String>(String.CASE_INSENSITIVE_ORDER) {
+                    it.label.ifEmpty { it.id }
+                }
+                .thenBy { it.id }
     }
 }

@@ -7,13 +7,19 @@ import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.lifecycle.SavedStateHandle
 import com.nutomic.syncthingandroid.R
-import com.nutomic.syncthingandroid.model.Folder
 import com.nutomic.syncthingandroid.service.Constants
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 
+
+enum class PathWriteAccess {
+    UNCHECKED,
+    CHECKING,
+    READ_WRITE,
+    READ_ONLY,
+}
 sealed interface FolderUiEffect {
     data class ShowToast(val resId: Int, val length: Int = Toast.LENGTH_LONG) : FolderUiEffect
 
@@ -162,11 +168,6 @@ enum class PullOrderUi(
     }
 }
 
-data class AvailableDevice(
-    val deviceId: String,
-    val displayName: String,
-)
-
 data class FolderDeviceUi(
     val deviceId: String,
     val displayName: String,
@@ -185,7 +186,7 @@ data class FolderDraft(
     val folderType: FolderTypeUi = FolderTypeUi.SEND_RECEIVE,
     val sharedDeviceIds: Set<String> = emptySet(),
     val devicePasswords: Map<String, String> = emptyMap(),
-    val fsWatcherEnabled: Boolean = false,
+    val fsWatcherEnabled: Boolean = true,
     val versioning: VersioningDraft = VersioningDraft(),
     val pullOrder: PullOrderUi = PullOrderUi.RANDOM,
     val ignoreDelete: Boolean = false,
@@ -199,39 +200,6 @@ data class FolderDraft(
     fun sharedDevicesSnapshot(): Map<String, String> = sharedDeviceIds.associateWith {
         devicePasswords[it].orEmpty()
     }
-
-    companion object {
-        fun fromModel(
-            folder: Folder,
-            runScriptEnabled: Boolean,
-            customSyncConditionsEnabled: Boolean,
-        ): FolderDraft {
-            val sharedDeviceIds = LinkedHashSet<String>()
-            val devicePasswords = LinkedHashMap<String, String>()
-            folder.sharedWithDevices.orEmpty().forEach { device ->
-                val id = device.deviceID
-                if (!id.isNullOrEmpty()) {
-                    sharedDeviceIds += id
-                    devicePasswords[id] = device.encryptionPassword.orEmpty()
-                }
-            }
-            return FolderDraft(
-                id = folder.id.orEmpty(),
-                label = folder.label.orEmpty(),
-                path = folder.path.orEmpty(),
-                folderType = FolderTypeUi.fromApiValueOrDefault(folder.type),
-                sharedDeviceIds = sharedDeviceIds,
-                devicePasswords = devicePasswords,
-                fsWatcherEnabled = folder.fsWatcherEnabled,
-                versioning = VersioningDraft.fromModel(folder.versioning),
-                pullOrder = PullOrderUi.fromApiValueOrDefault(folder.order),
-                ignoreDelete = folder.ignoreDelete,
-                paused = folder.paused,
-                runScriptEnabled = runScriptEnabled,
-                customSyncConditionsEnabled = customSyncConditionsEnabled,
-            )
-        }
-    }
 }
 
 @Serializable
@@ -242,42 +210,9 @@ data class VersioningDraft(
     val fsPath: String = "",
     val fsType: String = "basic",
 ) {
-    fun toModel(): Folder.Versioning =
-        Folder.Versioning().also {
-            it.type = type
-            it.params = if (type.isEmpty()) HashMap() else HashMap(params)
-            it.cleanupIntervalS = cleanupIntervalS
-            it.fsPath = fsPath
-            it.fsType = fsType
-        }
-
     fun toExtras(): Map<String, String> = buildMap {
         putAll(params)
         put("type", type.ifEmpty { "none" })
-    }
-
-    companion object {
-        fun fromModel(versioning: Folder.Versioning?): VersioningDraft {
-            if (versioning == null) return VersioningDraft()
-            val type = versioning.type.orEmpty()
-            val cleanParams =
-                if (type.isEmpty()) emptyMap()
-                else
-                    buildMap {
-                        versioning.params?.forEach { (key, value) ->
-                            if (key != null && value != null) {
-                                put(key, value)
-                            }
-                        }
-                    }
-            return VersioningDraft(
-                type = type,
-                params = cleanParams,
-                cleanupIntervalS = versioning.cleanupIntervalS,
-                fsPath = versioning.fsPath.orEmpty(),
-                fsType = versioning.fsType.orEmpty().ifEmpty { "basic" },
-            )
-        }
     }
 }
 
@@ -336,7 +271,7 @@ sealed interface FolderUiState {
         val draft: FolderDraft,
         override val isCreateMode: Boolean,
         val isExpertMode: Boolean,
-        val canWriteToPath: Boolean,
+        val writeAccess: PathWriteAccess,
         val isFolderTypeContainerEnabled: Boolean,
         val devices: List<FolderDeviceUi>,
         val versioningUi: VersioningUi?,
@@ -366,18 +301,18 @@ sealed interface FolderUiState {
 
         @get:StringRes
         val accessExplanationRes: Int?
-            get() =
-                when {
-                    draft.path.isBlank() -> null
-                    canWriteToPath -> R.string.folder_path_readwrite
-                    else -> R.string.folder_path_readonly
-                }
+            get() = when (writeAccess) {
+                PathWriteAccess.READ_WRITE -> R.string.folder_path_readwrite
+                PathWriteAccess.READ_ONLY -> R.string.folder_path_readonly
+                PathWriteAccess.UNCHECKED,
+                PathWriteAccess.CHECKING -> null
+            }
 
         val isFolderTypeViewEnabled: Boolean
-            get() = draft.path.isBlank() || canWriteToPath
+            get() = writeAccess != PathWriteAccess.READ_ONLY
 
         val isIgnoreListEnabled: Boolean
-            get() = !isCreateMode && (draft.path.isBlank() || canWriteToPath)
+            get() = !isCreateMode && writeAccess != PathWriteAccess.READ_ONLY
     }
 }
 

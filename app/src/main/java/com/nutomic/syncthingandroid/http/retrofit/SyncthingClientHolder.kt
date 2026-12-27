@@ -41,18 +41,20 @@ class SyncthingClientHolder @Inject constructor(private val json: Json) {
     var client: OkHttpClient = OkHttpClient.Builder().build()
         private set
 
-    @Volatile private var _configApi: SyncthingConfigApi? = null
-
     @Volatile private var _clusterApi: SyncthingClusterApi? = null
 
     private val _dbApiFlow = MutableStateFlow<SyncthingDbApi?>(null)
     val dbApiFlow: StateFlow<SyncthingDbApi?> = _dbApiFlow.asStateFlow()
     private val _systemApiFlow = MutableStateFlow<SyncthingSystemApi?>(null)
     val systemApiFlow: StateFlow<SyncthingSystemApi?> = _systemApiFlow.asStateFlow()
+    private val _configApiFlow = MutableStateFlow<SyncthingConfigApi?>(null)
+    val configApiFlow: StateFlow<SyncthingConfigApi?> = _configApiFlow.asStateFlow()
     val dbApi: SyncthingDbApi
         get() = _dbApiFlow.value ?: error("SyncthingClientHolder is not configured yet")
+
     val configApi: SyncthingConfigApi
-        get() = _configApi ?: error("SyncthingClientHolder is not configured yet")
+        get() = _configApiFlow.value ?: error("SyncthingClientHolder is not configured yet")
+
     val clusterApi: SyncthingClusterApi
         get() = _clusterApi ?: error("SyncthingClientHolder is not configured yet")
 
@@ -89,10 +91,10 @@ class SyncthingClientHolder @Inject constructor(private val json: Json) {
                 .client(client)
                 .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
                 .build()
-        _configApi = retrofit.create(SyncthingConfigApi::class.java)
         _clusterApi = retrofit.create(SyncthingClusterApi::class.java)
         _systemApiFlow.value = retrofit.create(SyncthingSystemApi::class.java)
         _dbApiFlow.value = retrofit.create(SyncthingDbApi::class.java)
+        _configApiFlow.value = retrofit.create(SyncthingConfigApi::class.java)
         shutdownClient(oldClient)
     }
 
@@ -104,10 +106,10 @@ class SyncthingClientHolder @Inject constructor(private val json: Json) {
     @Synchronized
     fun clear() {
         val oldClient = client
-        _configApi = null
         _clusterApi = null
         _systemApiFlow.value = null
         _dbApiFlow.value = null
+        _configApiFlow.value = null
         client = OkHttpClient.Builder().build()
         shutdownClient(oldClient)
     }

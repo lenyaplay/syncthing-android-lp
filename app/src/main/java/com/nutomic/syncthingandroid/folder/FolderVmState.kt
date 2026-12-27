@@ -1,18 +1,21 @@
 package com.nutomic.syncthingandroid.folder
 
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto
+
 data class FolderVmState(
     val isLoading: Boolean = true,
     val isCreateMode: Boolean = false,
     val isExpertMode: Boolean = false,
     val initialDraft: FolderDraft? = null,
     val draft: FolderDraft = FolderDraft(),
-    val canWriteToPath: Boolean = false,
-    val availableDevices: List<AvailableDevice> = emptyList(),
+    val writeAccess: PathWriteAccess = PathWriteAccess.UNCHECKED,
+    val availableDevices: List<DeviceConfigDto> = emptyList(),
     val isSaving: Boolean = false,
     val activeDialog: FolderDialog? = null,
 ) {
     val isFolderTypeContainerEnabled: Boolean
         get() = initialDraft?.folderType != FolderTypeUi.RECEIVE_ENCRYPTED
+
     val hasUnsavedChanges: Boolean
         get() {
             val base = initialDraft ?: return false
@@ -30,6 +33,7 @@ data class FolderVmState(
                 base.versioning != draft.versioning ||
                 base.sharedDevicesSnapshot() != draft.sharedDevicesSnapshot()
         }
+
     fun toSavedState(): FolderSavedState? {
         val base = initialDraft ?: return null
         return FolderSavedState(
@@ -47,15 +51,15 @@ data class FolderVmState(
             draft = draft,
             isCreateMode = isCreateMode,
             isExpertMode = isExpertMode,
-            canWriteToPath = canWriteToPath,
+            writeAccess = writeAccess,
             isFolderTypeContainerEnabled = isFolderTypeContainerEnabled,
             devices =
                 availableDevices.map { device ->
                     FolderDeviceUi(
-                        deviceId = device.deviceId,
+                        deviceId = device.deviceID,
                         displayName = device.displayName,
-                        isShared = device.deviceId in draft.sharedDeviceIds,
-                        encryptionPassword = draft.devicePasswords[device.deviceId].orEmpty(),
+                        isShared = device.deviceID in draft.sharedDeviceIds,
+                        encryptionPassword = draft.devicePasswords[device.deviceID].orEmpty(),
                     )
                 },
             versioningUi = VersioningUi.fromDraft(draft.versioning),

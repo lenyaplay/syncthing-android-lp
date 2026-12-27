@@ -1,5 +1,7 @@
 package com.nutomic.syncthingandroid.http.retrofit.data.dto
 
+
+
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -14,7 +16,7 @@ data class CreateFolderConfigDto(
     val ignoreDelete: Boolean? = null,
     val rescanIntervalS: Int? = null,
     val fsWatcherEnabled: Boolean? = null,
-    val fsWatcherDelayS: Int? = null,
+    val fsWatcherDelayS: Double? = null,
     val order: String? = null,
     val hashers: Int? = null,
     val minDiskFree: MinDiskFreeDto? = null,
