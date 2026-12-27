@@ -2,7 +2,6 @@ package com.nutomic.syncthingandroid.folder
 
 import android.content.SharedPreferences
 import android.net.Uri
-import android.os.Bundle
 import android.util.Log
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.edit
@@ -47,7 +46,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
 
 private const val FOLDER_ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
 
@@ -61,12 +59,6 @@ fun generateRandomFolderId(random: Random = Random.Default): String =
     }
 
 private const val TAG = "FolderViewModel"
-private const val SAVED_STATE_KEY = "folder_saved_state_provider"
-private const val KEY_SAVED_STATE_JSON = "folder_saved_state_json"
-
-private val savedStateJson = Json {
-    ignoreUnknownKeys = true
-}
 
 class FolderViewModel(
     private val savedStateHandle: SavedStateHandle,
@@ -75,17 +67,16 @@ class FolderViewModel(
     private val fromTreeUri: (treeUri: Uri) -> DocumentFile?,
     private val safCreateFile:
         (parentFolder: DocumentFile, fileNameAndExtension: String, content: String) -> Unit,
-    initialCreateMode: Boolean,
+    private val launchArgs: FolderLaunchArgs,
     private val checkCanWriteToPath: (path: String) -> Boolean,
 ) : ViewModel() {
-    private var isInitialized = false
     private val _effects = Channel<FolderUiEffect>(Channel.BUFFERED)
     val effects: Flow<FolderUiEffect> = _effects.receiveAsFlow()
     private val _vmState =
         MutableStateFlow(
             FolderVmState(
                 isLoading = true,
-                isCreateMode = initialCreateMode,
+                isCreateMode = launchArgs.isCreateMode,
                 isExpertMode = sharedPreferences.getBoolean(Constants.PREF_EXPERT_MODE, false),
             ),
         )
@@ -100,140 +91,107 @@ class FolderViewModel(
     val hasUnsavedChanges: Boolean
         get() = _vmState.value.hasUnsavedChanges
 
-    val isCreateMode: Boolean
-        get() = _vmState.value.isCreateMode
-
     private var folder: Folder = Folder()
 
     init {
-        restoreSavedState()
-        savedStateHandle.setSavedStateProvider(SAVED_STATE_KEY) {
-            val saved = _vmState.value.toSavedState() ?: return@setSavedStateProvider Bundle.EMPTY
-            Bundle(1).apply {
-                putString(KEY_SAVED_STATE_JSON, savedStateJson.encodeToString(saved))
+        val restored = FolderSavedState.restore(savedStateHandle)
+        if (restored != null) {
+            _vmState.update {
+                it.copy(
+                    initialDraft = restored.initialDraft,
+                    draft = restored.draft,
+                    activeDialog = restored.activeDialog,
+                )
             }
         }
+        FolderSavedState.register(savedStateHandle) { _vmState.value.toSavedState() }
+        loadInitialData(isRestored = restored != null)
     }
 
-    private fun restoreSavedState() {
-        val json =
-            savedStateHandle.get<Bundle>(SAVED_STATE_KEY)?.getString(KEY_SAVED_STATE_JSON) ?: return
-        val restored =
-            runCatching { savedStateJson.decodeFromString<FolderSavedState>(json) }
-                .onFailure { Log.w(TAG, "Failed to restore FolderSavedState", it) }
-                .getOrNull() ?: return
+    private fun loadInitialData(isRestored: Boolean) {
+        val restoredInitial = _vmState.value.initialDraft
+        val isCreateMode = launchArgs.isCreateMode
+        val shareDeviceId = launchArgs.shareDeviceId
 
-        _vmState.update {
-            it.copy(
-                hasInitialData = true,
-                initialDraft = restored.initialDraft,
-                draft = restored.draft,
-                activeDialog = restored.activeDialog,
+        val baseFolder =
+            if (isCreateMode) {
+                Log.d(TAG, "Initializing create mode ...")
+                initFolder(
+                    folderId = restoredInitial?.id ?: launchArgs.folderId,
+                    label = restoredInitial?.label ?: launchArgs.folderLabel,
+                    receiveEncrypted = launchArgs.receiveEncrypted,
+                )
+            } else {
+                val targetId = restoredInitial?.id ?: launchArgs.folderId
+                Log.d(TAG, "Initializing edit mode: folder.id=$targetId")
+                val foundFolder = configRouter.getFolders(null).firstOrNull { it.id == targetId }
+                if (foundFolder == null) {
+                    Log.w(TAG, "Folder not found in API update, maybe it was deleted?")
+                    emitEffect(FolderUiEffect.Finish(AppCompatActivity.RESULT_CANCELED))
+                    return
+                }
+                foundFolder
+            }
+
+        this.folder = baseFolder
+
+        if (!isRestored) {
+            val initialDraft = buildInitialDraft(baseFolder)
+            var draft = initialDraft
+            if (!shareDeviceId.isNullOrBlank()) {
+                draft = draft.copy(sharedDeviceIds = initialDraft.sharedDeviceIds + shareDeviceId)
+            }
+            _vmState.update { it.copy(initialDraft = initialDraft, draft = draft) }
+
+            if (!isCreateMode) {
+                configRouter.getFolderIgnoreList(null, baseFolder) { folderIgnoreList ->
+                    onIgnoreListLoaded(folderIgnoreList?.ignore?.asList())
+                }
+            }
+        }
+
+        val availableDevices =
+            configRouter.getDevices(null, false).map { device ->
+                AvailableDevice(
+                    deviceId = device.deviceID,
+                    displayName = device.displayName,
+                )
+            }
+        _vmState.update { current ->
+            val path = current.draft.path
+            val canWrite = path.isNotBlank() && checkCanWriteToPath(path)
+            val effectiveDraft =
+                if (path.isNotBlank() && !canWrite) {
+                    current.draft.copy(folderType = FolderTypeUi.SEND_ONLY)
+                } else {
+                    current.draft
+                }
+            current.copy(
+                isLoading = false,
+                draft = effectiveDraft,
+                canWriteToPath = canWrite,
+                availableDevices = availableDevices,
             )
         }
     }
 
-    fun setInitialFolder(folder: Folder) {
-        this.folder = folder
-        val existingDevices =
-            folder.sharedWithDevices.orEmpty().filter { !it.deviceID.isNullOrEmpty() }
-        val initialDraft =
-            FolderDraft(
-                id = folder.id.orEmpty(),
-                label = folder.label.orEmpty(),
-                fsWatcherEnabled = folder.fsWatcherEnabled,
-                folderType = FolderTypeUi.fromApiValueOrDefault(folder.type),
-                sharedDeviceIds = existingDevices.map { it.deviceID }.toSet(),
-                devicePasswords =
-                    existingDevices.associate { it.deviceID to it.encryptionPassword.orEmpty() },
-                versioning = VersioningDraft.fromModel(folder.versioning),
-                pullOrder = PullOrderUi.fromApiValueOrDefault(folder.order),
-                path = folder.path.orEmpty(),
-                ignoreDelete = folder.ignoreDelete,
-                paused = folder.paused,
-                runScriptEnabled =
+    private fun buildInitialDraft(folder: Folder): FolderDraft =
+        FolderDraft.fromModel(
+            folder = folder,
+            runScriptEnabled =
+                sharedPreferences.getBoolean(
+                    Constants.DYN_PREF_OBJECT_FOLDER_RUN_SCRIPT(folder.id),
+                    false,
+                ),
+            customSyncConditionsEnabled =
+                !launchArgs.isCreateMode &&
                     sharedPreferences.getBoolean(
-                        Constants.DYN_PREF_OBJECT_FOLDER_RUN_SCRIPT(
-                            folder.id,
+                        Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(
+                            Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id,
                         ),
                         false,
                     ),
-                customSyncConditionsEnabled =
-                    !isCreateMode &&
-                        sharedPreferences.getBoolean(
-                            Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(
-                                Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id,
-                            ),
-                            false,
-                        ),
-            )
-        _vmState.update {
-            it.copy(
-                initialDraft = initialDraft,
-                draft = initialDraft,
-                hasInitialData = true
-            )
-        }
-        checkPathWriteAccess()
-    }
-
-    fun initialize(
-        folderId: String?,
-        folderLabel: String?,
-        receiveEncrypted: Boolean,
-        shareDeviceId: String?,
-        restApi: RestApi?,
-    ) {
-        if (isInitialized) return
-        isInitialized = true
-
-        val state = _vmState.value
-        // After process death
-        if (state.hasInitialData) {
-            val baseFolder = if (state.isCreateMode) {
-                initFolder(state.initialDraft.id, state.initialDraft.label, receiveEncrypted)
-            } else {
-                findFolderForEdit(state.initialDraft.id)
-            }
-            if (baseFolder == null) {
-                emitEffect(FolderUiEffect.Finish(AppCompatActivity.RESULT_CANCELED))
-                return
-            }
-            this.folder = baseFolder
-            checkPathWriteAccess()
-            reloadDevices(restApi)
-            _vmState.update { it.copy(isLoading = false) }
-            return
-        }
-
-        if (_vmState.value.isCreateMode) {
-            Log.d(TAG, "Initializing create mode ...")
-            val folder = initFolder(folderId, folderLabel, receiveEncrypted)
-            setInitialFolder(folder)
-        } else {
-            Log.d(TAG, "Initializing edit mode: folder.id=$folderId")
-            val foundFolder = findFolderForEdit(folderId)
-            if (foundFolder == null) {
-                Log.w(TAG, "Folder not found in API update, maybe it was deleted?")
-                emitEffect(FolderUiEffect.Finish(AppCompatActivity.RESULT_CANCELED))
-                return
-            }
-            setInitialFolder(foundFolder)
-            configRouter.getFolderIgnoreList(null, foundFolder) { folderIgnoreList ->
-                onIgnoreListLoaded(folderIgnoreList?.ignore?.asList())
-            }
-        }
-
-        if (!shareDeviceId.isNullOrBlank()) {
-            _vmState.update { current ->
-                val newSharedDevices = current.draft.sharedDeviceIds + shareDeviceId
-                current.copy(draft = current.draft.copy(sharedDeviceIds = newSharedDevices))
-            }
-        }
-
-        reloadDevices(restApi)
-        _vmState.update { it.copy(isLoading = false) }
-    }
+        )
 
     fun onIdChanged(rawId: String) {
         _vmState.update { it.copy(draft = it.draft.copy(id = rawId)) }
@@ -337,9 +295,10 @@ class FolderViewModel(
         if (lines == null) return
         val text = lines.joinToString("\n")
         _vmState.update { state ->
-            val wasPristine = state.draft.ignoreListText == state.initialDraft.ignoreListText
+            val initial = state.initialDraft ?: return@update state
+            val wasPristine = state.draft.ignoreListText == initial.ignoreListText
             state.copy(
-                initialDraft = state.initialDraft.copy(ignoreListText = text),
+                initialDraft = initial.copy(ignoreListText = text),
                 draft = if (wasPristine) state.draft.copy(ignoreListText = text) else state.draft,
             )
         }
@@ -377,7 +336,7 @@ class FolderViewModel(
 
     private fun deleteFolder(restApi: RestApi?) {
         if (_vmState.value.isLoading || _vmState.value.isSaving) return
-        val folderId = _vmState.value.initialDraft.id
+        val folderId = _vmState.value.initialDraft?.id?.takeIf { it.isNotBlank() } ?: return
 
         configRouter.removeFolder(restApi, folderId)
         if (folderId == Constants.syncthingCameraFolderId) {
@@ -463,6 +422,7 @@ class FolderViewModel(
             emitEffect(FolderUiEffect.NavigateBack)
         }
     }
+
     fun observeEffects(
         owner: LifecycleOwner,
         onEffect: Consumer<FolderUiEffect>,
@@ -528,7 +488,8 @@ class FolderViewModel(
 
     private fun applyDevicesToFolder(draft: FolderDraft) {
         // Toggling a device off removes its ID from draft.sharedDeviceIds
-        val removedDevices = _vmState.value.initialDraft.sharedDeviceIds - draft.sharedDeviceIds
+        val removedDevices =
+            _vmState.value.initialDraft?.sharedDeviceIds.orEmpty() - draft.sharedDeviceIds
         for (deviceId in removedDevices) {
             folder.removeDevice(deviceId)
         }
@@ -618,7 +579,7 @@ class FolderViewModel(
         }
 
         // Update folder via restApi and send the config to REST endpoint.
-        if (_vmState.value.initialDraft.ignoreListText != draft.ignoreListText) {
+        if (_vmState.value.initialDraft?.ignoreListText != draft.ignoreListText) {
             // TODO: понять и перевести
             // Pattern.compile("\n").split(...) работает 1-в-1 как Java String.split("\n"):
             // отбрасывает хвостовые пустые строки и возвращает arrayOf("") для пустой строки
@@ -728,17 +689,11 @@ class FolderViewModel(
         onDevicesLoaded(devices)
     }
 
-    fun findFolderForEdit(passedId: String?): Folder? {
-        val foundFolder =
-            configRouter.getFolders(null).firstOrNull { it.id == passedId } ?: return null
-        return foundFolder
-    }
-
     companion object {
         @JvmStatic
         fun factory(
             sharedPreferences: SharedPreferences,
-            isCreateMode: Boolean,
+            launchArgs: FolderLaunchArgs,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val app =
@@ -751,7 +706,7 @@ class FolderViewModel(
                     safCreateFile = { parent, name, content ->
                         FileUtils.safCreateFile(app, parent, name, content)
                     },
-                    initialCreateMode = isCreateMode,
+                    launchArgs = launchArgs,
                     checkCanWriteToPath = { path -> Util.nativeBinaryCanWriteToPath(app, path) },
                 )
             }

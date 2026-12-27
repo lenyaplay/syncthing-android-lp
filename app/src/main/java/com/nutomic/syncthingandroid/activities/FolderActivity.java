@@ -17,11 +17,14 @@ import android.widget.Toast;
 
 import androidx.activity.EdgeToEdge;
 import androidx.activity.OnBackPressedCallback;
+import androidx.annotation.NonNull;
 import androidx.compose.ui.platform.ComposeView;
+import androidx.core.util.Consumer;
 import androidx.lifecycle.ViewModelProvider;
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
 import com.nutomic.syncthingandroid.SyncthingApp;
+import com.nutomic.syncthingandroid.folder.FolderLaunchArgs;
 import com.nutomic.syncthingandroid.folder.FolderScreen;
 import com.nutomic.syncthingandroid.folder.FolderUiEffect;
 import com.nutomic.syncthingandroid.folder.FolderViewModel;
@@ -87,12 +90,41 @@ public class FolderActivity extends SyncthingActivity {
             .component()
             .inject(this);
 
-        final var isCreateMode = getIntent().getBooleanExtra(EXTRA_IS_CREATE, false);
+        Intent intent = getIntent();
+        FolderLaunchArgs launchArgs = new FolderLaunchArgs(
+            intent.getBooleanExtra(EXTRA_IS_CREATE, false),
+            intent.getStringExtra(EXTRA_FOLDER_ID),
+            intent.getStringExtra(EXTRA_FOLDER_LABEL),
+            intent.getBooleanExtra(EXTRA_RECEIVE_ENCRYPTED, false),
+            intent.getStringExtra(EXTRA_DEVICE_ID)
+        );
         viewModel = new ViewModelProvider(this,
-            FolderViewModel.factory(mPreferences, isCreateMode)).get(
+            FolderViewModel.factory(mPreferences, launchArgs)).get(
             FolderViewModel.class);
+        viewModel.observeEffects(this, onViewModelEffect());
 
-        viewModel.observeEffects(this, effect -> {
+        ComposeView composeView = new ComposeView(this);
+        setContentView(composeView);
+        FolderScreen.bind(
+            composeView,
+            viewModel,
+            this::showAddDeviceDialog,
+            this::onCustomSyncConditionsDialogClick,
+            this::showPullOrderDialog,
+            this::showVersioningDialog,
+            this::onPathViewClick,
+            this::onSelectAdvancedDirectoryClick,
+            this::onSave,
+            () -> viewModel.onDeleteConfirmed(getApi())
+        );
+
+        // Register OnBackPressedCallback
+        getOnBackPressedDispatcher().addCallback(this, mBackPressedCallback);
+    }
+
+    @NonNull
+    private Consumer<FolderUiEffect> onViewModelEffect() {
+        return effect -> {
             if (effect instanceof FolderUiEffect.ShowToast toast) {
                 Toast
                     .makeText(this, toast.getResId(), toast.getLength())
@@ -117,32 +149,7 @@ public class FolderActivity extends SyncthingActivity {
                 mBackPressedCallback.setEnabled(false);
                 getOnBackPressedDispatcher().onBackPressed();
             }
-        });
-
-        ComposeView composeView = new ComposeView(this);
-        setContentView(composeView);
-        FolderScreen.bind(
-            composeView,
-            viewModel,
-            this::showAddDeviceDialog,
-            this::onCustomSyncConditionsDialogClick,
-            this::showPullOrderDialog,
-            this::showVersioningDialog,
-            this::onPathViewClick,
-            this::onSelectAdvancedDirectoryClick,
-            this::onSave,
-            () -> viewModel.onDeleteConfirmed(getApi())
-        );
-
-        Intent intent = getIntent();
-        viewModel.initialize(intent.getStringExtra(EXTRA_FOLDER_ID),
-            intent.getStringExtra(EXTRA_FOLDER_LABEL),
-            intent.getBooleanExtra(EXTRA_RECEIVE_ENCRYPTED, false),
-            intent.getStringExtra(EXTRA_DEVICE_ID),
-            getApi());
-
-        // Register OnBackPressedCallback
-        getOnBackPressedDispatcher().addCallback(this, mBackPressedCallback);
+        };
     }
 
     /**

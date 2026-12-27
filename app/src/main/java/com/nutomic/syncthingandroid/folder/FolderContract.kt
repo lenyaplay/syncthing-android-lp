@@ -1,14 +1,18 @@
 package com.nutomic.syncthingandroid.folder
 
+import android.os.Bundle
 import android.util.Log
 import android.widget.Toast
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
+import androidx.lifecycle.SavedStateHandle
 import com.nutomic.syncthingandroid.R
 import com.nutomic.syncthingandroid.model.Folder
 import com.nutomic.syncthingandroid.service.Constants
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
 
 sealed interface FolderUiEffect {
     data class ShowToast(val resId: Int, val length: Int = Toast.LENGTH_LONG) : FolderUiEffect
@@ -195,6 +199,39 @@ data class FolderDraft(
     fun sharedDevicesSnapshot(): Map<String, String> = sharedDeviceIds.associateWith {
         devicePasswords[it].orEmpty()
     }
+
+    companion object {
+        fun fromModel(
+            folder: Folder,
+            runScriptEnabled: Boolean,
+            customSyncConditionsEnabled: Boolean,
+        ): FolderDraft {
+            val sharedDeviceIds = LinkedHashSet<String>()
+            val devicePasswords = LinkedHashMap<String, String>()
+            folder.sharedWithDevices.orEmpty().forEach { device ->
+                val id = device.deviceID
+                if (!id.isNullOrEmpty()) {
+                    sharedDeviceIds += id
+                    devicePasswords[id] = device.encryptionPassword.orEmpty()
+                }
+            }
+            return FolderDraft(
+                id = folder.id.orEmpty(),
+                label = folder.label.orEmpty(),
+                path = folder.path.orEmpty(),
+                folderType = FolderTypeUi.fromApiValueOrDefault(folder.type),
+                sharedDeviceIds = sharedDeviceIds,
+                devicePasswords = devicePasswords,
+                fsWatcherEnabled = folder.fsWatcherEnabled,
+                versioning = VersioningDraft.fromModel(folder.versioning),
+                pullOrder = PullOrderUi.fromApiValueOrDefault(folder.order),
+                ignoreDelete = folder.ignoreDelete,
+                paused = folder.paused,
+                runScriptEnabled = runScriptEnabled,
+                customSyncConditionsEnabled = customSyncConditionsEnabled,
+            )
+        }
+    }
 }
 
 @Serializable
@@ -249,14 +286,50 @@ data class FolderSavedState(
     val initialDraft: FolderDraft,
     val draft: FolderDraft,
     val activeDialog: FolderDialog? = null,
-)
+) {
+    fun toBundle(): Bundle =
+        Bundle(1).apply {
+            putString(KEY_JSON, json.encodeToString(this@FolderSavedState))
+        }
+
+    companion object {
+        private const val TAG = "FolderSavedState"
+        internal const val PROVIDER_KEY = "folder_saved_state_provider"
+        internal const val KEY_JSON = "folder_saved_state_json"
+
+        private val json = Json {
+            ignoreUnknownKeys = true
+        }
+
+        fun restore(savedStateHandle: SavedStateHandle): FolderSavedState? {
+            val raw = savedStateHandle.get<Bundle>(PROVIDER_KEY)?.getString(KEY_JSON) ?: return null
+            return try {
+                json.decodeFromString<FolderSavedState>(raw)
+            } catch (e: SerializationException) {
+                Log.w(TAG, "Failed to restore FolderSavedState", e)
+                null
+            } catch (e: IllegalArgumentException) {
+                Log.w(TAG, "Failed to restore FolderSavedState", e)
+                null
+            }
+        }
+
+        fun register(
+            savedStateHandle: SavedStateHandle,
+            provider: () -> FolderSavedState?,
+        ) {
+            savedStateHandle.setSavedStateProvider(PROVIDER_KEY) {
+                provider()?.toBundle() ?: Bundle.EMPTY
+            }
+        }
+    }
+}
 
 data class FolderVmState(
     val isLoading: Boolean = true,
-    val hasInitialData: Boolean = false,
     val isCreateMode: Boolean = false,
     val isExpertMode: Boolean = false,
-    val initialDraft: FolderDraft = FolderDraft(),
+    val initialDraft: FolderDraft? = null,
     val draft: FolderDraft = FolderDraft(),
     val canWriteToPath: Boolean = false,
     val availableDevices: List<AvailableDevice> = emptyList(),
@@ -264,28 +337,28 @@ data class FolderVmState(
     val activeDialog: FolderDialog? = null,
 ) {
     val isFolderTypeContainerEnabled: Boolean
-        get() = initialDraft.folderType != FolderTypeUi.RECEIVE_ENCRYPTED
-
+        get() = initialDraft?.folderType != FolderTypeUi.RECEIVE_ENCRYPTED
     val hasUnsavedChanges: Boolean
-        get() =
-            initialDraft.id != draft.id ||
-                initialDraft.label.trim() != draft.label.trim() ||
-                initialDraft.folderType != draft.folderType ||
-                initialDraft.path != draft.path ||
-                initialDraft.fsWatcherEnabled != draft.fsWatcherEnabled ||
-                initialDraft.pullOrder != draft.pullOrder ||
-                initialDraft.ignoreDelete != draft.ignoreDelete ||
-                initialDraft.paused != draft.paused ||
-                initialDraft.customSyncConditionsEnabled != draft.customSyncConditionsEnabled ||
-                initialDraft.runScriptEnabled != draft.runScriptEnabled ||
-                initialDraft.ignoreListText != draft.ignoreListText ||
-                initialDraft.versioning != draft.versioning ||
-                initialDraft.sharedDevicesSnapshot() != draft.sharedDevicesSnapshot()
-
+        get() {
+            val base = initialDraft ?: return false
+            return base.id != draft.id ||
+                base.label.trim() != draft.label.trim() ||
+                base.folderType != draft.folderType ||
+                base.path != draft.path ||
+                base.fsWatcherEnabled != draft.fsWatcherEnabled ||
+                base.pullOrder != draft.pullOrder ||
+                base.ignoreDelete != draft.ignoreDelete ||
+                base.paused != draft.paused ||
+                base.customSyncConditionsEnabled != draft.customSyncConditionsEnabled ||
+                base.runScriptEnabled != draft.runScriptEnabled ||
+                base.ignoreListText != draft.ignoreListText ||
+                base.versioning != draft.versioning ||
+                base.sharedDevicesSnapshot() != draft.sharedDevicesSnapshot()
+        }
     fun toSavedState(): FolderSavedState? {
-        if (!hasInitialData) return null
+        val base = initialDraft ?: return null
         return FolderSavedState(
-            initialDraft = initialDraft,
+            initialDraft = base,
             draft = draft,
             activeDialog = activeDialog,
         )
@@ -378,3 +451,11 @@ enum class FolderDialog {
     DELETE,
     DISCARD,
 }
+
+data class FolderLaunchArgs(
+    val isCreateMode: Boolean = false,
+    val folderId: String? = null,
+    val folderLabel: String? = null,
+    val receiveEncrypted: Boolean = false,
+    val shareDeviceId: String? = null,
+)
