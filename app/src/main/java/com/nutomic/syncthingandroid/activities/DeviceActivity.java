@@ -7,7 +7,6 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.graphics.Bitmap;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.text.Editable;
@@ -33,12 +32,9 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.SwitchCompat;
 
 import com.google.gson.Gson;
-import com.google.zxing.BarcodeFormat;
-import com.google.zxing.MultiFormatWriter;
-import com.google.zxing.WriterException;
-import com.google.zxing.common.BitMatrix;
 import com.nutomic.syncthingandroid.R;
 import com.nutomic.syncthingandroid.SyncthingApp;
+import com.nutomic.syncthingandroid.folder.FolderActivity;
 import com.nutomic.syncthingandroid.fragments.DeviceIdDialogFragment;
 import com.nutomic.syncthingandroid.model.Connection;
 import com.nutomic.syncthingandroid.model.Device;
@@ -745,7 +741,7 @@ public class DeviceActivity extends SyncthingActivity {
             Toast.makeText(this, R.string.could_not_access_deviceid, Toast.LENGTH_SHORT).show();
             return;
         }
-        
+
         DeviceIdDialogFragment.Companion.show(
                 getSupportFragmentManager(),
                 mDevice.getDisplayName().trim(),

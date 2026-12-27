@@ -1,5 +1,3 @@
-@file:JvmName("FolderScreen")
-
 package com.nutomic.syncthingandroid.folder
 
 import android.os.Build

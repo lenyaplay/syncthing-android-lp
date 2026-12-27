@@ -1,4 +1,4 @@
-package com.nutomic.syncthingandroid.activities
+package com.nutomic.syncthingandroid.folder
 
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
@@ -19,10 +19,14 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import com.nutomic.syncthingandroid.SyncthingApp
-import com.nutomic.syncthingandroid.folder.FolderLaunchArgs
-import com.nutomic.syncthingandroid.folder.FolderScreen
-import com.nutomic.syncthingandroid.folder.FolderUiEffect
-import com.nutomic.syncthingandroid.folder.FolderViewModel
+import com.nutomic.syncthingandroid.activities.DeviceActivity
+import com.nutomic.syncthingandroid.activities.FolderPickerActivity
+import com.nutomic.syncthingandroid.activities.FolderTypeDialogActivity
+import com.nutomic.syncthingandroid.activities.PullOrderDialogActivity
+import com.nutomic.syncthingandroid.activities.SyncConditionsActivity
+import com.nutomic.syncthingandroid.activities.SyncthingActivity
+import com.nutomic.syncthingandroid.activities.VersioningDialogActivity
+import com.nutomic.syncthingandroid.http.retrofit.FolderRepository
 import com.nutomic.syncthingandroid.service.Constants
 import com.nutomic.syncthingandroid.service.RunConditionMonitor.ACTION_SYNC_TRIGGER_FIRED
 import com.nutomic.syncthingandroid.service.RunConditionMonitor.EXTRA_BEGIN_ACTIVE_TIME_WINDOW
@@ -40,8 +44,14 @@ class FolderActivity : SyncthingActivity() {
 
     @Inject lateinit var preferences: SharedPreferences
 
+    @Inject lateinit var folderRepository: FolderRepository
+
     private val viewModel: FolderViewModel by viewModels {
-        FolderViewModel.factory(preferences, readLaunchArgs())
+        FolderViewModel.factory(
+            sharedPreferences = preferences,
+            launchArgs = readLaunchArgs(),
+            folderRepository = folderRepository,
+        )
     }
 
     private val backPressedCallback =

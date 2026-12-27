@@ -2,8 +2,8 @@ package com.nutomic.syncthingandroid.http.retrofit
 
 import dagger.Module
 import dagger.Provides
-import kotlinx.serialization.json.Json
 import javax.inject.Singleton
+import kotlinx.serialization.json.Json
 
 @Module
 class NetworkModule {
@@ -18,6 +18,5 @@ class NetworkModule {
 
     @Provides
     @Singleton
-    fun provideApi(json: Json): SyncthingClientHolder =
-        SyncthingClientHolder(json)
+    fun provideApi(json: Json): SyncthingClientHolder = SyncthingClientHolder(json)
 }
