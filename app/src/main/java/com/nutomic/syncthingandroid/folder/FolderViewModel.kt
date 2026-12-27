@@ -286,7 +286,7 @@ class FolderViewModel(
      * finish a bit later.
      *
      * By then, the user might have already edited the list. So we always set the loaded value as
-     * the baseline in [_vmState.value.initialDraft].
+     * the baseline in [FolderVmState.initialDraft].
      *
      * We only update the active draft if the user hasn't typed anything yet, otherwise we would
      * overwrite their changes.
