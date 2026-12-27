@@ -8,6 +8,7 @@ import com.nutomic.syncthingandroid.R
 import com.nutomic.syncthingandroid.model.Folder
 import com.nutomic.syncthingandroid.service.Constants
 import java.util.concurrent.TimeUnit
+import kotlinx.serialization.Serializable
 
 sealed interface FolderUiEffect {
     data class ShowToast(val resId: Int, val length: Int = Toast.LENGTH_LONG) : FolderUiEffect
@@ -21,6 +22,7 @@ sealed interface FolderUiEffect {
     data object NavigateBack : FolderUiEffect
 }
 
+@Serializable
 enum class FolderTypeUi(
     val apiValue: String,
     @StringRes val titleRes: Int,
@@ -100,6 +102,7 @@ sealed interface VersioningUi {
     }
 }
 
+@Serializable
 enum class PullOrderUi(
     val apiValue: String,
     @StringRes val titleRes: Int,
@@ -167,6 +170,7 @@ data class FolderDeviceUi(
     val encryptionPassword: String,
 )
 
+@Serializable
 data class FolderDraft(
     val id: String = "",
     // Raw label from user input, no trim()
@@ -193,6 +197,7 @@ data class FolderDraft(
     }
 }
 
+@Serializable
 data class VersioningDraft(
     val type: String = "",
     val params: Map<String, String> = emptyMap(),
@@ -239,67 +244,136 @@ data class VersioningDraft(
     }
 }
 
-data class FolderUiState(
-    val draft: FolderDraft = FolderDraft(),
+@Serializable
+data class FolderSavedState(
+    val initialDraft: FolderDraft,
+    val draft: FolderDraft,
+    val activeDialog: FolderDialog? = null,
+)
+
+data class FolderVmState(
+    val isLoading: Boolean = true,
+    val hasInitialData: Boolean = false,
     val isCreateMode: Boolean = false,
     val isExpertMode: Boolean = false,
-    // Indicates the result of the write test to mFolder.path on dialog init or after a path change.
+    val initialDraft: FolderDraft = FolderDraft(),
+    val draft: FolderDraft = FolderDraft(),
     val canWriteToPath: Boolean = false,
-    val activeDialog: FolderDialog? = null,
-    val isSaving: Boolean,
     val availableDevices: List<AvailableDevice> = emptyList(),
-    val isFolderTypeContainerEnabled: Boolean = true,
+    val isSaving: Boolean = false,
+    val activeDialog: FolderDialog? = null,
 ) {
-    val isIdEditable: Boolean
-        get() = isCreateMode
+    val isFolderTypeContainerEnabled: Boolean
+        get() = initialDraft.folderType != FolderTypeUi.RECEIVE_ENCRYPTED
 
-    val isPathEditable: Boolean
-        get() = isCreateMode
-
-    val isExpertOptionsVisible: Boolean
-        get() = isExpertMode
-
-    val isIgnoreListVisible: Boolean
-        get() = !isCreateMode
-
-    val isCustomSyncConditionsVisible: Boolean
-        get() = !isCreateMode
-
-    val isCustomSyncConditionsDetailsEnabled: Boolean
-        get() = isCustomSyncConditionsVisible && draft.customSyncConditionsEnabled
-
-    val isPullOrderVisible: Boolean
-        get() = isExpertMode && draft.folderType != FolderTypeUi.SEND_ONLY
-
-    @get:StringRes
-    val accessExplanationRes: Int?
+    val hasUnsavedChanges: Boolean
         get() =
-            when {
-                draft.path.isBlank() -> null
-                canWriteToPath -> R.string.folder_path_readwrite
-                else -> R.string.folder_path_readonly
-            }
+            initialDraft.id != draft.id ||
+                initialDraft.label.trim() != draft.label.trim() ||
+                initialDraft.folderType != draft.folderType ||
+                initialDraft.path != draft.path ||
+                initialDraft.fsWatcherEnabled != draft.fsWatcherEnabled ||
+                initialDraft.pullOrder != draft.pullOrder ||
+                initialDraft.ignoreDelete != draft.ignoreDelete ||
+                initialDraft.paused != draft.paused ||
+                initialDraft.customSyncConditionsEnabled != draft.customSyncConditionsEnabled ||
+                initialDraft.runScriptEnabled != draft.runScriptEnabled ||
+                initialDraft.ignoreListText != draft.ignoreListText ||
+                initialDraft.versioning != draft.versioning ||
+                initialDraft.sharedDevicesSnapshot() != draft.sharedDevicesSnapshot()
 
-    val isFolderTypeViewEnabled: Boolean
-        get() = draft.path.isBlank() || canWriteToPath
+    fun toSavedState(): FolderSavedState? {
+        if (!hasInitialData) return null
+        return FolderSavedState(
+            initialDraft = initialDraft,
+            draft = draft,
+            activeDialog = activeDialog,
+        )
+    }
 
-    val isIgnoreListEnabled: Boolean
-        get() = !isCreateMode && (draft.path.isBlank() || canWriteToPath)
-
-    val devices: List<FolderDeviceUi>
-        get() = availableDevices.map { device ->
-            FolderDeviceUi(
-                deviceId = device.deviceId,
-                displayName = device.displayName,
-                isShared = device.deviceId in draft.sharedDeviceIds,
-                encryptionPassword = draft.devicePasswords[device.deviceId].orEmpty(),
-            )
+    fun toUiState(): FolderUiState {
+        if (isLoading) {
+            return FolderUiState.Loading(isCreateMode = isCreateMode)
         }
-
-    val versioningUi: VersioningUi?
-        get() = VersioningUi.fromDraft(draft.versioning)
+        return FolderUiState.Content(
+            draft = draft,
+            isCreateMode = isCreateMode,
+            isExpertMode = isExpertMode,
+            canWriteToPath = canWriteToPath,
+            isFolderTypeContainerEnabled = isFolderTypeContainerEnabled,
+            devices =
+                availableDevices.map { device ->
+                    FolderDeviceUi(
+                        deviceId = device.deviceId,
+                        displayName = device.displayName,
+                        isShared = device.deviceId in draft.sharedDeviceIds,
+                        encryptionPassword = draft.devicePasswords[device.deviceId].orEmpty(),
+                    )
+                },
+            versioningUi = VersioningUi.fromDraft(draft.versioning),
+            isSaving = isSaving,
+            activeDialog = activeDialog,
+        )
+    }
 }
 
+sealed interface FolderUiState {
+    val isCreateMode: Boolean
+
+    data class Loading(
+        override val isCreateMode: Boolean,
+    ) : FolderUiState
+
+    data class Content(
+        val draft: FolderDraft,
+        override val isCreateMode: Boolean,
+        val isExpertMode: Boolean,
+        val canWriteToPath: Boolean,
+        val isFolderTypeContainerEnabled: Boolean,
+        val devices: List<FolderDeviceUi>,
+        val versioningUi: VersioningUi?,
+        val isSaving: Boolean,
+        val activeDialog: FolderDialog?,
+    ) : FolderUiState {
+        val isIdEditable: Boolean
+            get() = isCreateMode
+
+        val isPathEditable: Boolean
+            get() = isCreateMode
+
+        val isExpertOptionsVisible: Boolean
+            get() = isExpertMode
+
+        val isIgnoreListVisible: Boolean
+            get() = !isCreateMode
+
+        val isCustomSyncConditionsVisible: Boolean
+            get() = !isCreateMode
+
+        val isCustomSyncConditionsDetailsEnabled: Boolean
+            get() = isCustomSyncConditionsVisible && draft.customSyncConditionsEnabled
+
+        val isPullOrderVisible: Boolean
+            get() = isExpertMode && draft.folderType != FolderTypeUi.SEND_ONLY
+
+        @get:StringRes
+        val accessExplanationRes: Int?
+            get() =
+                when {
+                    draft.path.isBlank() -> null
+                    canWriteToPath -> R.string.folder_path_readwrite
+                    else -> R.string.folder_path_readonly
+                }
+
+        val isFolderTypeViewEnabled: Boolean
+            get() = draft.path.isBlank() || canWriteToPath
+
+        val isIgnoreListEnabled: Boolean
+            get() = !isCreateMode && (draft.path.isBlank() || canWriteToPath)
+    }
+}
+
+@Serializable
 enum class FolderDialog {
     DELETE,
     DISCARD,

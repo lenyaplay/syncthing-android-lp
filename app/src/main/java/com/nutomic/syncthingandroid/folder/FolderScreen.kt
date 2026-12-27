@@ -19,19 +19,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.unit.dp
+import androidx.core.util.Consumer
 import com.nutomic.syncthingandroid.folder.components.*
 import com.nutomic.syncthingandroid.theme.ApplicationTheme
 import com.nutomic.syncthingandroid.ui.components.SavingOverlay
+
+fun interface CustomSyncConditionsClickListener {
+    fun onClick(folderId: String, folderLabel: String)
+}
 
 fun bind(
     composeView: ComposeView,
     viewModel: FolderViewModel,
     onAddDeviceClick: Runnable,
-    onCustomSyncConditionsDialogClick: Runnable,
-    onPullOrderClick: Runnable,
-    onVersioningClick: Runnable,
-    onDirectoryClick: Runnable,
-    onAdvancedDirectoryClick: Runnable,
+    onCustomSyncConditionsDialogClick: CustomSyncConditionsClickListener,
+    onPullOrderClick: Consumer<String>,
+    onVersioningClick: Consumer<Map<String, String>>,
+    onDirectoryClick: Consumer<String>,
+    onAdvancedDirectoryClick: Consumer<String>,
     onSaveClick: Runnable,
     onDeleteConfirmed: Runnable,
 ) {
@@ -41,40 +46,44 @@ fun bind(
     composeView.setContent {
         ApplicationTheme {
             val state by viewModel.uiState.collectAsState()
-
-            FolderScreenContent(
-                state = state,
-                onBackClick = viewModel::onBackPressed,
-                onSaveClick = onSaveClick::run,
-                onDeleteClick = viewModel::onDeleteClicked,
-                onDeleteConfirmed = onDeleteConfirmed::run,
-                onDiscardConfirmed = viewModel::onDiscardConfirmed,
-                onDialogDismissed = viewModel::onDialogDismissed,
-                onLabelChanged = viewModel::onLabelChanged,
-                onIdChanged = viewModel::onIdChanged,
-                onDirectoryClick = onDirectoryClick::run,
-                onAdvancedDirectoryClick = onAdvancedDirectoryClick::run,
-                onDeviceToggled = viewModel::onDeviceToggled,
-                onPasswordChanged = viewModel::onDeviceEncryptionPasswordChanged,
-                onAddDeviceClick = onAddDeviceClick::run,
-                onFolderTypeClick = viewModel::onFolderTypeClicked,
-                onFsWatcherChanged = viewModel::onFsWatcherEnabledChanged,
-                onPausedChanged = viewModel::onPausedChanged,
-                onCustomSyncConditionChanged = viewModel::onCustomSyncConditionChanged,
-                onCustomSyncConditionsDialogClick = onCustomSyncConditionsDialogClick::run,
-                onPullOrderClick = onPullOrderClick::run,
-                onVersioningClick = onVersioningClick::run,
-                onIgnoreDeleteChanged = viewModel::onIgnoreDeleteChanged,
-                onRunScriptChanged = viewModel::onRunScriptChanged,
-                onIgnoreListChanged = viewModel::onIgnoreListChanged,
-            )
+            when (val currentState = state) {
+                is FolderUiState.Loading -> Box {}
+                is FolderUiState.Content ->
+                    FolderScreenContent(
+                        state = currentState,
+                        onBackClick = viewModel::onBackPressed,
+                        onSaveClick = onSaveClick::run,
+                        onDeleteClick = viewModel::onDeleteClicked,
+                        onDeleteConfirmed = onDeleteConfirmed::run,
+                        onDiscardConfirmed = viewModel::onDiscardConfirmed,
+                        onDialogDismissed = viewModel::onDialogDismissed,
+                        onLabelChanged = viewModel::onLabelChanged,
+                        onIdChanged = viewModel::onIdChanged,
+                        onDirectoryClick = onDirectoryClick::accept,
+                        onAdvancedDirectoryClick = onAdvancedDirectoryClick::accept,
+                        onDeviceToggled = viewModel::onDeviceToggled,
+                        onPasswordChanged = viewModel::onDeviceEncryptionPasswordChanged,
+                        onAddDeviceClick = onAddDeviceClick::run,
+                        onFolderTypeClick = viewModel::onFolderTypeClicked,
+                        onFsWatcherChanged = viewModel::onFsWatcherEnabledChanged,
+                        onPausedChanged = viewModel::onPausedChanged,
+                        onCustomSyncConditionChanged = viewModel::onCustomSyncConditionChanged,
+                        onCustomSyncConditionsDialogClick =
+                            onCustomSyncConditionsDialogClick::onClick,
+                        onPullOrderClick = onPullOrderClick::accept,
+                        onVersioningClick = onVersioningClick::accept,
+                        onIgnoreDeleteChanged = viewModel::onIgnoreDeleteChanged,
+                        onRunScriptChanged = viewModel::onRunScriptChanged,
+                        onIgnoreListChanged = viewModel::onIgnoreListChanged,
+                    )
+            }
         }
     }
 }
 
 @Composable
 fun FolderScreenContent(
-    state: FolderUiState,
+    state: FolderUiState.Content,
     onBackClick: () -> Unit,
     onSaveClick: () -> Unit,
     onDeleteClick: () -> Unit,
@@ -83,8 +92,8 @@ fun FolderScreenContent(
     onDialogDismissed: () -> Unit,
     onLabelChanged: (String) -> Unit,
     onIdChanged: (String) -> Unit,
-    onDirectoryClick: () -> Unit,
-    onAdvancedDirectoryClick: () -> Unit,
+    onDirectoryClick: (String) -> Unit,
+    onAdvancedDirectoryClick: (String) -> Unit,
     onDeviceToggled: (String, Boolean) -> Unit,
     onPasswordChanged: (String, String) -> Unit,
     onAddDeviceClick: () -> Unit,
@@ -92,13 +101,14 @@ fun FolderScreenContent(
     onFsWatcherChanged: (Boolean) -> Unit,
     onPausedChanged: (Boolean) -> Unit,
     onCustomSyncConditionChanged: (Boolean) -> Unit,
-    onCustomSyncConditionsDialogClick: () -> Unit,
-    onPullOrderClick: () -> Unit,
-    onVersioningClick: () -> Unit,
+    onCustomSyncConditionsDialogClick: (folderId: String, folderLabel: String) -> Unit,
+    onPullOrderClick: (String) -> Unit,
+    onVersioningClick: (Map<String, String>) -> Unit,
     onIgnoreDeleteChanged: (Boolean) -> Unit,
     onRunScriptChanged: (Boolean) -> Unit,
     onIgnoreListChanged: (String) -> Unit,
 ) {
+
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
             topBar = {
@@ -112,23 +122,28 @@ fun FolderScreenContent(
             },
         ) { innerPadding ->
             Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding)
-                    .imePadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(vertical = 8.dp),
+                modifier =
+                    Modifier.fillMaxSize()
+                        .padding(innerPadding)
+                        .imePadding()
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 8.dp),
             ) {
                 FolderLabelRow(label = state.draft.label, onLabelChanged = onLabelChanged)
                 HorizontalDivider()
-                FolderIdRow(id = state.draft.id, enabled = state.isIdEditable, onIdChanged = onIdChanged)
+                FolderIdRow(
+                    id = state.draft.id,
+                    enabled = state.isIdEditable,
+                    onIdChanged = onIdChanged,
+                )
                 HorizontalDivider()
                 FolderDirectoryRow(
                     path = state.draft.path,
                     enabled = state.isPathEditable,
-                    showAdvancedPicker = state.isPathEditable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
-                    onDirectoryClick = onDirectoryClick,
-                    onAdvancedDirectoryClick = onAdvancedDirectoryClick,
+                    showAdvancedPicker =
+                        state.isPathEditable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
+                    onDirectoryClick = { onDirectoryClick(state.draft.path) },
+                    onAdvancedDirectoryClick = { onAdvancedDirectoryClick(state.draft.path) },
                 )
                 HorizontalDivider()
                 FolderDevicesHeader()
@@ -162,20 +177,25 @@ fun FolderScreenContent(
                         checked = state.draft.customSyncConditionsEnabled,
                         detailsEnabled = state.isCustomSyncConditionsDetailsEnabled,
                         onCheckedChange = onCustomSyncConditionChanged,
-                        onOpenDialogClick = onCustomSyncConditionsDialogClick,
+                        onOpenDialogClick = {
+                            onCustomSyncConditionsDialogClick(
+                                state.draft.id,
+                                state.draft.label.trim(),
+                            )
+                        },
                     )
                 }
                 if (state.isPullOrderVisible) {
                     HorizontalDivider()
                     FolderPullOrderRow(
                         pullOrder = state.draft.pullOrder,
-                        onClick = onPullOrderClick,
+                        onClick = { onPullOrderClick(state.draft.pullOrder.apiValue) },
                     )
                 }
                 HorizontalDivider()
                 FolderVersioningRow(
                     versioning = state.versioningUi,
-                    onClick = onVersioningClick,
+                    onClick = { onVersioningClick(state.draft.versioning.toExtras()) },
                 )
                 if (state.isExpertOptionsVisible) {
                     HorizontalDivider()
@@ -208,4 +228,3 @@ fun FolderScreenContent(
         )
     }
 }
-

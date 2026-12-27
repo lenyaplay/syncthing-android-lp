@@ -24,9 +24,7 @@ import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 import com.nutomic.syncthingandroid.SyncthingApp;
 import com.nutomic.syncthingandroid.folder.FolderScreen;
 import com.nutomic.syncthingandroid.folder.FolderUiEffect;
-import com.nutomic.syncthingandroid.folder.FolderUiState;
 import com.nutomic.syncthingandroid.folder.FolderViewModel;
-import com.nutomic.syncthingandroid.folder.PullOrderUi;
 import com.nutomic.syncthingandroid.service.Constants;
 import com.nutomic.syncthingandroid.service.SyncthingService;
 import com.nutomic.syncthingandroid.service.SyncthingServiceBinder;
@@ -49,8 +47,10 @@ public class FolderActivity extends SyncthingActivity {
     public static final String EXTRA_FOLDER_LABEL = ".activities.FolderActivity.FOLDER_LABEL";
     public static final String EXTRA_IS_CREATE = ".activities.FolderActivity.IS_CREATE";
     public static final String EXTRA_NOTIFICATION_ID = ".activities.FolderActivity.NOTIFICATION_ID";
-    public static final String EXTRA_RECEIVE_ENCRYPTED = ".activities.FolderActivity.RECEIVE_ENCRYPTED";
-    public static final String EXTRA_REMOTE_ENCRYPTED = ".activities.FolderActivity.REMOTE_ENCRYPTED";
+    public static final String EXTRA_RECEIVE_ENCRYPTED = ".activities.FolderActivity" +
+        ".RECEIVE_ENCRYPTED";
+    public static final String EXTRA_REMOTE_ENCRYPTED = ".activities.FolderActivity" +
+        ".REMOTE_ENCRYPTED";
 
     private static final String TAG = "FolderActivity";
     private static final int FILE_VERSIONING_DIALOG_REQUEST = 3454;
@@ -88,7 +88,8 @@ public class FolderActivity extends SyncthingActivity {
             .inject(this);
 
         final var isCreateMode = getIntent().getBooleanExtra(EXTRA_IS_CREATE, false);
-        viewModel = new ViewModelProvider(this, FolderViewModel.factory(mPreferences, isCreateMode)).get(
+        viewModel = new ViewModelProvider(this,
+            FolderViewModel.factory(mPreferences, isCreateMode)).get(
             FolderViewModel.class);
 
         viewModel.observeEffects(this, effect -> {
@@ -97,7 +98,8 @@ public class FolderActivity extends SyncthingActivity {
                     .makeText(this, toast.getResId(), toast.getLength())
                     .show();
             } else if (effect instanceof FolderUiEffect.SendSyncTrigger) {
-                LocalBroadcastManager lbm = LocalBroadcastManager.getInstance(getApplicationContext());
+                LocalBroadcastManager lbm =
+                    LocalBroadcastManager.getInstance(getApplicationContext());
                 Intent intent = new Intent(ACTION_SYNC_TRIGGER_FIRED);
                 intent.putExtra(EXTRA_BEGIN_ACTIVE_TIME_WINDOW, true);
                 lbm.sendBroadcast(intent);
@@ -108,7 +110,8 @@ public class FolderActivity extends SyncthingActivity {
                 finish();
             } else if (effect instanceof FolderUiEffect.OpenFolderTypeDialog dialog) {
                 Intent intent = new Intent(this, FolderTypeDialogActivity.class);
-                intent.putExtra(FolderTypeDialogActivity.EXTRA_FOLDER_TYPE, dialog.getCurrentType());
+                intent.putExtra(FolderTypeDialogActivity.EXTRA_FOLDER_TYPE,
+                    dialog.getCurrentType());
                 startActivityForResult(intent, FOLDER_TYPE_DIALOG_REQUEST);
             } else if (effect instanceof FolderUiEffect.NavigateBack) {
                 mBackPressedCallback.setEnabled(false);
@@ -132,8 +135,11 @@ public class FolderActivity extends SyncthingActivity {
         );
 
         Intent intent = getIntent();
-        viewModel.initialize(intent.getStringExtra(EXTRA_FOLDER_ID), intent.getStringExtra(EXTRA_FOLDER_LABEL),
-            intent.getBooleanExtra(EXTRA_RECEIVE_ENCRYPTED, false), intent.getStringExtra(EXTRA_DEVICE_ID), getApi());
+        viewModel.initialize(intent.getStringExtra(EXTRA_FOLDER_ID),
+            intent.getStringExtra(EXTRA_FOLDER_LABEL),
+            intent.getBooleanExtra(EXTRA_RECEIVE_ENCRYPTED, false),
+            intent.getStringExtra(EXTRA_DEVICE_ID),
+            getApi());
 
         // Register OnBackPressedCallback
         getOnBackPressedDispatcher().addCallback(this, mBackPressedCallback);
@@ -143,7 +149,7 @@ public class FolderActivity extends SyncthingActivity {
      * Invoked after user clicked on the {#mPathView} label.
      */
     @SuppressLint("InlinedAPI")
-    private void onPathViewClick() {
+    private void onPathViewClick(String fallbackPath) {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
 
         // Determine directory initialUri for SAF file picker dialog.
@@ -170,12 +176,13 @@ public class FolderActivity extends SyncthingActivity {
         try {
             startActivityForResult(intent, CHOOSE_FOLDER_REQUEST);
         } catch (android.content.ActivityNotFoundException e) {
-            Log.e(TAG, "onPathViewClick exception, falling back to built-in FolderPickerActivity.", e);
-            startActivityForResult(FolderPickerActivity.createIntent(this, viewModel
-                .getUiState()
-                .getValue()
-                .getDraft()
-                .getPath(), null), FolderPickerActivity.DIRECTORY_REQUEST_CODE);
+            Log.e(TAG,
+                "onPathViewClick exception, falling back to built-in FolderPickerActivity.",
+                e);
+            startActivityForResult(
+                FolderPickerActivity.createIntent(this, fallbackPath, null),
+                FolderPickerActivity.DIRECTORY_REQUEST_CODE
+            );
         }
     }
 
@@ -189,58 +196,41 @@ public class FolderActivity extends SyncthingActivity {
     /**
      * Invoked after user clicked on the {#mCustomSyncConditionsDialog} label.
      */
-    private void onCustomSyncConditionsDialogClick() {
-        FolderUiState state = viewModel
-            .getUiState()
-            .getValue();
+    private void onCustomSyncConditionsDialogClick(String folderId, String folderLabel) {
         startActivityForResult(
-            SyncConditionsActivity.createIntent(this, Constants.PREF_OBJECT_PREFIX_FOLDER + state
-                .getDraft()
-                .getId(), state
-                .getDraft()
-                .getLabel()
-                .trim()), 0);
+            SyncConditionsActivity.createIntent(
+                this,
+                Constants.PREF_OBJECT_PREFIX_FOLDER + folderId,
+                folderLabel
+            ),
+            0
+        );
     }
 
     /**
      * Invoked after user clicked on the select advanced directory button.
      */
-    private void onSelectAdvancedDirectoryClick() {
-        String path = viewModel
-            .getUiState()
-            .getValue()
-            .getDraft()
-            .getPath();
-        startActivityForResult(FolderPickerActivity.createIntent(this, path, null),
-            FolderPickerActivity.DIRECTORY_REQUEST_CODE);
+    private void onSelectAdvancedDirectoryClick(String currentPath) {
+        startActivityForResult(
+            FolderPickerActivity.createIntent(this, currentPath, null),
+            FolderPickerActivity.DIRECTORY_REQUEST_CODE
+        );
     }
 
-    private void showPullOrderDialog() {
-        PullOrderUi pullOrder = viewModel
-            .getUiState()
-            .getValue()
-            .getDraft()
-            .getPullOrder();
-        String orderValue = pullOrder != null ? pullOrder.getApiValue() : PullOrderUi.RANDOM.getApiValue();
+    private void showPullOrderDialog(String orderValue) {
         Intent intent = new Intent(this, PullOrderDialogActivity.class);
         intent.putExtra(PullOrderDialogActivity.EXTRA_PULL_ORDER, orderValue);
         startActivityForResult(intent, PULL_ORDER_DIALOG_REQUEST);
     }
 
-    private void showVersioningDialog() {
-        Intent intent = new Intent(this, VersioningDialogActivity.class);
-        intent.putExtras(getVersioningBundle());
-        startActivityForResult(intent, FILE_VERSIONING_DIALOG_REQUEST);
-    }
-
-    private Bundle getVersioningBundle() {
+    private void showVersioningDialog(Map<String, String> extras) {
         Bundle bundle = new Bundle();
-        for (Map.Entry<String, String> entry : viewModel
-            .getVersioningExtras()
-            .entrySet()) {
+        for (Map.Entry<String, String> entry : extras.entrySet()) {
             bundle.putString(entry.getKey(), entry.getValue());
         }
-        return bundle;
+        Intent intent = new Intent(this, VersioningDialogActivity.class);
+        intent.putExtras(bundle);
+        startActivityForResult(intent, FILE_VERSIONING_DIALOG_REQUEST);
     }
 
     @Override
@@ -296,10 +286,12 @@ public class FolderActivity extends SyncthingActivity {
                 viewModel.onVersioningChanged(type, params);
             }
         } else if (resultCode == Activity.RESULT_OK && requestCode == FOLDER_TYPE_DIALOG_REQUEST) {
-            String newFolderType = data.getStringExtra(FolderTypeDialogActivity.EXTRA_RESULT_FOLDER_TYPE);
+            String newFolderType =
+                data.getStringExtra(FolderTypeDialogActivity.EXTRA_RESULT_FOLDER_TYPE);
             viewModel.onFolderTypeSelected(newFolderType);
         } else if (resultCode == Activity.RESULT_OK && requestCode == PULL_ORDER_DIALOG_REQUEST) {
-            final var newPullOrder = data.getStringExtra(PullOrderDialogActivity.EXTRA_RESULT_PULL_ORDER);
+            final var newPullOrder =
+                data.getStringExtra(PullOrderDialogActivity.EXTRA_RESULT_PULL_ORDER);
             viewModel.onPullOrderChanged(newPullOrder);
         } else if (resultCode == Activity.RESULT_OK && requestCode == DeviceActivity.DEVICE_ADD_CODE) {
             viewModel.reloadDevices(getApi());
