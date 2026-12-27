@@ -21,8 +21,6 @@ import com.nutomic.syncthingandroid.activities.MainActivity;
 import com.nutomic.syncthingandroid.onboarding.OnboardingActivity;
 import com.nutomic.syncthingandroid.service.SyncthingService.State;
 
-import javax.inject.Inject;
-
 public class NotificationHandler {
 
     private static final String TAG = "NotificationHandler";
@@ -196,9 +194,9 @@ public class NotificationHandler {
          */
         int idToShow = syncthingRunning ? ID_PERSISTENT : ID_PERSISTENT_WAITING;
         int idToCancel = syncthingRunning ? ID_PERSISTENT_WAITING : ID_PERSISTENT;
-        
+
         Intent openAppIntent = new Intent(mContext, MainActivity.class);
-        
+
         Intent exitIntent = new Intent(mContext, MainActivity.class);
         exitIntent.setAction(MainActivity.ACTION_EXIT);
         PendingIntent exitPendingIntent = PendingIntent.getActivity(
@@ -207,7 +205,7 @@ public class NotificationHandler {
                     exitIntent,
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
         );
-        
+
         NotificationChannel channel = syncthingRunning ? mPersistentChannel : mPersistentChannelWaiting;
         NotificationCompat.Builder builder = getNotificationBuilder(channel)
                 .setContentTitle(text)

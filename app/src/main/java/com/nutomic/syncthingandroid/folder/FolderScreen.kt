@@ -16,67 +16,54 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.unit.dp
-import androidx.core.util.Consumer
 import com.nutomic.syncthingandroid.folder.components.*
 import com.nutomic.syncthingandroid.theme.ApplicationTheme
 import com.nutomic.syncthingandroid.ui.components.SavingOverlay
 
-fun interface CustomSyncConditionsClickListener {
-    fun onClick(folderId: String, folderLabel: String)
-}
-
-fun bind(
-    composeView: ComposeView,
+@Composable
+fun FolderScreen(
     viewModel: FolderViewModel,
-    onAddDeviceClick: Runnable,
-    onCustomSyncConditionsDialogClick: CustomSyncConditionsClickListener,
-    onPullOrderClick: Consumer<String>,
-    onVersioningClick: Consumer<Map<String, String>>,
-    onDirectoryClick: Consumer<String>,
-    onAdvancedDirectoryClick: Consumer<String>,
-    onSaveClick: Runnable,
-    onDeleteConfirmed: Runnable,
+    onAddDeviceClick: () -> Unit,
+    onCustomSyncConditionsDialogClick: (folderId: String, folderLabel: String) -> Unit,
+    onPullOrderClick: (String) -> Unit,
+    onVersioningClick: (Map<String, String>) -> Unit,
+    onDirectoryClick: (String) -> Unit,
+    onAdvancedDirectoryClick: (String) -> Unit,
+    onSaveClick: () -> Unit,
+    onDeleteConfirmed: () -> Unit,
 ) {
-    composeView.setViewCompositionStrategy(
-        ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed,
-    )
-    composeView.setContent {
-        ApplicationTheme {
-            val state by viewModel.uiState.collectAsState()
-            when (val currentState = state) {
-                is FolderUiState.Loading -> Box {}
-                is FolderUiState.Content ->
-                    FolderScreenContent(
-                        state = currentState,
-                        onBackClick = viewModel::onBackPressed,
-                        onSaveClick = onSaveClick::run,
-                        onDeleteClick = viewModel::onDeleteClicked,
-                        onDeleteConfirmed = onDeleteConfirmed::run,
-                        onDiscardConfirmed = viewModel::onDiscardConfirmed,
-                        onDialogDismissed = viewModel::onDialogDismissed,
-                        onLabelChanged = viewModel::onLabelChanged,
-                        onIdChanged = viewModel::onIdChanged,
-                        onDirectoryClick = onDirectoryClick::accept,
-                        onAdvancedDirectoryClick = onAdvancedDirectoryClick::accept,
-                        onDeviceToggled = viewModel::onDeviceToggled,
-                        onPasswordChanged = viewModel::onDeviceEncryptionPasswordChanged,
-                        onAddDeviceClick = onAddDeviceClick::run,
-                        onFolderTypeClick = viewModel::onFolderTypeClicked,
-                        onFsWatcherChanged = viewModel::onFsWatcherEnabledChanged,
-                        onPausedChanged = viewModel::onPausedChanged,
-                        onCustomSyncConditionChanged = viewModel::onCustomSyncConditionChanged,
-                        onCustomSyncConditionsDialogClick =
-                            onCustomSyncConditionsDialogClick::onClick,
-                        onPullOrderClick = onPullOrderClick::accept,
-                        onVersioningClick = onVersioningClick::accept,
-                        onIgnoreDeleteChanged = viewModel::onIgnoreDeleteChanged,
-                        onRunScriptChanged = viewModel::onRunScriptChanged,
-                        onIgnoreListChanged = viewModel::onIgnoreListChanged,
-                    )
-            }
+    ApplicationTheme {
+        val state by viewModel.uiState.collectAsState()
+        when (val currentState = state) {
+            is FolderUiState.Loading -> Box {}
+            is FolderUiState.Content ->
+                FolderScreenContent(
+                    state = currentState,
+                    onBackClick = viewModel::onBackPressed,
+                    onSaveClick = onSaveClick,
+                    onDeleteClick = viewModel::onDeleteClicked,
+                    onDeleteConfirmed = onDeleteConfirmed,
+                    onDiscardConfirmed = viewModel::onDiscardConfirmed,
+                    onDialogDismissed = viewModel::onDialogDismissed,
+                    onLabelChanged = viewModel::onLabelChanged,
+                    onIdChanged = viewModel::onIdChanged,
+                    onDirectoryClick = onDirectoryClick,
+                    onAdvancedDirectoryClick = onAdvancedDirectoryClick,
+                    onDeviceToggled = viewModel::onDeviceToggled,
+                    onPasswordChanged = viewModel::onDeviceEncryptionPasswordChanged,
+                    onAddDeviceClick = onAddDeviceClick,
+                    onFolderTypeClick = viewModel::onFolderTypeClicked,
+                    onFsWatcherChanged = viewModel::onFsWatcherEnabledChanged,
+                    onPausedChanged = viewModel::onPausedChanged,
+                    onCustomSyncConditionChanged = viewModel::onCustomSyncConditionChanged,
+                    onCustomSyncConditionsDialogClick = onCustomSyncConditionsDialogClick,
+                    onPullOrderClick = onPullOrderClick,
+                    onVersioningClick = onVersioningClick,
+                    onIgnoreDeleteChanged = viewModel::onIgnoreDeleteChanged,
+                    onRunScriptChanged = viewModel::onRunScriptChanged,
+                    onIgnoreListChanged = viewModel::onIgnoreListChanged,
+                )
         }
     }
 }

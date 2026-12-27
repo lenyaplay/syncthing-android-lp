@@ -25,7 +25,6 @@ import javax.inject.Singleton;
 
 import dagger.BindsInstance;
 import dagger.Component;
-import kotlinx.coroutines.CoroutineScope;
 
 @Singleton
 @Component(modules = {

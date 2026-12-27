@@ -6,16 +6,11 @@ import android.util.Log
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.edit
 import androidx.core.net.toUri
-import androidx.core.util.Consumer
 import androidx.documentfile.provider.DocumentFile
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.createSavedStateHandle
-import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
@@ -49,7 +44,6 @@ import kotlinx.coroutines.withContext
 
 private const val FOLDER_ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
 
-@JvmOverloads
 fun generateRandomFolderId(random: Random = Random.Default): String =
     buildString(11) {
         repeat(10) { i ->
@@ -423,21 +417,6 @@ class FolderViewModel(
         }
     }
 
-    fun observeEffects(
-        owner: LifecycleOwner,
-        onEffect: Consumer<FolderUiEffect>,
-    ) {
-        owner.lifecycleScope.launch {
-            owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                withContext(Dispatchers.Main.immediate) {
-                    effects.collect { effect ->
-                        onEffect.accept(effect)
-                    }
-                }
-            }
-        }
-    }
-
     private fun emitEffect(effect: FolderUiEffect) {
         _effects.trySend(effect)
     }
@@ -690,7 +669,6 @@ class FolderViewModel(
     }
 
     companion object {
-        @JvmStatic
         fun factory(
             sharedPreferences: SharedPreferences,
             launchArgs: FolderLaunchArgs,
