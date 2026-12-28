@@ -23,7 +23,6 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.nutomic.syncthingandroid.SyncthingApp;
-import com.nutomic.syncthingandroid.activities.ShareActivity;
 import com.nutomic.syncthingandroid.http.ApiRequest;
 import com.nutomic.syncthingandroid.http.GetRequest;
 import com.nutomic.syncthingandroid.http.PostRequest;
@@ -41,7 +40,6 @@ import com.nutomic.syncthingandroid.model.DiscoveredDevice;
 import com.nutomic.syncthingandroid.model.DiskEvent;
 import com.nutomic.syncthingandroid.model.Event;
 import com.nutomic.syncthingandroid.model.Folder;
-import com.nutomic.syncthingandroid.model.FolderIgnoreList;
 import com.nutomic.syncthingandroid.model.FolderStatus;
 import com.nutomic.syncthingandroid.model.Gui;
 import com.nutomic.syncthingandroid.model.IgnoredFolder;
@@ -53,7 +51,6 @@ import com.nutomic.syncthingandroid.model.RemoteCompletionInfo;
 import com.nutomic.syncthingandroid.model.RemoteIgnoredDevice;
 import com.nutomic.syncthingandroid.model.SharedWithDevice;
 import com.nutomic.syncthingandroid.model.SystemStatus;
-import com.nutomic.syncthingandroid.model.SystemVersion;
 import com.nutomic.syncthingandroid.util.ConflictFilesFinder;
 import com.nutomic.syncthingandroid.util.FileUtils;
 import com.nutomic.syncthingandroid.util.Util;
@@ -101,7 +98,8 @@ public class RestApi {
     /**
      * Intents we sent to to other apps that subscribed to us.
      */
-    private static final String ACTION_NOTIFY_FOLDER_SYNC_COMPLETE = ".ACTION_NOTIFY_FOLDER_SYNC_COMPLETE";
+    private static final String ACTION_NOTIFY_FOLDER_SYNC_COMPLETE =
+        ".ACTION_NOTIFY_FOLDER_SYNC_COMPLETE";
 
     /**
      * Permission for apps receiving our broadcast intents.
@@ -143,16 +141,19 @@ public class RestApi {
     private Optional<Connections> mPreviousConnections = Optional.absent();
 
     /**
-     * Stores the timestamp of the last result of the REST API endpoint {@link GetRequest#URI_CONNECTIONS}.
+     * Stores the timestamp of the last result of the REST API endpoint
+     * {@link GetRequest#URI_CONNECTIONS}.
      */
     private long mPreviousConnectionTime = 0;
 
     /**
      * In the last-finishing {@link #readConfigFromRestApi} callback, we have to call
-     * {@link SyncthingService#onApiAvailable} to indicate that the RestApi class is fully initialized.
+     * {@link SyncthingService#onApiAvailable} to indicate that the RestApi class is fully
+     * initialized.
      * We do this to avoid getting stuck with our main thread due to synchronous REST queries.
      * The correct indication of full initialisation is crucial to stability as other listeners of
-     * {@link ../activities/SettingsActivity#SettingsFragment#onServiceStateChange} needs cached config and system information available.
+     * {@link ../activities/SettingsActivity#SettingsFragment#onServiceStateChange} needs cached
+     * config and system information available.
      * e.g. SettingsFragment need "mLocalDeviceId"
      */
     private Boolean asyncQueryConfigComplete = false;
@@ -196,7 +197,11 @@ public class RestApi {
     @Inject
     ConflictFilesFinder conflictFilesFinder;
 
-    public RestApi(Context context, URL url, String apiKey, OnApiAvailableListener apiListener, OnConfigChangedListener configListener) {
+    public RestApi(Context context,
+                   URL url,
+                   String apiKey,
+                   OnApiAvailableListener apiListener,
+                   OnConfigChangedListener configListener) {
         ((SyncthingApp) context.getApplicationContext()).component().inject(this);
 
         try {
@@ -204,13 +209,19 @@ public class RestApi {
             var httpsCertPath = Constants.getHttpsCertFile(context);
             var trustManager = new SyncthingTrustManager(httpsCertPath);
             sslContext.init(null, new TrustManager[]{trustManager}, new SecureRandom());
-            syncthingClientHolder.reconfigure(url, apiKey, sslContext.getSocketFactory(), trustManager);
+            syncthingClientHolder.reconfigure(url,
+                apiKey,
+                sslContext.getSocketFactory(),
+                trustManager);
             LogV("SyncthingClientHolder configured for url=" + url);
         } catch (NoSuchAlgorithmException e) {
             Log.e(TAG, "TLS algorithm is not supported on this device", e);
             throw new RuntimeException("TLS algorithm unavailable", e);
         } catch (KeyManagementException e) {
-            Log.e(TAG, "Failed to initialize SSLContext with SyncthingTrustManager (cert=" + Constants.getHttpsCertFile(context) + ")", e);
+            Log.e(TAG,
+                "Failed to initialize SSLContext with SyncthingTrustManager (cert=" + Constants.getHttpsCertFile(
+                    context) + ")",
+                e);
             throw new RuntimeException("Invalid SSL key/trust configuration", e);
         }
 
@@ -282,13 +293,16 @@ public class RestApi {
     }
 
     private void triggerVersioningCleanupIfNecessary() {
-        SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(mContext);
+        SharedPreferences sharedPreferences =
+            PreferenceManager.getDefaultSharedPreferences(mContext);
         int startupCounter = sharedPreferences.getInt(Constants.PREF_APP_START_COUNTER, 0) + 1;
         startupCounter = (startupCounter == Integer.MAX_VALUE) ? 1 : startupCounter;
         sharedPreferences.edit().putInt(Constants.PREF_APP_START_COUNTER, startupCounter).apply();
         boolean shouldRunWorkaround = (startupCounter % 10 == 0);
         if (!shouldRunWorkaround) {
-            LogV("Skipping versioning cleanup because it is only triggered every 10th startup to save resources.");
+            LogV(
+                "Skipping versioning cleanup because it is only triggered every 10th startup to " +
+                    "save resources.");
             return;
         }
 
@@ -308,8 +322,14 @@ public class RestApi {
     }
 
     public void reloadConfig() {
-        new GetRequest(mContext, mUrl, GetRequest.URI_CONFIG, mApiKey, null, this::onReloadConfigComplete, error -> {
-        });
+        new GetRequest(mContext,
+            mUrl,
+            GetRequest.URI_CONFIG,
+            mApiKey,
+            null,
+            this::onReloadConfigComplete,
+            error -> {
+            });
     }
 
     private void onReloadConfigComplete(String configResult) {
@@ -358,44 +378,55 @@ public class RestApi {
                 if (resultDeviceId == null) {
                     continue;
                 }
-                final PendingDevice pendingDevice = mGson.fromJson(deviceEntry.getValue(), PendingDevice.class);
+                final PendingDevice pendingDevice = mGson.fromJson(deviceEntry.getValue(),
+                    PendingDevice.class);
                 if (pendingDevice.time == null) {
                     continue;
                 }
-                Log.d(TAG, "ORCC: resultDeviceId = " + resultDeviceId + "('" + pendingDevice.name + "')");
-                mNotificationHandler.showDeviceConnectNotification(resultDeviceId, pendingDevice.name, pendingDevice.address);
+                Log.d(TAG,
+                    "ORCC: resultDeviceId = " + resultDeviceId + "('" + pendingDevice.name + "')");
+                mNotificationHandler.showDeviceConnectNotification(resultDeviceId,
+                    pendingDevice.name,
+                    pendingDevice.address);
             }
         }, error -> {
         });
 
         final var api = syncthingClientHolder.getClusterApi();
         apiBridge.getPendingFolders(null, api,
-                (pendingFoldersDto) -> {
-                    for (var folderEntry : pendingFoldersDto.entrySet()) {
-                        String folderId = folderEntry.getKey();
-                        var offeredBy = folderEntry.getValue().getOfferedBy();
-                        for (var offerEntry : offeredBy.entrySet()) {
-                            String deviceId = offerEntry.getKey();
-                            var offer = offerEntry.getValue();
-                            Log.d(TAG, "ORCC: folderId=" + folderId + ", label='" + offer.getLabel() + "', deviceId=" + deviceId);
-                            // TODO - добавить проверку на null для deviceId, на случай гонок, избавить от Stream из не java либы
-                            Device matchingDevice = Stream.of(getDevices(false)).filter(d -> d.deviceID.equals(deviceId)).findFirst().get();
-                            Boolean isNewFolder = Stream.of(getFolders()).noneMatch(f -> f.id.equals(folderId));
-                            mNotificationHandler.showFolderShareNotification(
-                                    deviceId,
-                                    matchingDevice.getDisplayName(),
-                                    folderId,
-                                    offer.getLabel(),
-                                    offer.getReceiveEncrypted(),
-                                    offer.getRemoteEncrypted(), isNewFolder);
-                        }
+            (pendingFoldersDto) -> {
+                for (var folderEntry : pendingFoldersDto.entrySet()) {
+                    String folderId = folderEntry.getKey();
+                    var offeredBy = folderEntry.getValue().getOfferedBy();
+                    for (var offerEntry : offeredBy.entrySet()) {
+                        String deviceId = offerEntry.getKey();
+                        var offer = offerEntry.getValue();
+                        Log.d(TAG,
+                            "ORCC: folderId=" + folderId + ", label='" + offer.getLabel() + "', " +
+                                "deviceId=" + deviceId);
+                        // TODO - добавить проверку на null для deviceId, на случай гонок,
+                        //  избавить от Stream из не java либы
+                        Device matchingDevice = Stream.of(getDevices(false))
+                            .filter(d -> d.deviceID.equals(deviceId))
+                            .findFirst()
+                            .get();
+                        Boolean isNewFolder = Stream.of(getFolders())
+                            .noneMatch(f -> f.id.equals(folderId));
+                        mNotificationHandler.showFolderShareNotification(
+                            deviceId,
+                            matchingDevice.getDisplayName(),
+                            folderId,
+                            offer.getLabel(),
+                            offer.getReceiveEncrypted(),
+                            offer.getRemoteEncrypted(), isNewFolder);
                     }
-                    return Unit.INSTANCE;
-                },
-                error -> {
-                    Log.e(TAG, "onReloadConfigComplete", error);
-                    return Unit.INSTANCE;
-                });
+                }
+                return Unit.INSTANCE;
+            },
+            error -> {
+                Log.e(TAG, "onReloadConfigComplete", error);
+                return Unit.INSTANCE;
+            });
 
         // Update cached device and folder information.
         final List<Folder> tmpFolders = getFolders();
@@ -408,16 +439,29 @@ public class RestApi {
         for (Folder folder : tmpFolders) {
             final List<SharedWithDevice> sharedWithDevices = folder.getSharedWithDevices();
             for (SharedWithDevice device : sharedWithDevices) {
-                new GetRequest(mContext, mUrl, GetRequest.URI_DB_COMPLETION, mApiKey, ImmutableMap.of("device", device.deviceID, "folder", folder.id), result -> {
-                    // LogV("ORCC: /rest/db/completion: folder=" + folder.id + ", device=" + device.deviceID + ", result=" + result);
-                    final CompletionInfo completionInfo = mGson.fromJson(result, CompletionInfo.class);
-                    LogV("ORCC: /rest/db/completion: folder=" + folder.id + ", device=" + device.getDisplayName() + ", completion=" + completionInfo.completion + ", needBytes=" + String.format(Locale.getDefault(), "%.0f", completionInfo.needBytes) + ", remoteState=" + completionInfo.remoteState);
-                    RemoteCompletionInfo remoteCompletionInfo = new RemoteCompletionInfo();
-                    remoteCompletionInfo.completion = completionInfo.completion;
-                    remoteCompletionInfo.needBytes = completionInfo.needBytes;
-                    mRemoteCompletion.setCompletionInfo(device.deviceID, folder.id, remoteCompletionInfo);
-                }, error -> {
-                });
+                new GetRequest(mContext,
+                    mUrl,
+                    GetRequest.URI_DB_COMPLETION,
+                    mApiKey,
+                    ImmutableMap.of("device", device.deviceID, "folder", folder.id),
+                    result -> {
+                        // LogV("ORCC: /rest/db/completion: folder=" + folder.id + ", device=" +
+                        // device.deviceID + ", result=" + result);
+                        final CompletionInfo completionInfo = mGson.fromJson(result,
+                            CompletionInfo.class);
+                        LogV("ORCC: /rest/db/completion: folder=" + folder.id + ", device=" + device.getDisplayName() + ", completion=" + completionInfo.completion + ", needBytes=" + String.format(
+                            Locale.getDefault(),
+                            "%.0f",
+                            completionInfo.needBytes) + ", remoteState=" + completionInfo.remoteState);
+                        RemoteCompletionInfo remoteCompletionInfo = new RemoteCompletionInfo();
+                        remoteCompletionInfo.completion = completionInfo.completion;
+                        remoteCompletionInfo.needBytes = completionInfo.needBytes;
+                        mRemoteCompletion.setCompletionInfo(device.deviceID,
+                            folder.id,
+                            remoteCompletionInfo);
+                    },
+                    error -> {
+                    });
             }
         }
     }
@@ -429,7 +473,8 @@ public class RestApi {
      * Precondition: {@link #mVersion} read from REST
      */
     private void updateDebugFacilitiesCache(String mVersion) {
-        final var lastBinaryVersion = PreferenceManager.getDefaultSharedPreferences(mContext).getString(Constants.PREF_LAST_BINARY_VERSION, "");
+        final var lastBinaryVersion = PreferenceManager.getDefaultSharedPreferences(mContext)
+            .getString(Constants.PREF_LAST_BINARY_VERSION, "");
         if (mVersion.equals(lastBinaryVersion)) return;
 
         // First binary launch or binary upgraded case.
@@ -439,14 +484,18 @@ public class RestApi {
                 JsonObject jsonFacilities = json.getAsJsonObject("packages");
                 Set<String> facilitiesToStore = new HashSet<>(jsonFacilities.keySet());
 
-                SharedPreferences.Editor editor = PreferenceManager.getDefaultSharedPreferences(mContext).edit();
+                SharedPreferences.Editor editor = PreferenceManager.getDefaultSharedPreferences(
+                    mContext).edit();
                 if (!facilitiesToStore.isEmpty()) {
-                    editor.putStringSet(Constants.PREF_DEBUG_FACILITIES_AVAILABLE, facilitiesToStore);
+                    editor.putStringSet(Constants.PREF_DEBUG_FACILITIES_AVAILABLE,
+                        facilitiesToStore);
                 }
-                // Store current binary version so we will only store this information again after a binary update.
+                // Store current binary version so we will only store this information again
+                // after a binary update.
                 editor.putString(Constants.PREF_LAST_BINARY_VERSION, mVersion).apply();
             } catch (Exception e) {
-                Log.w(TAG, "updateDebugFacilitiesCache: Failed to get debug facilities. result=" + result);
+                Log.w(TAG,
+                    "updateDebugFacilitiesCache: Failed to get debug facilities. result=" + result);
             }
         }, error -> {
         });
@@ -498,7 +547,9 @@ public class RestApi {
                     for (IgnoredFolder ignoredFolder : device.ignoredFolders) {
                         if (folderId.equals(ignoredFolder.id)) {
                             // Folder already ignored.
-                            Log.d(TAG, "ignoreFolder: Folder [" + folderId + "] already ignored on device [" + deviceId + "]");
+                            Log.d(TAG,
+                                "ignoreFolder: Folder [" + folderId + "] already ignored on " +
+                                    "device [" + deviceId + "]");
                             return;
                         }
                     }
@@ -514,7 +565,8 @@ public class RestApi {
                     device.ignoredFolders.add(ignoredFolder);
                     LogV("ignoreFolder: device.ignoredFolders = " + mGson.toJson(device.ignoredFolders));
                     sendConfig();
-                    Log.d(TAG, "Ignored folder [" + folderId + "] announced by device [" + deviceId + "]");
+                    Log.d(TAG,
+                        "Ignored folder [" + folderId + "] announced by device [" + deviceId + "]");
 
                     // Given deviceId handled.
                     break;
@@ -542,7 +594,13 @@ public class RestApi {
      */
     public void overrideChanges(String folderId) {
         Log.d(TAG, "overrideChanges '" + folderId + "'");
-        new PostRequest(mContext, mUrl, PostRequest.URI_DB_OVERRIDE, mApiKey, ImmutableMap.of("folder", folderId), null, null);
+        new PostRequest(mContext,
+            mUrl,
+            PostRequest.URI_DB_OVERRIDE,
+            mApiKey,
+            ImmutableMap.of("folder", folderId),
+            null,
+            null);
     }
 
     /**
@@ -559,7 +617,13 @@ public class RestApi {
      */
     public void revertLocalChanges(String folderId) {
         Log.d(TAG, "revertLocalChanges '" + folderId + "'");
-        new PostRequest(mContext, mUrl, PostRequest.URI_DB_REVERT, mApiKey, ImmutableMap.of("folder", folderId), null, null);
+        new PostRequest(mContext,
+            mUrl,
+            PostRequest.URI_DB_REVERT,
+            mApiKey,
+            ImmutableMap.of("folder", folderId),
+            null,
+            null);
     }
 
     public URL getWebGuiUrl() {
@@ -567,7 +631,8 @@ public class RestApi {
             String urlProtocol = Constants.osSupportsTLS12() ? "https" : "http";
             try {
                 if (mConfig.gui.address == null) {
-                    Log.e(TAG, "getWebGuiUrl: mConfig.gui.address == null, returning 127.0.0.1:8384");
+                    Log.e(TAG,
+                        "getWebGuiUrl: mConfig.gui.address == null, returning 127.0.0.1:8384");
                     return new URL(urlProtocol + "://127.0.0.1:8384");
                 }
                 return new URL(urlProtocol + "://" + mConfig.gui.address);
@@ -596,7 +661,13 @@ public class RestApi {
             jsonConfig = mGson.toJson(mConfig);
         }
 //        LogVMultipleLines("sendConfig: config=" + jsonToPrettyFormat(jsonConfig));
-        new PostRequest(mContext, mUrl, PostRequest.URI_SYSTEM_CONFIG, mApiKey, null, jsonConfig, listener);
+        new PostRequest(mContext,
+            mUrl,
+            PostRequest.URI_SYSTEM_CONFIG,
+            mApiKey,
+            null,
+            jsonConfig,
+            listener);
         mUrl = getWebGuiUrl();
         mOnConfigChangedListener.onConfigChanged();
     }
@@ -620,7 +691,8 @@ public class RestApi {
         }
         for (Folder folder : folders) {
             if (folder.path.startsWith("~/")) {
-                folder.path = folder.path.replaceFirst("^~", FileUtils.getSyncthingTildeAbsolutePath());
+                folder.path = folder.path.replaceFirst("^~",
+                    FileUtils.getSyncthingTildeAbsolutePath());
             }
         }
         Collections.sort(folders, FOLDERS_COMPARATOR);
@@ -646,35 +718,12 @@ public class RestApi {
         return null;
     }
 
-    /**
-     * This is only used for new folder creation, see {@link ../activities/FolderActivity}.
-     */
-    public void addFolder(Folder folder) {
-        synchronized (mConfigLock) {
-            // Add the new folder to the model.
-            mConfig.folders.add(folder);
-            // Send model changes to syncthing, does not require a restart.
-            sendConfig();
-        }
-    }
-
     public void updateFolder(Folder newFolder) {
         synchronized (mConfigLock) {
             removeFolderInternal(newFolder.id);
             mConfig.folders.add(newFolder);
             sendConfig();
         }
-    }
-
-    public void removeFolder(String id) {
-        synchronized (mConfigLock) {
-            removeFolderInternal(id);
-            // mLocalCompletion will be updated after the ConfigSaved event.
-            // mRemoteCompletion will be updated after the ConfigSaved event.
-            sendConfig();
-            // Remove saved data from share activity for this folder.
-        }
-        PreferenceManager.getDefaultSharedPreferences(mContext).edit().remove(ShareActivity.PREF_FOLDER_SAVED_SUBDIRECTORY + id).apply();
     }
 
     private void removeFolderInternal(String id) {
@@ -725,7 +774,9 @@ public class RestApi {
                 return deepCopy(d, Device.class);
             }
         }
-        throw new RuntimeException("RestApi.getLocalDevice: Failed to get the local device crucial to continuing execution.");
+        throw new RuntimeException(
+            "RestApi.getLocalDevice: Failed to get the local device crucial to continuing " +
+                "execution.");
     }
 
     /**
@@ -823,8 +874,9 @@ public class RestApi {
      */
     public void getDiscoveredDevices(OnResultListener1<Map<String, DiscoveredDevice>> listener) {
         new GetRequest(mContext, mUrl, GetRequest.URI_SYSTEM_DISCOVERY, mApiKey, null, result -> {
-            Map<String, DiscoveredDevice> discoveredDevices = mGson.fromJson(result, new TypeToken<Map<String, DiscoveredDevice>>() {
-            }.getType());
+            Map<String, DiscoveredDevice> discoveredDevices = mGson.fromJson(result,
+                new TypeToken<Map<String, DiscoveredDevice>>() {
+                }.getType());
             if (ENABLE_TEST_DATA) {
                 DiscoveredDevice fakeDiscoveredDevice = new DiscoveredDevice();
                 fakeDiscoveredDevice.addresses = new String[]{"tcp4://192.168.178.10:40004"};
@@ -836,36 +888,6 @@ public class RestApi {
         });
     }
 
-    /**
-     * Requests ignore list for given folder.
-     */
-    public void getFolderIgnoreList(String folderId, OnResultListener1<FolderIgnoreList> listener) {
-        new GetRequest(mContext, mUrl, GetRequest.URI_DB_IGNORES, mApiKey, ImmutableMap.of("folder", folderId), result -> {
-            FolderIgnoreList folderIgnoreList = mGson.fromJson(result, FolderIgnoreList.class);
-            listener.onResult(folderIgnoreList);
-        }, error -> {
-        });
-    }
-
-    /**
-     * Posts ignore list for given folder.
-     */
-    public void postFolderIgnoreList(String folderId, String[] ignore) {
-        FolderIgnoreList folderIgnoreList = new FolderIgnoreList();
-        folderIgnoreList.ignore = ignore;
-        new PostRequest(mContext, mUrl, PostRequest.URI_DB_IGNORES, mApiKey, ImmutableMap.of("folder", folderId), mGson.toJson(folderIgnoreList), null);
-    }
-
-    /**
-     * Requests and parses system version information.
-     */
-    public void getSystemVersion(OnResultListener1<SystemVersion> listener) {
-        new GetRequest(mContext, mUrl, GetRequest.URI_VERSION, mApiKey, null, result -> {
-            SystemVersion systemVersion = mGson.fromJson(result, SystemVersion.class);
-            listener.onResult(systemVersion);
-        }, error -> {
-        });
-    }
 
     /**
      * Returns status information about the device with the given id from cache.
@@ -876,10 +898,12 @@ public class RestApi {
         if (cacheEntry.at.isEmpty()) {
             /**
              * Cache miss.
-             * Query the required information so it will be available on a future call to this function.
+             * Query the required information so it will be available on a future call to this
+             * function.
              */
             if (!TextUtils.isEmpty(deviceId)) {
-                LogV("getRemoteDeviceStatus: Cache miss, deviceId=\"" + deviceId + "\". Performing query.");
+                LogV("getRemoteDeviceStatus: Cache miss, deviceId=\"" + deviceId + "\". " +
+                    "Performing query.");
             }
             new GetRequest(mContext, mUrl, GetRequest.URI_CONNECTIONS, mApiKey, null, result -> {
                 /**
@@ -890,14 +914,15 @@ public class RestApi {
                 calculateConnectionStats(connections);
                 for (Map.Entry<String, Connection> e : connections.connections.entrySet()) {
                     mRemoteCompletion.setDeviceStatus(e.getKey(),             // deviceId
-                            e.getValue()            // connection
+                        e.getValue()            // connection
                     );
                 }
             }, error -> {
             });
             new GetRequest(mContext, mUrl, GetRequest.URI_STATS_DEVICE, mApiKey, null, result -> {
                 /**
-                 * We got the last seen timestamp for ALL devices - including the local device - instead of one.
+                 * We got the last seen timestamp for ALL devices - including the local device -
+                 * instead of one.
                  * It does not hurt storing all of them.
                  */
                 if (result == null) {
@@ -912,8 +937,13 @@ public class RestApi {
                 Set<Map.Entry<String, JsonElement>> entries = jsonObject.entrySet();
                 for (Map.Entry<String, JsonElement> entry : entries) {
                     final String resultDeviceId = entry.getKey();
-                    final DeviceStat deviceStat = mGson.fromJson(entry.getValue(), DeviceStat.class);
-                    PreferenceManager.getDefaultSharedPreferences(mContext).edit().putString(Constants.PREF_CACHE_DEVICE_LASTSEEN_PREFIX + resultDeviceId, deviceStat.lastSeen).apply();
+                    final DeviceStat deviceStat = mGson.fromJson(entry.getValue(),
+                        DeviceStat.class);
+                    PreferenceManager.getDefaultSharedPreferences(mContext)
+                        .edit()
+                        .putString(Constants.PREF_CACHE_DEVICE_LASTSEEN_PREFIX + resultDeviceId,
+                            deviceStat.lastSeen)
+                        .apply();
                 }
             }, error -> {
             });
@@ -949,7 +979,10 @@ public class RestApi {
 
         mPreviousConnectionTime = now;
         for (Map.Entry<String, Connection> e : connections.connections.entrySet()) {
-            Connection prev = (mPreviousConnections.isPresent() && mPreviousConnections.get().connections.containsKey(e.getKey())) ? mPreviousConnections.get().connections.get(e.getKey()) : new Connection();
+            Connection prev =
+                (mPreviousConnections.isPresent() && mPreviousConnections.get().connections.containsKey(
+                    e.getKey())) ? mPreviousConnections.get().connections.get(e.getKey()) :
+                    new Connection();
             e.getValue().setTransferRate(prev, msElapsed);
         }
         Connection prev = mPreviousConnections.transform(c -> c.total).or(new Connection());
@@ -967,7 +1000,8 @@ public class RestApi {
     public int getTotalSyncCompletion() {
         int totalDeviceCompletion = mRemoteCompletion.getTotalDeviceCompletion();
         if (totalDeviceCompletion == -1) {
-            // Total sync completion is not applicable because there are no devices or no devices are connected.
+            // Total sync completion is not applicable because there are no devices or no devices
+            // are connected.
             return -1;
         }
 
@@ -978,7 +1012,8 @@ public class RestApi {
         if (totalFolderCompletion == 100) {
             totalSyncCompletion = totalDeviceCompletion;
         } else {
-            totalSyncCompletion = (int) Math.floor((double) (totalFolderCompletion + totalDeviceCompletion) / 2);
+            totalSyncCompletion =
+                (int) Math.floor((double) (totalFolderCompletion + totalDeviceCompletion) / 2);
         }
 
         // Filter invalid percentage values.
@@ -988,7 +1023,8 @@ public class RestApi {
             totalSyncCompletion = 100;
         }
         /*
-        LogV("getTotalSyncCompletion: totalSyncCompletion=" + Integer.toString(totalSyncCompletion) + "%, " +
+        LogV("getTotalSyncCompletion: totalSyncCompletion=" + Integer.toString
+        (totalSyncCompletion) + "%, " +
                 "folders=" + Integer.toString(totalFolderCompletion) + "%, " +
                 "devices=" + Integer.toString(totalDeviceCompletion) + "%");
         */
@@ -1001,7 +1037,8 @@ public class RestApi {
      * <p>
      * "timeout=1" is important. /rest/events/disk is a long-poll endpoint: when no disk events are
      * buffered it blocks for the server default of 60s before returning an empty array, which made
-     * the Recent changes screen appear to hang on open. The web GUI gets away without this because it
+     * the Recent changes screen appear to hang on open. The web GUI gets away without this
+     * because it
      * only ever calls the endpoint in the background and renders cached results, never blocking the
      * user. We fetch on screen open, so we want a query rather than a subscription.
      * <p>
@@ -1009,20 +1046,26 @@ public class RestApi {
      * retried 5 times per call (see the "should not be retried" note in the server's getEvents).
      */
     public void getDiskEvents(int limit, OnResultListener1<List<DiskEvent>> listener) {
-        new GetRequest(mContext, mUrl, GetRequest.URI_EVENTS_DISK, mApiKey, ImmutableMap.of("limit", Integer.toString(limit), "timeout", "1"), result -> {
-            List<DiskEvent> diskEvents = new ArrayList<>();
-            try {
-                JsonArray jsonDiskEvents = new JsonParser().parse(result).getAsJsonArray();
-                for (int i = jsonDiskEvents.size() - 1; i >= 0; i--) {
-                    JsonElement jsonDiskEvent = jsonDiskEvents.get(i);
-                    diskEvents.add(mGson.fromJson(jsonDiskEvent, DiskEvent.class));
+        new GetRequest(mContext,
+            mUrl,
+            GetRequest.URI_EVENTS_DISK,
+            mApiKey,
+            ImmutableMap.of("limit", Integer.toString(limit), "timeout", "1"),
+            result -> {
+                List<DiskEvent> diskEvents = new ArrayList<>();
+                try {
+                    JsonArray jsonDiskEvents = new JsonParser().parse(result).getAsJsonArray();
+                    for (int i = jsonDiskEvents.size() - 1; i >= 0; i--) {
+                        JsonElement jsonDiskEvent = jsonDiskEvents.get(i);
+                        diskEvents.add(mGson.fromJson(jsonDiskEvent, DiskEvent.class));
+                    }
+                    listener.onResult(diskEvents);
+                } catch (Exception e) {
+                    Log.e(TAG, "getDiskEvents: Parsing REST API result failed. result=" + result);
                 }
-                listener.onResult(diskEvents);
-            } catch (Exception e) {
-                Log.e(TAG, "getDiskEvents: Parsing REST API result failed. result=" + result);
-            }
-        }, error -> {
-        });
+            },
+            error -> {
+            });
     }
 
     /**
@@ -1050,8 +1093,13 @@ public class RestApi {
      * <p>
      * The OnReceiveEventListeners onEvent method is called for each event.
      */
-    public final void getEvents(final long sinceId, final long limit, final OnReceiveEventListener listener) {
-        Map<String, String> params = ImmutableMap.of("since", String.valueOf(sinceId), "limit", String.valueOf(limit));
+    public final void getEvents(final long sinceId,
+                                final long limit,
+                                final OnReceiveEventListener listener) {
+        Map<String, String> params = ImmutableMap.of("since",
+            String.valueOf(sinceId),
+            "limit",
+            String.valueOf(limit));
         new GetRequest(mContext, mUrl, GetRequest.URI_EVENTS, mApiKey, params, result -> {
             JsonArray jsonEvents = new JsonParser().parse(result).getAsJsonArray();
             long lastId = 0;
@@ -1065,7 +1113,8 @@ public class RestApi {
                     }
                     listener.onEvent(event, json);
                 } catch (com.google.gson.JsonSyntaxException ex) {
-                    Log.e(TAG, "getEvents: Skipping event due to JsonSyntaxException, raw=[" + json.toString() + "]");
+                    Log.e(TAG,
+                        "getEvents: Skipping event due to JsonSyntaxException, raw=[" + json.toString() + "]");
                 }
             }
 
@@ -1079,9 +1128,12 @@ public class RestApi {
      * Returns status information about the folder with the given id from cache.
      */
     public final Map.Entry<FolderStatus, CachedFolderStatus> getFolderStatus(final String folderId) {
-        final Map.Entry<FolderStatus, CachedFolderStatus> cacheEntry = mLocalCompletion.getFolderStatus(folderId);
+        final Map.Entry<FolderStatus, CachedFolderStatus> cacheEntry =
+            mLocalCompletion.getFolderStatus(
+                folderId);
         // HACK: Empty stateChanged is used as a sentinel for an uninitialized placeholder
-        // FolderStatus (real /rest/db/status and FolderSummary responses always include a timestamp).
+        // FolderStatus (real /rest/db/status and FolderSummary responses always include a
+        // timestamp).
         // Replace with an explicit cached/absent state when refactoring the status cache.
         final var isPlaceholder = cacheEntry.getKey().stateChanged.isEmpty();
         if (!isPlaceholder) return cacheEntry;
@@ -1093,22 +1145,30 @@ public class RestApi {
         LogV("getFolderStatus: Cache miss, folderId=\"" + folderId + "\". Performing query.");
         final var dbApi = syncthingClientHolder.getDbApi();
         final var configApi = syncthingClientHolder.getConfigApi();
-        apiBridge.getFolderStatusWithConfig(folderId, dbApi, configApi, (folderStatus, folderConfig) -> {
-            String folderStatusJson = apiBridge.folderStatusToJson(folderStatus);
-            mLocalCompletion.setFolderStatus(folderId, folderConfig.getPaused(), mGson.fromJson(folderStatusJson, FolderStatus.class));
-            return Unit.INSTANCE;
-        }, error -> {
-            Log.e(TAG, "getFolderStatus", error);
-            return Unit.INSTANCE;
-        });
+        apiBridge.getFolderStatusWithConfig(folderId,
+            dbApi,
+            configApi,
+            (folderStatus, folderConfig) -> {
+                String folderStatusJson = apiBridge.folderStatusToJson(folderStatus);
+                mLocalCompletion.setFolderStatus(folderId,
+                    folderConfig.getPaused(),
+                    mGson.fromJson(folderStatusJson, FolderStatus.class));
+                return Unit.INSTANCE;
+            },
+            error -> {
+                Log.e(TAG, "getFolderStatus", error);
+                return Unit.INSTANCE;
+            });
 //        TODO: remove after moving to retrofit
-//        new GetRequest(mContext, mUrl, GetRequest.URI_DB_STATUS, mApiKey, ImmutableMap.of("folder", folderId), result -> {
+//        new GetRequest(mContext, mUrl, GetRequest.URI_DB_STATUS, mApiKey, ImmutableMap.of
+//        ("folder", folderId), result -> {
 //            final Folder folder = getFolderByID(folderId);
 //            if (folder == null) {
 //                Log.e(TAG, "getFolderStatus#GetRequest#onResult: folderId == null");
 //                return;
 //            }
-//            mLocalCompletion.setFolderStatus(folderId, folder.paused, mGson.fromJson(result, FolderStatus.class));
+//            mLocalCompletion.setFolderStatus(folderId, folder.paused, mGson.fromJson(result,
+//            FolderStatus.class));
 //        }, error -> {
 //        });
         return cacheEntry;
@@ -1116,16 +1176,19 @@ public class RestApi {
 
     private void sendBroadcastToApps(Intent intent) {
         String[] packageIdList = {
-                // "com.example.syncthingreceiver",
-                "org.decsync.cc"};
+            // "com.example.syncthingreceiver",
+            "org.decsync.cc"};
         // intent.addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES);
         for (String packageId : packageIdList) {
             intent.setPackage(packageId);
-            ((SyncthingApp) mContext.getApplicationContext()).sendBroadcast(intent, PERMISSION_RECEIVE_SYNC_STATUS);
+            ((SyncthingApp) mContext.getApplicationContext()).sendBroadcast(intent,
+                PERMISSION_RECEIVE_SYNC_STATUS);
         }
     }
 
-    public void sendBroadcastFolderSyncComplete(String deviceId, final Folder folder, final String folderState) {
+    public void sendBroadcastFolderSyncComplete(String deviceId,
+                                                final Folder folder,
+                                                final String folderState) {
         Intent intent = new Intent();
         intent.setAction(ACTION_NOTIFY_FOLDER_SYNC_COMPLETE);
         intent.putExtra("deviceId", deviceId);
@@ -1144,7 +1207,10 @@ public class RestApi {
         onTotalSyncCompletionChange();
     }
 
-    public void setLocalFolderLastItemFinished(final String folderId, final String lastItemFinishedAction, final String lastItemFinishedItem, final String lastItemFinishedTime) {
+    public void setLocalFolderLastItemFinished(final String folderId,
+                                               final String lastItemFinishedAction,
+                                               final String lastItemFinishedItem,
+                                               final String lastItemFinishedTime) {
         /**
          * lastItemFinishedAction RAW data from Syncthing
          *  update:     A file was changed or deleted
@@ -1161,10 +1227,16 @@ public class RestApi {
                 }
             }
         }
-        mLocalCompletion.setLastItemFinished(folderId, realLastItemFinishedAction, lastItemFinishedItem, lastItemFinishedTime);
+        mLocalCompletion.setLastItemFinished(folderId,
+            realLastItemFinishedAction,
+            lastItemFinishedItem,
+            lastItemFinishedTime);
     }
 
-    public void setRemoteCompletionInfo(final String deviceId, final String folderId, final Double needBytes, final Double completion) {
+    public void setRemoteCompletionInfo(final String deviceId,
+                                        final String folderId,
+                                        final Double needBytes,
+                                        final Double completion) {
         final Folder folder = getFolderByID(folderId);
         if (folder == null) {
             Log.e(TAG, "setRemoteCompletionInfo: folderId == null");
@@ -1197,7 +1269,9 @@ public class RestApi {
         boolean planGetSyncConflictFiles = false;
         boolean planOnFolderSyncCompleted = false;
 
-        final Map.Entry<FolderStatus, CachedFolderStatus> cacheEntry = mLocalCompletion.getFolderStatus(folderId);
+        final Map.Entry<FolderStatus, CachedFolderStatus> cacheEntry =
+            mLocalCompletion.getFolderStatus(
+                folderId);
         final FolderStatus folderStatus = cacheEntry.getKey();
         final boolean folderIsSyncing = folderStatus.state.contains("sync");
         if (remoteCompletionInfo.completion == 100) {
@@ -1210,7 +1284,8 @@ public class RestApi {
                  * the walk while the sequence is the one we last checked.
                  **/
                 if (folderStatus.sequence == 0 || folderStatus.sequence != cachedFolderStatus.conflictFilesCheckedSequence) {
-                    mLocalCompletion.setConflictFilesCheckedSequence(folderId, folderStatus.sequence);
+                    mLocalCompletion.setConflictFilesCheckedSequence(folderId,
+                        folderStatus.sequence);
                     planGetSyncConflictFiles = true;
                 }
 
@@ -1229,7 +1304,8 @@ public class RestApi {
 
         if (planGetSyncConflictFiles) {
             conflictFilesFinder.findAsync(folder, (conflictFiles) -> {
-                mLocalCompletion.setDiscoveredConflictFiles(folderId, conflictFiles.toArray(new String[0]));
+                mLocalCompletion.setDiscoveredConflictFiles(folderId,
+                    conflictFiles.toArray(new String[0]));
                 return Unit.INSTANCE;
             });
         }
@@ -1244,21 +1320,29 @@ public class RestApi {
         }
     }
 
-    public void onFolderSyncCompleted(final Folder folder, final String folderState, final String deviceId) {
+    public void onFolderSyncCompleted(final Folder folder,
+                                      final String folderState,
+                                      final String deviceId) {
         Log.d(TAG, "onFolderSyncCompleted: Completed folder=[" + folder.id + "]");
 
         // Run folder script set if enabled by user pref.
-        SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(mContext);
-        boolean folderRunScriptEnabled = sharedPreferences.getBoolean(Constants.DYN_PREF_OBJECT_FOLDER_RUN_SCRIPT(folder.id), false);
+        SharedPreferences sharedPreferences =
+            PreferenceManager.getDefaultSharedPreferences(mContext);
+        boolean folderRunScriptEnabled =
+            sharedPreferences.getBoolean(Constants.DYN_PREF_OBJECT_FOLDER_RUN_SCRIPT(
+                folder.id), false);
         if (folderRunScriptEnabled) {
-            Util.runScriptSet(folder.path + "/" + Constants.FILENAME_STFOLDER, new String[]{"sync_complete"});
+            Util.runScriptSet(folder.path + "/" + Constants.FILENAME_STFOLDER,
+                new String[]{"sync_complete"});
         }
 
         // Notify listening third-party apps.
         sendBroadcastFolderSyncComplete(deviceId, folder, folderState);
     }
 
-    public void setRemoteIndexUpdated(final String deviceId, final String folderId, final boolean remoteIndexUpdated) {
+    public void setRemoteIndexUpdated(final String deviceId,
+                                      final String folderId,
+                                      final boolean remoteIndexUpdated) {
         mLocalCompletion.setRemoteIndexUpdated(folderId, remoteIndexUpdated);
     }
 
@@ -1268,7 +1352,9 @@ public class RestApi {
     }
 
     public void updateLocalFolderState(final String folderId, final String newState) {
-        final Map.Entry<FolderStatus, CachedFolderStatus> cacheEntry = mLocalCompletion.getFolderStatus(folderId);
+        final Map.Entry<FolderStatus, CachedFolderStatus> cacheEntry =
+            mLocalCompletion.getFolderStatus(
+                folderId);
         cacheEntry.getKey().state = newState;
         mLocalCompletion.setFolderStatus(folderId, cacheEntry.getKey());
     }
@@ -1348,10 +1434,13 @@ public class RestApi {
                     targetFile.createNewFile();
                 }
                 fileOutputStream = new FileOutputStream(targetFile);
-                fileOutputStream.write(result.getBytes(StandardCharsets.ISO_8859_1));  // Do not use UTF-8 here because the ZIP would be corrupted.
+                fileOutputStream.write(result.getBytes(StandardCharsets.ISO_8859_1));  // Do not
+                // use UTF-8 here because the ZIP would be corrupted.
                 fileOutputStream.flush();
             } catch (IOException e) {
-                Log.w(TAG, "downloadSupportBundle: Failed to write '" + targetFile.getPath() + "' #1", e);
+                Log.w(TAG,
+                    "downloadSupportBundle: Failed to write '" + targetFile.getPath() + "' #1",
+                    e);
                 failSuccess = false;
             } finally {
                 try {
@@ -1359,7 +1448,9 @@ public class RestApi {
                         fileOutputStream.close();
                     }
                 } catch (IOException e) {
-                    Log.e(TAG, "downloadSupportBundle: Failed to write '" + targetFile.getPath() + "' #2", e);
+                    Log.e(TAG,
+                        "downloadSupportBundle: Failed to write '" + targetFile.getPath() + "' #2",
+                        e);
                     failSuccess = false;
                 }
             }
@@ -1374,7 +1465,8 @@ public class RestApi {
      * Event triggered by {@link RunConditionMonitor} routed here through {@link SyncthingService}.
      */
     public void applyCustomRunConditions(RunConditionMonitor runConditionMonitor) {
-        SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(mContext);
+        SharedPreferences sharedPreferences =
+            PreferenceManager.getDefaultSharedPreferences(mContext);
         synchronized (mConfigLock) {
             boolean configChanged = false;
 
@@ -1387,14 +1479,19 @@ public class RestApi {
             // Check if the folders are available from config.
             if (mConfig.folders != null) {
                 for (Folder folder : mConfig.folders) {
-                    // LogV("applyCustomRunConditions: Processing config of folder(" + folder.label + ")");
-                    boolean folderCustomSyncConditionsEnabled = sharedPreferences.getBoolean(Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id), false);
+                    // LogV("applyCustomRunConditions: Processing config of folder(" + folder
+                    // .label + ")");
+                    boolean folderCustomSyncConditionsEnabled = sharedPreferences.getBoolean(
+                        Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id),
+                        false);
                     if (folderCustomSyncConditionsEnabled) {
-                        boolean syncConditionsMet = runConditionMonitor.checkObjectSyncConditions(Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id);
+                        boolean syncConditionsMet = runConditionMonitor.checkObjectSyncConditions(
+                            Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id);
                         LogV("applyCustomRunConditions: f(" + folder.label + ")=" + (syncConditionsMet ? "1" : "0"));
                         if (folder.paused == syncConditionsMet) {
                             folder.paused = !syncConditionsMet;
-                            Log.d(TAG, "applyCustomRunConditions: f(" + folder.label + ")=" + (syncConditionsMet ? ">1" : ">0"));
+                            Log.d(TAG,
+                                "applyCustomRunConditions: f(" + folder.label + ")=" + (syncConditionsMet ? ">1" : ">0"));
                             configChanged = true;
                         }
                     }
@@ -1407,14 +1504,19 @@ public class RestApi {
             // Check if the devices are available from config.
             if (mConfig.devices != null) {
                 for (Device device : mConfig.devices) {
-                    // LogV("applyCustomRunConditions: Processing config of device(" + device.name + ")");
-                    boolean deviceCustomSyncConditionsEnabled = sharedPreferences.getBoolean(Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(Constants.PREF_OBJECT_PREFIX_DEVICE + device.deviceID), false);
+                    // LogV("applyCustomRunConditions: Processing config of device(" + device
+                    // .name + ")");
+                    boolean deviceCustomSyncConditionsEnabled = sharedPreferences.getBoolean(
+                        Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(Constants.PREF_OBJECT_PREFIX_DEVICE + device.deviceID),
+                        false);
                     if (deviceCustomSyncConditionsEnabled) {
-                        boolean syncConditionsMet = runConditionMonitor.checkObjectSyncConditions(Constants.PREF_OBJECT_PREFIX_DEVICE + device.deviceID);
+                        boolean syncConditionsMet = runConditionMonitor.checkObjectSyncConditions(
+                            Constants.PREF_OBJECT_PREFIX_DEVICE + device.deviceID);
                         LogV("applyCustomRunConditions: d(" + device.name + ")=" + (syncConditionsMet ? "1" : "0"));
                         if (device.paused == syncConditionsMet) {
                             device.paused = !syncConditionsMet;
-                            Log.d(TAG, "applyCustomRunConditions: d(" + device.name + ")=" + (syncConditionsMet ? ">1" : ">0"));
+                            Log.d(TAG,
+                                "applyCustomRunConditions: d(" + device.name + ")=" + (syncConditionsMet ? ">1" : ">0"));
                             configChanged = true;
                         }
                     }
@@ -1455,8 +1557,11 @@ public class RestApi {
         if ((onlineDeviceCount == mLastOnlineDeviceCount) && (totalSyncCompletion == mLastTotalSyncCompletion)) {
             return;
         }
-        mNotificationHandler.updatePersistentNotification((SyncthingService) mContext, false,                                              // Do not persist previous notification text.
-                onlineDeviceCount, totalSyncCompletion);
+        mNotificationHandler.updatePersistentNotification((SyncthingService) mContext,
+            false,                                              // Do not persist previous
+            // notification text.
+            onlineDeviceCount,
+            totalSyncCompletion);
         mLastOnlineDeviceCount = onlineDeviceCount;
         mLastTotalSyncCompletion = totalSyncCompletion;
     }
