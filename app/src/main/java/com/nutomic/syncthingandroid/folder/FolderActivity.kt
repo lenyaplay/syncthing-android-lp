@@ -131,8 +131,8 @@ class FolderActivity : SyncthingActivity() {
                 onVersioningClick = ::showVersioningDialog,
                 onDirectoryClick = ::onPathViewClick,
                 onAdvancedDirectoryClick = ::onSelectAdvancedDirectoryClick,
-                onSaveClick = { viewModel.save(api) },
-                onDeleteConfirmed = { viewModel.onDeleteConfirmed(api) },
+                onSaveClick = viewModel::save,
+                onDeleteConfirmed = viewModel::onDeleteConfirmed,
             )
         }
     }

@@ -15,19 +15,14 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.nutomic.syncthingandroid.R
+import com.nutomic.syncthingandroid.activities.ShareActivity
 import com.nutomic.syncthingandroid.http.retrofit.DeviceRepository
 import com.nutomic.syncthingandroid.http.retrofit.FolderRepository
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto
-import com.nutomic.syncthingandroid.http.retrofit.data.mapper.toLegacyFolder
 import com.nutomic.syncthingandroid.model.Folder
 import com.nutomic.syncthingandroid.service.Constants
-import com.nutomic.syncthingandroid.service.RestApi
-import com.nutomic.syncthingandroid.util.ConfigRouter
 import com.nutomic.syncthingandroid.util.FileUtils
 import com.nutomic.syncthingandroid.util.Util
-import java.io.File
-import java.io.FileWriter
-import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +40,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileWriter
+import kotlin.random.Random
 
 private const val FOLDER_ID_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789"
 
@@ -61,7 +59,6 @@ private const val TAG = "FolderViewModel"
 class FolderViewModel(
     private val savedStateHandle: SavedStateHandle,
     private val sharedPreferences: SharedPreferences,
-    private val configRouter: ConfigRouter,
     private val fromTreeUri: (treeUri: Uri) -> DocumentFile?,
     private val safCreateFile:
         (parentFolder: DocumentFile, fileNameAndExtension: String, content: String) -> Unit,
@@ -366,18 +363,58 @@ class FolderViewModel(
         }
     }
 
-    private fun deleteFolder(restApi: RestApi?) {
-        if (_vmState.value.isLoading || _vmState.value.isSaving) return
+    private fun deleteFolder() {
+        if (_vmState.value.isLoading || _vmState.value.isSaving || saveJob?.isActive == true) return
         val folderId = _vmState.value.initialDraft?.id?.takeIf { it.isNotBlank() } ?: return
+        setSavingState(true)
 
-        configRouter.removeFolder(restApi, folderId)
-        if (folderId == Constants.syncthingCameraFolderId) {
-            // Remove consent to "Syncthing Camera" feature.
-            sharedPreferences.edit {
+        saveJob = viewModelScope.launch {
+            var didFinish = false
+            try {
+                val deleteResult = folderRepository.deleteFolder(folderId)
+                if (deleteResult.isFailure) {
+                    Log.e(
+                        TAG,
+                        "Failed to delete folder (folderId='$folderId')",
+                        deleteResult.exceptionOrNull(),
+                    )
+                    // TODO: Change the general error to a more specific one
+                    emitEffect(FolderUiEffect.ShowToast(R.string.generic_error))
+                    return@launch
+                }
+                clearFolderPrefs(folderId)
+                emitEffect(FolderUiEffect.Finish())
+                didFinish = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to delete folder (folderId='$folderId')", e)
+                emitEffect(FolderUiEffect.ShowToast(R.string.generic_error))
+            } finally {
+                if (!didFinish) {
+                    setSavingState(false)
+                }
+            }
+        }
+    }
+
+    private fun clearFolderPrefs(folderId: String) {
+        val objectPrefixAndId = Constants.PREF_OBJECT_PREFIX_FOLDER + folderId
+        sharedPreferences.edit {
+            remove(ShareActivity.PREF_FOLDER_SAVED_SUBDIRECTORY + folderId)
+            remove(Constants.DYN_PREF_OBJECT_FOLDER_RUN_SCRIPT(folderId))
+            remove(Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(objectPrefixAndId))
+            remove(Constants.DYN_PREF_OBJECT_SYNC_ON_WIFI(objectPrefixAndId))
+            remove(Constants.DYN_PREF_OBJECT_USE_WIFI_SSID_WHITELIST(objectPrefixAndId))
+            remove(Constants.DYN_PREF_OBJECT_SELECTED_WHITELIST_SSID(objectPrefixAndId))
+            remove(Constants.DYN_PREF_OBJECT_SYNC_ON_METERED_WIFI(objectPrefixAndId))
+            remove(Constants.DYN_PREF_OBJECT_SYNC_ON_MOBILE_DATA(objectPrefixAndId))
+            remove(Constants.DYN_PREF_OBJECT_SYNC_ON_POWER_SOURCE(objectPrefixAndId))
+            if (folderId == Constants.syncthingCameraFolderId) {
+                // Remove consent to "Syncthing Camera" feature.
                 putBoolean(Constants.PREF_ENABLE_SYNCTHING_CAMERA, false)
             }
         }
-        emitEffect(FolderUiEffect.Finish())
     }
 
     fun onFolderTypeClicked() {
@@ -428,9 +465,9 @@ class FolderViewModel(
         _vmState.update { it.copy(activeDialog = FolderDialog.DELETE) }
     }
 
-    fun onDeleteConfirmed(restApi: RestApi?) {
+    fun onDeleteConfirmed() {
         _vmState.update { it.copy(activeDialog = null) }
-        deleteFolder(restApi)
+        deleteFolder()
     }
 
     fun onDiscardConfirmed() {
@@ -460,7 +497,7 @@ class FolderViewModel(
         _effects.trySend(effect)
     }
 
-    fun save(restApi: RestApi?) {
+    fun save() {
         if (_vmState.value.isLoading || _vmState.value.isSaving || saveJob?.isActive == true) return
         setSavingState(true)
 
@@ -484,9 +521,14 @@ class FolderViewModel(
                 }
 
                 if (_vmState.value.isCreateMode) {
-                    val folderToAdd = draft.toCreateFolderConfigDto().toLegacyFolder()
                     preCreateFolderStruct(draft.folderUri?.toUri(), draft.path)
-                    addFolderSuspend(restApi, folderToAdd)
+                    val addResult = folderRepository.addFolder(draft.toCreateFolderConfigDto())
+                    if (addResult.isFailure) {
+                        Log.e(TAG, "Failed to add folder (folderId='${draft.id}')", addResult.exceptionOrNull())
+                        // TODO: Change the general error to a more specific one
+                        emitEffect(FolderUiEffect.ShowToast(R.string.generic_error))
+                        return@launch
+                    }
                     saveRunScriptPref(draft)
 
                     emitEffect(FolderUiEffect.SendSyncTrigger)
@@ -507,8 +549,16 @@ class FolderViewModel(
                 val hasIgnoreListChanges =
                     _vmState.value.initialDraft?.ignoreListText != draft.ignoreListText
 
-                withContext(Dispatchers.IO) {
-                    configRouter.updateFolder(restApi, updatedDto.toLegacyFolder())
+                val updateResult = folderRepository.updateFolder(updatedDto)
+                if (updateResult.isFailure) {
+                    Log.e(
+                        TAG,
+                        "Failed to update folder (folderId='${draft.id}')",
+                        updateResult.exceptionOrNull(),
+                    )
+                    // TODO: Change the general error to a more specific one
+                    emitEffect(FolderUiEffect.ShowToast(R.string.generic_error))
+                    return@launch
                 }
                 saveEditPrefs(draft)
 
@@ -532,7 +582,8 @@ class FolderViewModel(
                         ignoreResult.exceptionOrNull(),
                     )
                     commitSavedFolderConfig(updatedDto, draft)
-                    // TODO: Change the general error to a more specific one (e.g. folder_ignore_list_save_failed)
+                    // TODO: Change the general error to a more specific one (e.g.
+                    // folder_ignore_list_save_failed)
                     emitEffect(FolderUiEffect.ShowToast(R.string.generic_error))
                     return@launch
                 }
@@ -579,7 +630,6 @@ class FolderViewModel(
             )
         }
     }
-
 
     /**
      * Moves [submittedDraft] into [FolderVmState.initialDraft] while keeping the previous
@@ -675,15 +725,6 @@ class FolderViewModel(
         }
     }
 
-    private suspend fun addFolderSuspend(
-        restApi: RestApi?,
-        folder: Folder,
-        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    ) =
-        withContext(ioDispatcher) {
-            configRouter.addFolder(restApi, folder)
-        }
-
     fun reloadDevices() {
         viewModelScope.launch {
             initJob?.join()
@@ -711,7 +752,6 @@ class FolderViewModel(
                 FolderViewModel(
                     savedStateHandle = createSavedStateHandle(),
                     sharedPreferences = sharedPreferences,
-                    configRouter = ConfigRouter(app),
                     fromTreeUri = { treeUri -> DocumentFile.fromTreeUri(app, treeUri) },
                     safCreateFile = { parent, name, content ->
                         FileUtils.safCreateFile(app, parent, name, content)

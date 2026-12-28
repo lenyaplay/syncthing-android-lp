@@ -54,19 +54,6 @@ public class ConfigRouter {
         return sharedFolders;
     }
 
-    public void addFolder(RestApi restApi, Folder folder) {
-        if (restApi == null || !restApi.isConfigLoaded()) {
-            // Syncthing is not running or REST API is not (yet) available.
-            configXml.loadConfig();
-            configXml.addFolder(folder);
-            configXml.saveChanges();
-            return;
-        }
-
-        // Syncthing is running and REST API is available.
-        restApi.addFolder(folder);       // This will send the config afterwards.
-    }
-
     public void ignoreFolder(RestApi restApi,
                              final String deviceId,
                              final String folderId,
@@ -97,19 +84,6 @@ public class ConfigRouter {
 
         // Syncthing is running and REST API is available.
         restApi.updateFolder(folder);       // This will send the config afterwards.
-    }
-
-    public void removeFolder(RestApi restApi, final String folderId) {
-        if (restApi == null || !restApi.isConfigLoaded()) {
-            // Syncthing is not running or REST API is not (yet) available.
-            configXml.loadConfig();
-            configXml.removeFolder(folderId);
-            configXml.saveChanges();
-            return;
-        }
-
-        // Syncthing is running and REST API is available.
-        restApi.removeFolder(folderId);       // This will send the config afterwards.
     }
 
     public List<Device> getDevices(RestApi restApi, Boolean includeLocal) {

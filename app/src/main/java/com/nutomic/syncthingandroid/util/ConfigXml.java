@@ -803,15 +803,16 @@ public class ConfigXml {
 
                 // Update devices that share this folder.
                 // Pass 1: Remove all devices below that folder in XML except the local device.
+                boolean hasLocalDeviceInXml = false;
                 NodeList nodeDevices = r.getElementsByTagName("device");
                 for (int j = nodeDevices.getLength() - 1; j >= 0; j--) {
                     Element elementDevice = (Element) nodeDevices.item(j);
-                    if (!getAttributeOrDefault(elementDevice, "id", "").equals(localDeviceID)) {
+                    String existingDeviceId = getAttributeOrDefault(elementDevice, "id", "");
+                    if (existingDeviceId.equals(localDeviceID)) {
+                        hasLocalDeviceInXml = true;
+                    } else {
                         Log.d(TAG,
-                            "updateFolder: nodeDevices: Removing deviceID=" + getAttributeOrDefault(
-                                elementDevice,
-                                "id",
-                                ""));
+                            "updateFolder: nodeDevices: Removing deviceID=" + existingDeviceId);
                         removeChildElementFromTextNode(r, elementDevice);
                     }
                 }
@@ -819,6 +820,12 @@ public class ConfigXml {
                 // Pass 2: Add devices below that folder from the POJO model.
                 final List<SharedWithDevice> devices = folder.getSharedWithDevices();
                 for (SharedWithDevice device : devices) {
+                    if (TextUtils.isEmpty(device.deviceID)) {
+                        continue;
+                    }
+                    if (hasLocalDeviceInXml && device.deviceID.equals(localDeviceID)) {
+                        continue;
+                    }
                     Log.d(TAG, "updateFolder: nodeDevices: Adding deviceID=" + device.deviceID);
                     Node nodeDevice = mConfig.createElement("device");
                     r.appendChild(nodeDevice);

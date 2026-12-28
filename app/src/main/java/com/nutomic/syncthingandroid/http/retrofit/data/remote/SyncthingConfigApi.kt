@@ -4,7 +4,6 @@ import com.nutomic.syncthingandroid.http.retrofit.data.dto.CreateFolderConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto
 import kotlinx.serialization.json.JsonObject
-import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
@@ -19,8 +18,7 @@ interface SyncthingConfigApi {
     @GET("rest/config/folders/{id}")
     suspend fun getFolder(@Path("id") folderId: String): FolderConfigDto
 
-    @POST("rest/config/folders")
-    suspend fun addFolder(@Body folder: CreateFolderConfigDto): Response<Unit>
+    @POST("rest/config/folders") suspend fun addFolder(@Body folder: CreateFolderConfigDto)
 
     /** Apply partial updates to the folder configuration. */
     @PATCH("rest/config/folders/{id}")
