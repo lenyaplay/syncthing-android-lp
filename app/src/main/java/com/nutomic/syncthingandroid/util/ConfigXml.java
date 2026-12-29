@@ -3,12 +3,13 @@ package com.nutomic.syncthingandroid.util;
 import android.content.Context;
 import android.os.Build;
 import android.os.Environment;
-
-import androidx.preference.PreferenceManager;
-
 import android.text.TextUtils;
 import android.util.Log;
 
+import androidx.preference.PreferenceManager;
+
+import com.nutomic.syncthingandroid.R;
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchDeviceConfigDto;
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchGuiConfigDto;
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchOptionsConfigDto;
 import com.nutomic.syncthingandroid.model.Device;
@@ -17,19 +18,26 @@ import com.nutomic.syncthingandroid.model.Gui;
 import com.nutomic.syncthingandroid.model.IgnoredFolder;
 import com.nutomic.syncthingandroid.model.Options;
 import com.nutomic.syncthingandroid.model.SharedWithDevice;
-import com.nutomic.syncthingandroid.R;
 import com.nutomic.syncthingandroid.service.AppPrefs;
 import com.nutomic.syncthingandroid.service.Constants;
 import com.nutomic.syncthingandroid.service.SyncthingRunnable;
 import com.nutomic.syncthingandroid.util.FileUtils.ExternalStorageDirType;
 
+import org.mindrot.jbcrypt.BCrypt;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.Node;
+import org.w3c.dom.NodeList;
+import org.xml.sax.InputSource;
+import org.xml.sax.SAXException;
+
 import java.io.ByteArrayOutputStream;
-import java.io.InputStreamReader;
-import java.io.IOException;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.UnsupportedEncodingException;
 import java.net.MalformedURLException;
@@ -50,14 +58,6 @@ import javax.xml.transform.TransformerException;
 import javax.xml.transform.TransformerFactory;
 import javax.xml.transform.dom.DOMSource;
 import javax.xml.transform.stream.StreamResult;
-
-import org.mindrot.jbcrypt.BCrypt;
-import org.w3c.dom.Document;
-import org.w3c.dom.Element;
-import org.w3c.dom.Node;
-import org.w3c.dom.NodeList;
-import org.xml.sax.SAXException;
-import org.xml.sax.InputSource;
 
 /**
  * Provides direct access to the config.xml file in the file system.
@@ -1476,6 +1476,31 @@ public class ConfigXml {
             changed = setConfigElement(elementGui, "theme", patch.getTheme()) || changed;
         }
         return changed;
+    }
+
+    public boolean patchDevice(final String deviceId, final PatchDeviceConfigDto patch) {
+        NodeList childNodes = mConfig.getDocumentElement().getChildNodes();
+        for (int i = 0; i < childNodes.getLength(); i++) {
+            Node node = childNodes.item(i);
+            if (!node.getNodeName().equals("device")) {
+                continue;
+            }
+            Element elementDevice = (Element) node;
+            if (!deviceId.equals(getAttributeOrDefault(elementDevice, "id", ""))) {
+                continue;
+            }
+
+            boolean changed = false;
+            if (patch.getName() != null) {
+                String currentName = getAttributeOrDefault(elementDevice, "name", "");
+                if (!patch.getName().equals(currentName)) {
+                    elementDevice.setAttribute("name", patch.getName());
+                    changed = true;
+                }
+            }
+            return changed;
+        }
+        throw new IllegalStateException("Device not found in config.xml: " + deviceId);
     }
 
     public void setDevicePause(String deviceId, Boolean paused) {

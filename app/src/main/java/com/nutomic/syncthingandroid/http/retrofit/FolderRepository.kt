@@ -9,15 +9,13 @@ import com.nutomic.syncthingandroid.http.retrofit.data.mapper.toLegacyFolder
 import com.nutomic.syncthingandroid.service.Constants
 import com.nutomic.syncthingandroid.util.ConfigXml
 import com.nutomic.syncthingandroid.util.FileUtils
-import java.io.File
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.File
+import javax.inject.Inject
+import javax.inject.Singleton
 
 @Singleton
 class FolderRepository(
@@ -28,13 +26,13 @@ class FolderRepository(
     private val writeLocalDeleteFolder: (String) -> Unit,
     private val tildeAbsolutePath: String,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val configXmlLock: ConfigXmlLock = ConfigXmlLock(),
 ) {
-    private val xmlWriteMutex = Mutex()
-
     @Inject
     constructor(
         clientHolder: SyncthingClientHolder,
         context: Context,
+        configXmlLock: ConfigXmlLock,
     ) : this(
         clientHolder = clientHolder,
         readLocalFolders = {
@@ -68,6 +66,7 @@ class FolderRepository(
         },
         tildeAbsolutePath = FileUtils.getSyncthingTildeAbsolutePath(),
         ioDispatcher = Dispatchers.IO,
+        configXmlLock = configXmlLock,
     )
 
     /**
@@ -123,19 +122,18 @@ class FolderRepository(
         )
     }
 
-    private suspend fun mutateConfigXml(action: () -> Unit): Result<Unit> =
+    private suspend fun mutateConfigXml(action: () -> Unit): Result<Unit> = configXmlLock.withLock {
         withContext(ioDispatcher) {
-            xmlWriteMutex.withLock {
-                try {
-                    action()
-                    Result.success(Unit)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Result.failure(e)
-                }
+            try {
+                action()
+                Result.success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
             }
         }
+    }
 
     /**
      * Removes a folder via Syncthing REST API (`DELETE /rest/config/folders/{id}`) when available,

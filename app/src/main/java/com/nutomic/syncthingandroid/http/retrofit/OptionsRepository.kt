@@ -6,6 +6,10 @@ import com.nutomic.syncthingandroid.http.retrofit.data.dto.OptionsConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchOptionsConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.mapper.toOptionsConfigDto
 import com.nutomic.syncthingandroid.util.ConfigXml
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import javax.inject.Inject
+import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -19,10 +23,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
-import javax.inject.Inject
-import javax.inject.Singleton
 
 @Singleton
 class OptionsRepository(
@@ -31,10 +31,10 @@ class OptionsRepository(
     private val writeLocalOptions: (PatchOptionsConfigDto) -> Unit,
     private val appScope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val configXmlLock: ConfigXmlLock = ConfigXmlLock(),
 ) {
     private val _options = MutableStateFlow<OptionsConfigDto?>(null)
     val options: StateFlow<OptionsConfigDto?> = _options.asStateFlow()
-
     private val _urVersionMax = MutableStateFlow<Int?>(null)
     val urVersionMax: StateFlow<Int?> = _urVersionMax.asStateFlow()
     private val writeMutex = Mutex()
@@ -46,6 +46,7 @@ class OptionsRepository(
         clientHolder: SyncthingClientHolder,
         context: Context,
         @ApplicationScope appScope: CoroutineScope,
+        configXmlLock: ConfigXmlLock,
     ) : this(
         clientHolder = clientHolder,
         readLocalOptions = {
@@ -62,6 +63,7 @@ class OptionsRepository(
         },
         appScope = appScope,
         ioDispatcher = Dispatchers.IO,
+        configXmlLock = configXmlLock,
     )
 
     init {
@@ -188,9 +190,6 @@ class OptionsRepository(
         }
     }
 
-    private fun resolveUrVersionMax(options: OptionsConfigDto, maxVer: Int?): Int =
-        maxVer ?: options.urSeen.takeIf { it > 0 } ?: OptionsConfigDto.DEFAULT_UR_VERSION_MAX
-
     private suspend fun readOptionsFromXml(): Result<OptionsConfigDto> =
         withContext(ioDispatcher) {
             try {
@@ -202,7 +201,7 @@ class OptionsRepository(
             }
         }
 
-    private suspend fun mutateConfigXml(action: () -> Unit): Result<Unit> =
+    private suspend fun mutateConfigXml(action: () -> Unit): Result<Unit> = configXmlLock.withLock {
         withContext(ioDispatcher) {
             try {
                 action()
@@ -213,6 +212,7 @@ class OptionsRepository(
                 Result.failure(e)
             }
         }
+    }
 
     fun refreshAsync() {
         appScope.launch { reloadOptions() }

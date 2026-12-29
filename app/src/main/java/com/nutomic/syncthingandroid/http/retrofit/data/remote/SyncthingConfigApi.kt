@@ -5,6 +5,7 @@ import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.GuiConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.OptionsConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchDeviceConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchGuiConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchOptionsConfigDto
 import kotlinx.serialization.json.JsonObject
@@ -70,5 +71,11 @@ interface SyncthingConfigApi {
     @PATCH("rest/config/gui")
     suspend fun patchGui(
         @Body changes: PatchGuiConfigDto,
+    )
+
+    @PATCH("rest/config/devices/{id}")
+    suspend fun patchDevice(
+        @Path("id") deviceId: String,
+        @Body changes: PatchDeviceConfigDto,
     )
 }

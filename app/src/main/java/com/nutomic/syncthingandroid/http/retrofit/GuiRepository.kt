@@ -42,6 +42,7 @@ class GuiRepository(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val hashPassword: (String) -> String = { BCrypt.hashpw(it, BCrypt.gensalt(4)) },
+    private val configXmlLock: ConfigXmlLock = ConfigXmlLock(),
 ) {
     private val _gui = MutableStateFlow<GuiConfigDto?>(null)
     val gui: StateFlow<GuiConfigDto?> = _gui.asStateFlow()
@@ -63,6 +64,7 @@ class GuiRepository(
         context: Context,
         sharedPreferences: SharedPreferences,
         @ApplicationScope appScope: CoroutineScope,
+        configXmlLock: ConfigXmlLock,
     ) : this(
         clientHolder = clientHolder,
         readLocalGui = {
@@ -93,6 +95,7 @@ class GuiRepository(
         appScope = appScope,
         ioDispatcher = Dispatchers.IO,
         defaultDispatcher = Dispatchers.Default,
+        configXmlLock = configXmlLock,
     )
 
     init {
@@ -175,6 +178,13 @@ class GuiRepository(
             }
             .await()
 
+    /**
+     * Updates the Web GUI password.
+     *
+     * Intentionally does not skip writes when [plainPassword] equals [webGuiPassword]:
+     * [webGuiPassword] is only a local SharedPreferences cache and may be stale if the password was
+     * changed directly in the Syncthing Web UI.
+     */
     suspend fun setPassword(plainPassword: String): Result<Unit> =
         appScope
             .async {
@@ -244,7 +254,7 @@ class GuiRepository(
             }
         }
 
-    private suspend fun mutateConfigXml(action: () -> Unit): Result<Unit> =
+    private suspend fun mutateConfigXml(action: () -> Unit): Result<Unit> = configXmlLock.withLock {
         withContext(ioDispatcher) {
             try {
                 action()
@@ -255,6 +265,7 @@ class GuiRepository(
                 Result.failure(e)
             }
         }
+    }
 
     fun refreshAsync() {
         appScope.launch { reloadGui() }

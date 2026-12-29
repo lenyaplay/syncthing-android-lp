@@ -7,27 +7,21 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.google.common.base.Splitter
+import com.nutomic.syncthingandroid.http.retrofit.DeviceRepository
 import com.nutomic.syncthingandroid.http.retrofit.GuiRepository
 import com.nutomic.syncthingandroid.http.retrofit.OptionsRepository
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.GuiConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.OptionsConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchGuiConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchOptionsConfigDto
-import com.nutomic.syncthingandroid.service.RestApi
-import com.nutomic.syncthingandroid.settings.Keys
-import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import me.zhanghai.compose.preference.MapPreferences
-import me.zhanghai.compose.preference.Preferences
 import retrofit2.HttpException
 
 private const val TAG = "SettingsSyncthingOptionsVM"
@@ -41,18 +35,16 @@ sealed interface SettingsSyncthingOptionsEffect {
     data class ShowInvalidPort(val min: Int, val max: Int) : SettingsSyncthingOptionsEffect
 }
 
-@OptIn(FlowPreview::class)
 class SettingsSyncthingOptionsViewModel(
     private val optionsRepository: OptionsRepository,
     private val guiRepository: GuiRepository,
+    private val deviceRepository: DeviceRepository,
 ) : ViewModel() {
-    val apiPrefFlow: MutableStateFlow<Preferences> = MutableStateFlow(MapPreferences())
     val options: StateFlow<OptionsConfigDto?> = optionsRepository.options
     val gui: StateFlow<GuiConfigDto?> = guiRepository.gui
+    val localDevice: StateFlow<DeviceConfigDto?> = deviceRepository.localDevice
     val webGuiPassword: StateFlow<String> = guiRepository.webGuiPassword
     val urVersionMax: StateFlow<Int?> = optionsRepository.urVersionMax
-    private var currentRestApi: RestApi? = null
-    private var lastSyncedPrefs: Preferences = MapPreferences()
     private val _effects = Channel<SettingsSyncthingOptionsEffect>(Channel.BUFFERED)
     val effects: Flow<SettingsSyncthingOptionsEffect> = _effects.receiveAsFlow()
 
@@ -64,12 +56,7 @@ class SettingsSyncthingOptionsViewModel(
             guiRepository.reloadGui()
         }
         viewModelScope.launch {
-            apiPrefFlow.debounce(0.5.seconds).collect { prefs ->
-                if (prefs == lastSyncedPrefs) return@collect
-                val api = currentRestApi ?: return@collect
-                lastSyncedPrefs = prefs
-                api.preferences = prefs
-            }
+            deviceRepository.reloadLocalDevice()
         }
     }
 
@@ -142,6 +129,11 @@ class SettingsSyncthingOptionsViewModel(
         runPatch { optionsRepository.setUsageReporting(accepted) }
     }
 
+    fun onDeviceNameChanged(name: String) {
+        if (name == localDevice.value?.name) return
+        runPatch { deviceRepository.setLocalDeviceName(name) }
+    }
+
     private fun patchOptions(patch: PatchOptionsConfigDto) {
         runPatch { optionsRepository.patchOptions(patch) }
     }
@@ -186,39 +178,19 @@ class SettingsSyncthingOptionsViewModel(
         _effects.send(SettingsSyncthingOptionsEffect.ShowError(details))
     }
 
-    fun onRestApiChanged(api: RestApi?) {
-        if (api === currentRestApi) return
-        currentRestApi = api
-        if (api != null) {
-            val loaded = api.preferences
-            lastSyncedPrefs = loaded
-            apiPrefFlow.value = loaded
-        }
-    }
-
     companion object {
         fun factory(
             optionsRepository: OptionsRepository,
             guiRepository: GuiRepository,
+            deviceRepository: DeviceRepository,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 SettingsSyncthingOptionsViewModel(
                     optionsRepository = optionsRepository,
                     guiRepository = guiRepository,
+                    deviceRepository = deviceRepository,
                 )
             }
         }
     }
 }
-
-private var RestApi.preferences: Preferences
-    get() {
-        if (!this.isConfigLoaded) return MapPreferences()
-        return MapPreferences(mapOf(Keys.DEVICE_NAME to this.localDevice.name))
-    }
-    set(value) {
-        val localDevice = this.localDevice
-        val deviceName = value.asMap()[Keys.DEVICE_NAME] as String? ?: localDevice.name
-        localDevice.name = deviceName
-        this.updateDevice(localDevice)
-    }

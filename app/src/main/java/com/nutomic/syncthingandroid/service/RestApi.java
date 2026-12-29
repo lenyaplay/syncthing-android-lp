@@ -1,5 +1,8 @@
 package com.nutomic.syncthingandroid.service;
 
+import static com.nutomic.syncthingandroid.service.Constants.ENABLE_TEST_DATA;
+import static com.nutomic.syncthingandroid.util.Util.getLocalZonedDateTime;
+
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -12,7 +15,6 @@ import androidx.annotation.Nullable;
 import androidx.preference.PreferenceManager;
 
 import com.annimon.stream.Stream;
-import com.google.common.base.Objects;
 import com.google.common.base.Optional;
 import com.google.common.collect.ImmutableMap;
 import com.google.common.reflect.TypeToken;
@@ -69,14 +71,12 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import javax.inject.Inject;
-
-import static com.nutomic.syncthingandroid.service.Constants.ENABLE_TEST_DATA;
-import static com.nutomic.syncthingandroid.util.Util.getLocalZonedDateTime;
 
 import kotlin.Unit;
 
@@ -417,7 +417,7 @@ public class RestApi {
             if (folder.paused) continue;
             final List<SharedWithDevice> sharedWithDevices = folder.getSharedWithDevices();
             for (SharedWithDevice device : sharedWithDevices) {
-                if(device.deviceID.equals(mLocalDeviceId)) continue;
+                if (Objects.equals(device.deviceID, mLocalDeviceId)) continue;
                 new GetRequest(mContext,
                     mUrl,
                     GetRequest.URI_DB_COMPLETION,
@@ -733,7 +733,7 @@ public class RestApi {
         Iterator<Device> it = devices.iterator();
         while (it.hasNext()) {
             Device device = it.next();
-            boolean isLocalDevice = Objects.equal(mLocalDeviceId, device.deviceID);
+            boolean isLocalDevice = Objects.equals(mLocalDeviceId, device.deviceID);
             if (!includeLocal && isLocalDevice) {
                 it.remove();
                 break;
@@ -799,13 +799,6 @@ public class RestApi {
     public Gui getGui() {
         synchronized (mConfigLock) {
             return deepCopy(mConfig.gui, Gui.class);
-        }
-    }
-
-    public void editSettings(Gui newGui, Options newOptions) {
-        synchronized (mConfigLock) {
-            mConfig.gui = newGui;
-            mConfig.options = newOptions;
         }
     }
 
@@ -1365,15 +1358,6 @@ public class RestApi {
 
     public URL getUrl() {
         return mUrl;
-    }
-
-    public Boolean isUsageReportingAccepted() {
-        Options options = getOptions();
-        if (options == null) {
-            Log.e(TAG, "isUsageReportingAccepted called while options == null");
-            return false;
-        }
-        return options.isUsageReportingAccepted(mUrVersionMax);
     }
 
     public Boolean isUsageReportingDecided() {

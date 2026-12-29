@@ -42,7 +42,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.zhanghai.compose.preference.Preference
 import me.zhanghai.compose.preference.PreferenceCategory
-import me.zhanghai.compose.preference.ProvidePreferenceFlow
 import me.zhanghai.compose.preference.SwitchPreference
 import me.zhanghai.compose.preference.TextFieldPreference
 import me.zhanghai.compose.preference.rememberPreferenceState
@@ -56,10 +55,6 @@ fun EntryProviderScope<SettingsRoute>.settingsSyncthingOptionsEntry(
         val vm = remember { settingsSyncthingOptionsViewModel() }
         SettingsSyncthingOptionsScreen(vm = vm)
     }
-}
-
-internal object Keys {
-    const val DEVICE_NAME = "device_name"
 }
 
 @Composable
@@ -81,6 +76,10 @@ fun SettingsSyncthingOptionsScreen(
             }
         }
 
+    val loadedLocalDevice by vm.localDevice.collectAsStateWithLifecycle()
+    val isLocalDeviceLoaded = loadedLocalDevice != null
+    val deviceName = loadedLocalDevice?.name.orEmpty()
+
     val loadedOptions by vm.options.collectAsStateWithLifecycle()
     val isLoaded = loadedOptions != null
     val options = loadedOptions ?: OptionsConfigDto()
@@ -91,11 +90,8 @@ fun SettingsSyncthingOptionsScreen(
     val loadedGui by vm.gui.collectAsStateWithLifecycle()
     val isGuiLoaded = loadedGui != null
     val gui = loadedGui ?: GuiConfigDto()
+    val apiKey = gui.apiKey
     val webGuiPassword by vm.webGuiPassword.collectAsStateWithLifecycle()
-
-    LaunchedEffect(stService?.api, isStServiceActive) {
-        vm.onRestApiChanged(if (isStServiceActive) stService?.api else null)
-    }
 
     val resources = LocalResources.current
     LaunchedEffect(vm) {
@@ -119,227 +115,223 @@ fun SettingsSyncthingOptionsScreen(
         }
     }
 
-    ProvidePreferenceFlow(vm.apiPrefFlow) {
-        val deviceName = rememberPreferenceState(Keys.DEVICE_NAME, "")
-        val apiKey = gui.apiKey
-
-        SettingsScaffold(
-            title = stringResource(R.string.category_syncthing_options),
-            description = stringResource(R.string.category_syncthing_options_summary),
-        ) {
-            item {
-                PreferenceCategory(
-                    title = { Text(stringResource(R.string.category_general)) },
-                )
-            }
-            item {
-                TextFieldPreference(
-                    title = { Text(stringResource(R.string.device_name)) },
-                    summary = { Text(deviceName.value) },
-                    state = deviceName,
-                    textToValue = { it },
-                    enabled = isStServiceActive,
-                )
-            }
-            item {
-                val apiKeyTitle = stringResource(R.string.syncthing_api_key)
-                Preference(
-                    title = { Text(apiKeyTitle) },
-                    summary = { Text(apiKey) },
-                    modifier =
-                        Modifier.semantics(true) {
-                            isSensitiveData = true
-                            password()
-                        },
-                    onClick = {
-                        val clipData = ClipData.newPlainText(apiKeyTitle, apiKey).toClipEntry()
-                        scope.launch {
-                            clipboard.setClipEntry(clipData)
-                            // Android 13+ shows a system confirmation automatically
-                            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                                Toast.makeText(
-                                        context,
-                                        R.string.api_key_copied_to_clipboard,
-                                        Toast.LENGTH_LONG,
-                                    )
-                                    .show()
-                            }
-                        }
+    SettingsScaffold(
+        title = stringResource(R.string.category_syncthing_options),
+        description = stringResource(R.string.category_syncthing_options_summary),
+    ) {
+        item {
+            PreferenceCategory(
+                title = { Text(stringResource(R.string.category_general)) },
+            )
+        }
+        item {
+            TextFieldPreference(
+                title = { Text(stringResource(R.string.device_name)) },
+                summary = { Text(deviceName) },
+                value = deviceName,
+                onValueChange = vm::onDeviceNameChanged,
+                textToValue = { it },
+                enabled = isLocalDeviceLoaded,
+            )
+        }
+        item {
+            val apiKeyTitle = stringResource(R.string.syncthing_api_key)
+            Preference(
+                title = { Text(apiKeyTitle) },
+                summary = { Text(apiKey) },
+                modifier =
+                    Modifier.semantics(true) {
+                        isSensitiveData = true
+                        password()
                     },
-                    enabled = isGuiLoaded,
-                )
-            }
-            item {
-                SwitchPreference(
-                    title = { Text(stringResource(R.string.usage_reporting)) },
-                    value = isUsageReportingAccepted,
-                    onValueChange = vm::onUsageReportingChanged,
-                    enabled = isLoaded,
-                )
-            }
+                onClick = {
+                    val clipData = ClipData.newPlainText(apiKeyTitle, apiKey).toClipEntry()
+                    scope.launch {
+                        clipboard.setClipEntry(clipData)
+                        // Android 13+ shows a system confirmation automatically
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                            Toast.makeText(
+                                    context,
+                                    R.string.api_key_copied_to_clipboard,
+                                    Toast.LENGTH_LONG,
+                                )
+                                .show()
+                        }
+                    }
+                },
+                enabled = isGuiLoaded,
+            )
+        }
+        item {
+            SwitchPreference(
+                title = { Text(stringResource(R.string.usage_reporting)) },
+                value = isUsageReportingAccepted,
+                onValueChange = vm::onUsageReportingChanged,
+                enabled = isLoaded,
+            )
+        }
 
-            item {
-                PreferenceCategory(
-                    title = { Text(stringResource(R.string.category_connections)) },
-                )
-            }
-            item {
-                TextFieldPreference(
-                    title = { Text(stringResource(R.string.listen_address)) },
-                    summary = { Text(options.listenAddresses.joinToString()) },
-                    value = options.listenAddresses.joinToString(),
-                    onValueChange = vm::onListenAddressesChanged,
-                    textToValue = { it },
-                    enabled = isLoaded,
-                )
-            }
-            item {
-                TextFieldPreference(
-                    title = { Text(stringResource(R.string.max_recv_kbps)) },
-                    summary = { Text(options.maxRecvKbps.toString()) },
-                    value = options.maxRecvKbps,
-                    onValueChange = vm::onIncomingRateLimitChanged,
-                    textToValue = vm::parseRateLimit,
-                    enabled = isLoaded,
-                )
-            }
-            item {
-                TextFieldPreference(
-                    title = { Text(stringResource(R.string.max_send_kbps)) },
-                    summary = { Text(options.maxSendKbps.toString()) },
-                    value = options.maxSendKbps,
-                    onValueChange = vm::onOutgoingRateLimitChanged,
-                    textToValue = vm::parseRateLimit,
-                    enabled = isLoaded,
-                )
-            }
-            item {
-                SwitchPreference(
-                    title = { Text(stringResource(R.string.enable_nat_traversal)) },
-                    value = options.natEnabled,
-                    onValueChange = vm::onNatTraversalChanged,
-                    enabled = isLoaded,
-                )
-            }
-            item {
-                SwitchPreference(
-                    title = { Text(stringResource(R.string.local_announce_enabled)) },
-                    value = options.localAnnounceEnabled,
-                    onValueChange = vm::onLocalDiscoveryChanged,
-                    enabled = isLoaded,
-                )
-            }
-            item {
-                SwitchPreference(
-                    title = { Text(stringResource(R.string.global_announce_enabled)) },
-                    value = options.globalAnnounceEnabled,
-                    onValueChange = vm::onGlobalDiscoveryChanged,
-                    enabled = isLoaded,
-                )
-            }
-            item {
-                SwitchPreference(
-                    title = { Text(stringResource(R.string.enable_relaying)) },
-                    value = options.relaysEnabled,
-                    onValueChange = vm::onRelayingChanged,
-                    enabled = isLoaded,
-                )
-            }
-            item {
-                TextFieldPreference(
-                    title = { Text(stringResource(R.string.global_announce_server)) },
-                    summary = { Text(options.globalAnnounceServers.joinToString()) },
-                    value = options.globalAnnounceServers.joinToString(),
-                    onValueChange = vm::onGlobalAnnounceServersChanged,
-                    textToValue = { it },
-                    enabled = isLoaded,
-                )
-            }
+        item {
+            PreferenceCategory(
+                title = { Text(stringResource(R.string.category_connections)) },
+            )
+        }
+        item {
+            TextFieldPreference(
+                title = { Text(stringResource(R.string.listen_address)) },
+                summary = { Text(options.listenAddresses.joinToString()) },
+                value = options.listenAddresses.joinToString(),
+                onValueChange = vm::onListenAddressesChanged,
+                textToValue = { it },
+                enabled = isLoaded,
+            )
+        }
+        item {
+            TextFieldPreference(
+                title = { Text(stringResource(R.string.max_recv_kbps)) },
+                summary = { Text(options.maxRecvKbps.toString()) },
+                value = options.maxRecvKbps,
+                onValueChange = vm::onIncomingRateLimitChanged,
+                textToValue = vm::parseRateLimit,
+                enabled = isLoaded,
+            )
+        }
+        item {
+            TextFieldPreference(
+                title = { Text(stringResource(R.string.max_send_kbps)) },
+                summary = { Text(options.maxSendKbps.toString()) },
+                value = options.maxSendKbps,
+                onValueChange = vm::onOutgoingRateLimitChanged,
+                textToValue = vm::parseRateLimit,
+                enabled = isLoaded,
+            )
+        }
+        item {
+            SwitchPreference(
+                title = { Text(stringResource(R.string.enable_nat_traversal)) },
+                value = options.natEnabled,
+                onValueChange = vm::onNatTraversalChanged,
+                enabled = isLoaded,
+            )
+        }
+        item {
+            SwitchPreference(
+                title = { Text(stringResource(R.string.local_announce_enabled)) },
+                value = options.localAnnounceEnabled,
+                onValueChange = vm::onLocalDiscoveryChanged,
+                enabled = isLoaded,
+            )
+        }
+        item {
+            SwitchPreference(
+                title = { Text(stringResource(R.string.global_announce_enabled)) },
+                value = options.globalAnnounceEnabled,
+                onValueChange = vm::onGlobalDiscoveryChanged,
+                enabled = isLoaded,
+            )
+        }
+        item {
+            SwitchPreference(
+                title = { Text(stringResource(R.string.enable_relaying)) },
+                value = options.relaysEnabled,
+                onValueChange = vm::onRelayingChanged,
+                enabled = isLoaded,
+            )
+        }
+        item {
+            TextFieldPreference(
+                title = { Text(stringResource(R.string.global_announce_server)) },
+                summary = { Text(options.globalAnnounceServers.joinToString()) },
+                value = options.globalAnnounceServers.joinToString(),
+                onValueChange = vm::onGlobalAnnounceServersChanged,
+                textToValue = { it },
+                enabled = isLoaded,
+            )
+        }
 
-            item {
-                PreferenceCategory(
-                    title = { Text(stringResource(R.string.web_gui_title)) },
-                )
-            }
-            item {
-                TextFieldPreference(
-                    title = { Text(stringResource(R.string.webui_tcp_port_title)) },
-                    summary = { Text(gui.bindPort.toString()) },
-                    value = gui.bindPort,
-                    onValueChange = vm::onWebGuiPortChanged,
-                    textToValue = vm::parseWebGuiPort,
-                    enabled = isGuiLoaded,
-                )
-            }
-            item {
-                SwitchPreference(
-                    title = { Text(stringResource(R.string.webui_remote_access_title)) },
-                    summary = { Text(stringResource(R.string.webui_remote_access_summary)) },
-                    value = gui.isRemoteAccess,
-                    onValueChange = vm::onWebGuiRemoteAccessChanged,
-                    enabled = isGuiLoaded,
-                )
-            }
-            item {
-                TextFieldPreference(
-                    title = { Text(stringResource(R.string.webui_username_title)) },
-                    summary = { Text(gui.user) },
-                    value = gui.user,
-                    onValueChange = vm::onWebGuiUsernameChanged,
-                    textToValue = { it },
-                    enabled = isGuiLoaded,
-                )
-            }
-            item {
-                TextFieldPreference(
-                    title = { Text(stringResource(R.string.webui_password_title)) },
-                    value = webGuiPassword,
-                    onValueChange = vm::onWebGuiPasswordChanged,
-                    textToValue = { it },
-                    enabled = isGuiLoaded,
-                )
-            }
+        item {
+            PreferenceCategory(
+                title = { Text(stringResource(R.string.web_gui_title)) },
+            )
+        }
+        item {
+            TextFieldPreference(
+                title = { Text(stringResource(R.string.webui_tcp_port_title)) },
+                summary = { Text(gui.bindPort.toString()) },
+                value = gui.bindPort,
+                onValueChange = vm::onWebGuiPortChanged,
+                textToValue = vm::parseWebGuiPort,
+                enabled = isGuiLoaded,
+            )
+        }
+        item {
+            SwitchPreference(
+                title = { Text(stringResource(R.string.webui_remote_access_title)) },
+                summary = { Text(stringResource(R.string.webui_remote_access_summary)) },
+                value = gui.isRemoteAccess,
+                onValueChange = vm::onWebGuiRemoteAccessChanged,
+                enabled = isGuiLoaded,
+            )
+        }
+        item {
+            TextFieldPreference(
+                title = { Text(stringResource(R.string.webui_username_title)) },
+                summary = { Text(gui.user) },
+                value = gui.user,
+                onValueChange = vm::onWebGuiUsernameChanged,
+                textToValue = { it },
+                enabled = isGuiLoaded,
+            )
+        }
+        item {
+            TextFieldPreference(
+                title = { Text(stringResource(R.string.webui_password_title)) },
+                value = webGuiPassword,
+                onValueChange = vm::onWebGuiPasswordChanged,
+                textToValue = { it },
+                enabled = isGuiLoaded,
+            )
+        }
 
-            item {
-                PreferenceCategory(
-                    title = { Text(stringResource(R.string.category_advanced)) },
-                )
-            }
-            item {
-                SwitchPreference(
-                    title = { Text(stringResource(R.string.crash_reporting)) },
-                    value = options.crashReportingEnabled,
-                    onValueChange = vm::onCrashReportingChanged,
-                    enabled = isLoaded,
-                )
-            }
-            item {
-                Preference(
-                    title = { Text(stringResource(R.string.webui_custom_cert_title)) },
-                    summary = { Text(stringResource(R.string.webui_custom_cert_summary)) },
-                    onClick = { navigator.navigateTo(SettingsRoute.CustomCertificate) },
-                    // The custom certificate only matters when the GUI is served over HTTPS.
-                    enabled = stService != null && Constants.osSupportsTLS12(),
-                )
-            }
-            item {
-                ClearStVersionPreference(
-                    stService = stService,
-                    enabled = isStServiceActive,
-                )
-            }
-            item {
-                SupportBundlePreference(
-                    stService = stService,
-                    enabled = isStServiceActive,
-                )
-            }
-            item {
-                UndoIgnoredDevicesFoldersPreference(
-                    stService = stService,
-                    enabled = isStServiceActive,
-                )
-            }
+        item {
+            PreferenceCategory(
+                title = { Text(stringResource(R.string.category_advanced)) },
+            )
+        }
+        item {
+            SwitchPreference(
+                title = { Text(stringResource(R.string.crash_reporting)) },
+                value = options.crashReportingEnabled,
+                onValueChange = vm::onCrashReportingChanged,
+                enabled = isLoaded,
+            )
+        }
+        item {
+            Preference(
+                title = { Text(stringResource(R.string.webui_custom_cert_title)) },
+                summary = { Text(stringResource(R.string.webui_custom_cert_summary)) },
+                onClick = { navigator.navigateTo(SettingsRoute.CustomCertificate) },
+                // The custom certificate only matters when the GUI is served over HTTPS.
+                enabled = stService != null && Constants.osSupportsTLS12(),
+            )
+        }
+        item {
+            ClearStVersionPreference(
+                stService = stService,
+                enabled = isStServiceActive,
+            )
+        }
+        item {
+            SupportBundlePreference(
+                stService = stService,
+                enabled = isStServiceActive,
+            )
+        }
+        item {
+            UndoIgnoredDevicesFoldersPreference(
+                stService = stService,
+                enabled = isStServiceActive,
+            )
         }
     }
 }

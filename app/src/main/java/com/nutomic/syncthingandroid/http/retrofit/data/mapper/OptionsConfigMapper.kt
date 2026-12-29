@@ -6,8 +6,9 @@ import com.nutomic.syncthingandroid.model.Options
 
 fun Options.toOptionsConfigDto(): OptionsConfigDto =
     OptionsConfigDto(
-        listenAddresses = listenAddresses?.filterNotNull() ?: listOf("default"),
-        globalAnnounceServers = globalAnnounceServers?.filterNotNull() ?: listOf("default"),
+        listenAddresses = listenAddresses?.filterNotNull().orEmpty().ifEmpty { listOf("default") },
+        globalAnnounceServers =
+            globalAnnounceServers?.filterNotNull().orEmpty().ifEmpty { listOf("default") },
         globalAnnounceEnabled = globalAnnounceEnabled,
         localAnnounceEnabled = localAnnounceEnabled,
         localAnnouncePort = localAnnouncePort,
@@ -45,7 +46,7 @@ fun Options.toOptionsConfigDto(): OptionsConfigDto =
         crashReportingEnabled = crashReportingEnabled,
         stunKeepaliveStartS = stunKeepaliveStartS,
         stunKeepaliveMinS = stunKeepaliveMinS,
-        stunServers = stunServers?.filterNotNull() ?: listOf("default"),
+        stunServers = stunServers?.filterNotNull().orEmpty().ifEmpty { listOf("default") },
         maxConcurrentIncomingRequestKiB = maxConcurrentIncomingRequestKiB,
         announceLANAddresses = announceLANAddresses,
         sendFullIndexOnUpgrade = sendFullIndexOnUpgrade,
