@@ -20,6 +20,7 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.serialization.NavBackStackSerializer
 import androidx.navigation3.runtime.serialization.NavKeySerializer
 import androidx.navigation3.ui.NavDisplay
+import com.nutomic.syncthingandroid.settings.syncthingoptions.SettingsSyncthingOptionsViewModel
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -101,6 +102,7 @@ fun rememberSettingsNavBackStack(startDestination: SettingsRoute): NavBackStack<
 @Composable
 fun SettingsNavDisplay(
     aboutViewModel: () -> SettingsAboutViewModel,
+    settingsSyncthingOptionsViewModel: () -> SettingsSyncthingOptionsViewModel,
     backStack: NavBackStack<SettingsRoute>
 ) {
     val navigator = LocalSettingsNavigator.current
@@ -113,7 +115,7 @@ fun SettingsNavDisplay(
             settingsRunConditionsEntry()
             settingsUserInterfaceEntry()
             settingsBehaviorEntry()
-            settingsSyncthingOptionsEntry()
+            settingsSyncthingOptionsEntry(settingsSyncthingOptionsViewModel)
             settingsCustomCertificateEntry()
             settingsImportExportEntry()
             settingsTroubleshootingEntry()

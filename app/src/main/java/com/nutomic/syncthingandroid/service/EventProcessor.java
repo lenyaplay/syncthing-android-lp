@@ -25,6 +25,7 @@ import com.google.gson.JsonObject;
 
 import com.nutomic.syncthingandroid.R;
 import com.nutomic.syncthingandroid.SyncthingApp;
+import com.nutomic.syncthingandroid.http.retrofit.OptionsRepository;
 import com.nutomic.syncthingandroid.model.Device;
 import com.nutomic.syncthingandroid.model.Event;
 import com.nutomic.syncthingandroid.model.Folder;
@@ -39,10 +40,10 @@ import javax.inject.Inject;
 
 /**
  * Run by the syncthing service to convert syncthing events into local broadcasts.
- *
+ * <p>
  * It uses {@link RestApi#getEvents} to read the pending events and wait for new events.
  */
-public class EventProcessor implements  Runnable, RestApi.OnReceiveEventListener {
+public class EventProcessor implements Runnable, RestApi.OnReceiveEventListener {
 
     private static final String TAG = "EventProcessor";
 
@@ -65,8 +66,12 @@ public class EventProcessor implements  Runnable, RestApi.OnReceiveEventListener
 
     private final Context mContext;
     private final RestApi mRestApi;
-    @Inject SharedPreferences mPreferences;
-    @Inject NotificationHandler mNotificationHandler;
+    @Inject
+    SharedPreferences mPreferences;
+    @Inject
+    OptionsRepository mOptionsRepository;
+    @Inject
+    NotificationHandler mNotificationHandler;
 
     public EventProcessor(Context context, RestApi restApi) {
         ((SyncthingApp) context.getApplicationContext()).component().inject(this);
@@ -115,29 +120,30 @@ public class EventProcessor implements  Runnable, RestApi.OnReceiveEventListener
                     LogV("Forwarding ConfigSaved event to RestApi to get the updated config.");
                     mRestApi.reloadConfig();
                 }
+                mOptionsRepository.refreshAsync();
                 break;
             case "DeviceConnected":
                 mRestApi.updateRemoteDeviceConnected(
-                        (String) event.data.get("id"),          // deviceId
-                        true
+                    (String) event.data.get("id"),          // deviceId
+                    true
                 );
                 break;
             case "DeviceDisconnected":
                 mRestApi.updateRemoteDeviceConnected(
-                        (String) event.data.get("id"),          // deviceId
-                        false
+                    (String) event.data.get("id"),          // deviceId
+                    false
                 );
                 break;
             case "DevicePaused":
                 mRestApi.updateRemoteDevicePaused(
-                        (String) event.data.get("device"),          // deviceId
-                        true
+                    (String) event.data.get("device"),          // deviceId
+                    true
                 );
                 break;
             case "DeviceResumed":
                 mRestApi.updateRemoteDevicePaused(
-                        (String) event.data.get("device"),          // deviceId
-                        false
+                    (String) event.data.get("device"),          // deviceId
+                    false
                 );
                 break;
             case "FolderCompletion":
@@ -149,32 +155,33 @@ public class EventProcessor implements  Runnable, RestApi.OnReceiveEventListener
                 break;
             case "FolderPaused":
                 onFolderPaused(
-                        (String) event.data.get("id")              // folderId
+                    (String) event.data.get("id")              // folderId
                 );
                 break;
             case "FolderResumed":
                 onFolderResumed(
-                        (String) event.data.get("id")              // folderId
+                    (String) event.data.get("id")              // folderId
                 );
                 break;
             case "FolderSummary":
                 onFolderSummary(
-                        json,
-                        (String) event.data.get("folder")          // folderId
+                    json,
+                    (String) event.data.get("folder")          // folderId
                 );
                 break;
             case "ItemFinished":
-                String action               = (String) event.data.get("action");
-                String error                = (String) event.data.get("error");
-                String folderId             = (String) event.data.get("folder");
-                String relativeFilePath     = (String) event.data.get("item");
+                String action = (String) event.data.get("action");
+                String error = (String) event.data.get("error");
+                String folderId = (String) event.data.get("folder");
+                String relativeFilePath = (String) event.data.get("item");
 
-                // Lookup folder.path for the given folder.id if all fields were contained in the event.data.
+                // Lookup folder.path for the given folder.id if all fields were contained in the
+                // event.data.
                 String folderPath = null;
                 String folderType = null;
                 if (!TextUtils.isEmpty(action) &&
-                        !TextUtils.isEmpty(folderId) &&
-                        !TextUtils.isEmpty(relativeFilePath)) {
+                    !TextUtils.isEmpty(folderId) &&
+                    !TextUtils.isEmpty(relativeFilePath)) {
                     for (Folder folder : mRestApi.getFolders()) {
                         if (folder.id.equals(folderId)) {
                             folderPath = folder.path;
@@ -184,14 +191,22 @@ public class EventProcessor implements  Runnable, RestApi.OnReceiveEventListener
                     }
                 }
                 if (!TextUtils.isEmpty(folderPath) ||
-                        !TextUtils.isEmpty(folderType)) {
+                    !TextUtils.isEmpty(folderType)) {
                     if (TextUtils.isEmpty(error)) {
                         // We don't intend to show errors as the last synced item on the UI.
-                        mRestApi.setLocalFolderLastItemFinished(folderId, action, relativeFilePath, event.time);
+                        mRestApi.setLocalFolderLastItemFinished(folderId,
+                            action,
+                            relativeFilePath,
+                            event.time);
                     }
-                    onItemFinished(action, error, folderType, folderPath + File.separator + relativeFilePath);
+                    onItemFinished(action,
+                        error,
+                        folderType,
+                        folderPath + File.separator + relativeFilePath);
                 } else {
-                    Log.w(TAG, "ItemFinished: Failed to determine folder.path for folder.id=\"" + (TextUtils.isEmpty(folderId) ? "" : folderId) + "\"");
+                    Log.w(TAG,
+                        "ItemFinished: Failed to determine folder.path for folder.id=\"" + (TextUtils.isEmpty(
+                            folderId) ? "" : folderId) + "\"");
                 }
                 break;
             case "LocalIndexUpdated":
@@ -199,18 +214,20 @@ public class EventProcessor implements  Runnable, RestApi.OnReceiveEventListener
                 onLocalIndexUpdated(json, (String) event.data.get("folder"), event.time);
                 break;
             case "PendingDevicesChanged":
-                mapNullable((List<Map<String,String>>) event.data.get("added"), this::onPendingDevicesChanged);
+                mapNullable((List<Map<String, String>>) event.data.get("added"),
+                    this::onPendingDevicesChanged);
                 break;
             case "PendingFoldersChanged":
-                mapNullable((List<Map<String,Object>>) event.data.get("added"), this::onPendingFoldersChanged);
+                mapNullable((List<Map<String, Object>>) event.data.get("added"),
+                    this::onPendingFoldersChanged);
                 break;
             case "Ping":
                 // Ignored.
                 break;
             case "StateChanged":
                 onStateChanged(
-                        (String) event.data.get("folder"),         // folderId
-                        (String) event.data.get("to")
+                    (String) event.data.get("folder"),         // folderId
+                    (String) event.data.get("to")
                 );
                 break;
             case "DeviceDiscovered":
@@ -225,15 +242,16 @@ public class EventProcessor implements  Runnable, RestApi.OnReceiveEventListener
                 onRemoteDownloadProgress(
                         (String) event.data.get("device"),         // deviceId
                         (String) event.data.get("folder"),         // folderId
-                        event.data.get("state") == null ? null : new Gson().toJsonTree(event.data.get("state")).getAsJsonObject() 
+                        event.data.get("state") == null ? null : new Gson().toJsonTree(event.data
+                        .get("state")).getAsJsonObject()
                 );
                 break;
                 */
             case "RemoteIndexUpdated":
                 onRemoteIndexUpdated(
-                        (String) event.data.get("device"),         // deviceId
-                        (String) event.data.get("folder"),         // folderId
-                        event.data.get("items") == null ? 0 : (double) event.data.get("items")
+                    (String) event.data.get("device"),         // deviceId
+                    (String) event.data.get("folder"),         // folderId
+                    event.data.get("items") == null ? 0 : (double) event.data.get("items")
                 );
                 break;
             case "Starting":
@@ -251,7 +269,9 @@ public class EventProcessor implements  Runnable, RestApi.OnReceiveEventListener
             mLastEventId = id;
 
             // Store the last EventId in case we get killed
-            mPreferences.edit().putLong(Constants.PREF_EVENT_PROCESSOR_LAST_SYNC_ID, mLastEventId).apply();
+            mPreferences.edit()
+                .putLong(Constants.PREF_EVENT_PROCESSOR_LAST_SYNC_ID, mLastEventId)
+                .apply();
         }
 
         synchronized (mMainThreadHandler) {
@@ -266,7 +286,8 @@ public class EventProcessor implements  Runnable, RestApi.OnReceiveEventListener
     public void onError() {
         synchronized (mMainThreadHandler) {
             if (!mShutdown) {
-                Log.d(TAG, "Event sink aborted, will retry in " + Long.toString(EVENT_UPDATE_INTERVAL) + " ms");
+                Log.d(TAG,
+                    "Event sink aborted, will retry in " + Long.toString(EVENT_UPDATE_INTERVAL) + " ms");
                 mMainThreadHandler.removeCallbacks(this);
                 mMainThreadHandler.postDelayed(this, EVENT_UPDATE_INTERVAL);
             }
@@ -325,7 +346,7 @@ public class EventProcessor implements  Runnable, RestApi.OnReceiveEventListener
             }
         }
         Boolean isNewFolder = Stream.of(mRestApi.getFolders())
-                .noneMatch(f -> f.id.equals(folderId));
+            .noneMatch(f -> f.id.equals(folderId));
         // Show folder approve/ignore notification.
         mNotificationHandler.showFolderShareNotification(
             deviceId,
@@ -365,13 +386,14 @@ public class EventProcessor implements  Runnable, RestApi.OnReceiveEventListener
                 String strPath = ((JsonObject) error).get("path").toString();
                 if (!TextUtils.isEmpty(strError) &&
                     !TextUtils.isEmpty(strPath) &&
-                            strError.contains("insufficient space in basic")) {
+                    strError.contains("insufficient space in basic")) {
                     String[] segments = strPath.split(File.separator);
                     String shortenedFileAndFolder =
-                            segments.length < 2 ?
+                        segments.length < 2 ?
                             strPath :
-                            segments[segments.length-2] + File.separator + segments[segments.length-1];
-                    mNotificationHandler.showCrashedNotification(R.string.notification_out_of_disk_space, shortenedFileAndFolder);
+                            segments[segments.length - 2] + File.separator + segments[segments.length - 1];
+                    mNotificationHandler.showCrashedNotification(R.string.notification_out_of_disk_space,
+                        shortenedFileAndFolder);
                 }
             }
         }
@@ -399,7 +421,7 @@ public class EventProcessor implements  Runnable, RestApi.OnReceiveEventListener
         FolderStatus folderStatus = new FolderStatus();
         try {
             folderStatus = new GsonBuilder().create()
-                    .fromJson(summary, FolderStatus.class);
+                .fromJson(summary, FolderStatus.class);
         } catch (Exception e) {
             Log.e(TAG, "onFolderSummary: gson.fromJson failed", e);
             return;
@@ -411,16 +433,20 @@ public class EventProcessor implements  Runnable, RestApi.OnReceiveEventListener
     /**
      * Precondition: action != null
      */
-    private void onItemFinished(String action, String error, final String folderType, final String fullFilePath) {
+    private void onItemFinished(String action,
+                                String error,
+                                final String folderType,
+                                final String fullFilePath) {
         if (!TextUtils.isEmpty(error)) {
             Log.e(TAG, "onItemFinished: Error \"" + error + "\" reported on file: " + fullFilePath);
             if (error.contains("no space left on device")) {
                 String[] segments = fullFilePath.split(File.separator);
                 String shortenedFileAndFolder =
-                        segments.length < 2 ?
+                    segments.length < 2 ?
                         fullFilePath :
-                        segments[segments.length-2] + File.separator + segments[segments.length-1];
-                mNotificationHandler.showCrashedNotification(R.string.notification_out_of_disk_space, shortenedFileAndFolder);
+                        segments[segments.length - 2] + File.separator + segments[segments.length - 1];
+                mNotificationHandler.showCrashedNotification(R.string.notification_out_of_disk_space,
+                    shortenedFileAndFolder);
             }
             return;
         }
@@ -433,7 +459,8 @@ public class EventProcessor implements  Runnable, RestApi.OnReceiveEventListener
         switch (action) {
             case "delete":          // file deleted
                 if (new File(fullFilePath).exists()) {
-                    Log.i(TAG, "onItemFinished: MediaStore, Skip file deletion because file exists: " + fullFilePath);
+                    Log.i(TAG,
+                        "onItemFinished: MediaStore, Skip file deletion because file exists: " + fullFilePath);
                     break;
                 }
                 Log.i(TAG, "onItemFinished: MediaStore, Deleting file: " + fullFilePath);
@@ -451,7 +478,7 @@ public class EventProcessor implements  Runnable, RestApi.OnReceiveEventListener
             case "update":          // file contents changed
                 Log.i(TAG, "onItemFinished: MediaScanner, Rescanning file: " + fullFilePath);
                 MediaScannerConnection.scanFile(mContext, new String[]{fullFilePath},
-                        null, null);
+                    null, null);
                 break;
             case "metadata":        // file metadata changed but not contents
                 Log.i(TAG, "onItemFinished: MediaScanner, Skipping file: " + fullFilePath);
@@ -462,8 +489,8 @@ public class EventProcessor implements  Runnable, RestApi.OnReceiveEventListener
     }
 
     private void onLocalIndexUpdated(final JsonElement json,
-                                            final String folderId,
-                                            final String dateTimeStamp) {
+                                     final String folderId,
+                                     final String dateTimeStamp) {
         JsonElement data = ((JsonObject) json).get("data");
         if (data == null) {
             Log.e(TAG, "onLocalIndexUpdated: data == null");
@@ -482,10 +509,10 @@ public class EventProcessor implements  Runnable, RestApi.OnReceiveEventListener
                 if (i == filenames.size() - 1) {
                     // Send the last (latest) local change to the UI.
                     mRestApi.setLocalFolderLastItemFinished(
-                            folderId,
-                            "update",
-                            filename,
-                            dateTimeStamp
+                        folderId,
+                        "update",
+                        filename,
+                        dateTimeStamp
                     );
                 }
             }
@@ -493,24 +520,25 @@ public class EventProcessor implements  Runnable, RestApi.OnReceiveEventListener
     }
 
     /*
-    private void onRemoteDownloadProgress(final String deviceId, 
+    private void onRemoteDownloadProgress(final String deviceId,
                                                 final String folderId,
                                                 final JsonObject state) {
         if (state == null) {
             LogV("onRemoteDownloadProgress: state == null");
             return;
-        }                        
+        }
         LogV("onRemoteDownloadProgress: state=[" + state + "]");
     }
     */
 
-    private void onRemoteIndexUpdated(final String deviceId, 
-                                            final String folderId, 
-                                            final Double items) {
+    private void onRemoteIndexUpdated(final String deviceId,
+                                      final String folderId,
+                                      final Double items) {
         if (deviceId == null || folderId == null || items == null) {
             return;
         }
-        // LogV("onRemoteIndexUpdated: deviceId=[" + deviceId + "], folder=[" + folderId + "], items=" + items);
+        // LogV("onRemoteIndexUpdated: deviceId=[" + deviceId + "], folder=[" + folderId + "],
+        // items=" + items);
         if (items > 0) {
             mRestApi.setRemoteIndexUpdated(deviceId, folderId, true);
         }
@@ -534,7 +562,8 @@ public class EventProcessor implements  Runnable, RestApi.OnReceiveEventListener
         protected void onDeleteComplete(int token, Object cookie, int result) {
             super.onUpdateComplete(token, cookie, result);
             if (result == 1 && cookie != null) {
-                // Log.v(TAG, "onItemFinished: onDeleteComplete: [ok] file=" + cookie.toString() + ", token=" + Integer.toString(token));
+                // Log.v(TAG, "onItemFinished: onDeleteComplete: [ok] file=" + cookie.toString()
+                // + ", token=" + Integer.toString(token));
             }
         }
     }

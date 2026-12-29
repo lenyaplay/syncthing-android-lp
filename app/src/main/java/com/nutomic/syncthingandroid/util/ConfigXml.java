@@ -9,6 +9,7 @@ import androidx.preference.PreferenceManager;
 import android.text.TextUtils;
 import android.util.Log;
 
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchOptionsConfigDto;
 import com.nutomic.syncthingandroid.model.Device;
 import com.nutomic.syncthingandroid.model.Folder;
 import com.nutomic.syncthingandroid.model.Gui;
@@ -1368,6 +1369,89 @@ public class ConfigXml {
                     "connectionPriorityUpgradeThreshold").item(0),
                 options.connectionPriorityUpgradeThreshold);
         return options;
+    }
+
+    public boolean patchOptions(final PatchOptionsConfigDto patch) {
+        Element elementOptions = (Element) mConfig.getDocumentElement()
+            .getElementsByTagName("options")
+            .item(0);
+        if (elementOptions == null) {
+            Log.e(TAG, "patchOptions: elementOptions == null");
+            throw new IllegalStateException("Missing <options> element in config.xml");
+        }
+
+        boolean changed = false;
+        if (patch.getListenAddresses() != null) {
+            changed = setConfigElement(
+                elementOptions,
+                "listenAddress",
+                patch.getListenAddresses().toArray(new String[0])
+            );
+        }
+        if (patch.getGlobalAnnounceServers() != null) {
+            changed = setConfigElement(
+                elementOptions,
+                "globalAnnounceServer",
+                patch.getGlobalAnnounceServers().toArray(new String[0])
+            ) || changed;
+        }
+        if (patch.getGlobalAnnounceEnabled() != null) {
+            changed = setConfigElement(
+                elementOptions,
+                "globalAnnounceEnabled",
+                patch.getGlobalAnnounceEnabled()
+            ) || changed;
+        }
+        if (patch.getLocalAnnounceEnabled() != null) {
+            changed = setConfigElement(
+                elementOptions,
+                "localAnnounceEnabled",
+                patch.getLocalAnnounceEnabled()
+            ) || changed;
+        }
+        if (patch.getMaxSendKbps() != null) {
+            changed = setConfigElement(
+                elementOptions,
+                "maxSendKbps",
+                Integer.toString(patch.getMaxSendKbps())
+            ) || changed;
+        }
+        if (patch.getMaxRecvKbps() != null) {
+            changed = setConfigElement(
+                elementOptions,
+                "maxRecvKbps",
+                Integer.toString(patch.getMaxRecvKbps())
+            ) || changed;
+        }
+        if (patch.getRelaysEnabled() != null) {
+            changed = setConfigElement(
+                elementOptions,
+                "relaysEnabled",
+                patch.getRelaysEnabled()
+            ) || changed;
+        }
+        if (patch.getNatEnabled() != null) {
+            changed = setConfigElement(
+                elementOptions,
+                "natEnabled",
+                patch.getNatEnabled()
+            ) || changed;
+        }
+        if (patch.getUrAccepted() != null) {
+            changed = setConfigElement(
+                elementOptions,
+                "urAccepted",
+                Integer.toString(patch.getUrAccepted())
+            ) || changed;
+        }
+        if (patch.getCrashReportingEnabled() != null) {
+            changed = setConfigElement(
+                elementOptions,
+                "crashReportingEnabled",
+                patch.getCrashReportingEnabled()
+            ) || changed;
+        }
+        return changed;
     }
 
     public void setDevicePause(String deviceId, Boolean paused) {

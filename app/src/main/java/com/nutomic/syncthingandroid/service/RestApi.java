@@ -26,7 +26,6 @@ import com.nutomic.syncthingandroid.SyncthingApp;
 import com.nutomic.syncthingandroid.http.ApiRequest;
 import com.nutomic.syncthingandroid.http.GetRequest;
 import com.nutomic.syncthingandroid.http.PostRequest;
-import com.nutomic.syncthingandroid.http.SyncthingTrustManager;
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder;
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingApiBridge;
 import com.nutomic.syncthingandroid.model.CachedFolderStatus;
@@ -62,9 +61,6 @@ import java.lang.reflect.Type;
 import java.net.MalformedURLException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyManagementException;
-import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -78,8 +74,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import javax.inject.Inject;
-import javax.net.ssl.SSLContext;
-import javax.net.ssl.TrustManager;
 
 import static com.nutomic.syncthingandroid.service.Constants.ENABLE_TEST_DATA;
 import static com.nutomic.syncthingandroid.util.Util.getLocalZonedDateTime;
@@ -190,10 +184,8 @@ public class RestApi {
 
     @Inject
     SyncthingClientHolder syncthingClientHolder;
-
     @Inject
     SyncthingApiBridge apiBridge;
-
     @Inject
     ConflictFilesFinder conflictFilesFinder;
 
@@ -203,28 +195,6 @@ public class RestApi {
                    OnApiAvailableListener apiListener,
                    OnConfigChangedListener configListener) {
         ((SyncthingApp) context.getApplicationContext()).component().inject(this);
-
-        try {
-            var sslContext = SSLContext.getInstance("TLS");
-            var httpsCertPath = Constants.getHttpsCertFile(context);
-            var trustManager = new SyncthingTrustManager(httpsCertPath);
-            sslContext.init(null, new TrustManager[]{trustManager}, new SecureRandom());
-            syncthingClientHolder.reconfigure(url,
-                apiKey,
-                sslContext.getSocketFactory(),
-                trustManager);
-            LogV("SyncthingClientHolder configured for url=" + url);
-        } catch (NoSuchAlgorithmException e) {
-            Log.e(TAG, "TLS algorithm is not supported on this device", e);
-            throw new RuntimeException("TLS algorithm unavailable", e);
-        } catch (KeyManagementException e) {
-            Log.e(TAG,
-                "Failed to initialize SSLContext with SyncthingTrustManager (cert=" + Constants.getHttpsCertFile(
-                    context) + ")",
-                e);
-            throw new RuntimeException("Invalid SSL key/trust configuration", e);
-        }
-
         ENABLE_VERBOSE_LOG = AppPrefs.getPrefVerboseLog(context);
         mContext = context;
         mUrl = url;

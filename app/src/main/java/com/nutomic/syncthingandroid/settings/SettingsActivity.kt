@@ -19,10 +19,12 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.lifecycle.lifecycleScope
 import com.nutomic.syncthingandroid.SyncthingApp
 import com.nutomic.syncthingandroid.activities.SyncthingActivity
+import com.nutomic.syncthingandroid.http.retrofit.OptionsRepository
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder
 import com.nutomic.syncthingandroid.service.Constants
 import com.nutomic.syncthingandroid.service.NotificationHandler
 import com.nutomic.syncthingandroid.service.SyncthingService
+import com.nutomic.syncthingandroid.settings.syncthingoptions.SettingsSyncthingOptionsViewModel
 import com.nutomic.syncthingandroid.theme.ApplicationTheme
 import com.nutomic.syncthingandroid.util.LocalActivityScope
 import jakarta.inject.Inject
@@ -36,13 +38,15 @@ val LocalServiceUpdateTick = staticCompositionLocalOf { 0 }
 class SettingsActivity : SyncthingActivity() {
     private val aboutViewModel: SettingsAboutViewModel by viewModels {
         val appContext = applicationContext
-        val appVersion = try {
-            val packageInfo = appContext.packageManager.getPackageInfo(appContext.packageName, 0)
-            "v${packageInfo.versionName}"
-        } catch (e: PackageManager.NameNotFoundException) {
-            Log.e(TAG, "Failed to get app version name", e)
-            null
-        }
+        val appVersion =
+            try {
+                val packageInfo =
+                    appContext.packageManager.getPackageInfo(appContext.packageName, 0)
+                "v${packageInfo.versionName}"
+            } catch (e: PackageManager.NameNotFoundException) {
+                Log.e(TAG, "Failed to get app version name", e)
+                null
+            }
         SettingsAboutViewModel.factory(
             systemApiFlow = syncthingClientHolder.systemApiFlow,
             prefs = sharedPreferences,
@@ -51,15 +55,18 @@ class SettingsActivity : SyncthingActivity() {
         )
     }
 
-    @Inject
-    lateinit var syncthingClientHolder: SyncthingClientHolder
+    private val settingsSyncthingOptionsViewModel: SettingsSyncthingOptionsViewModel by viewModels {
+        SettingsSyncthingOptionsViewModel.factory(
+            optionsRepository = optionsRepository
+        )
+    }
 
-    @Inject
-    lateinit var sharedPreferences: SharedPreferences
+    @Inject lateinit var syncthingClientHolder: SyncthingClientHolder
+    @Inject lateinit var sharedPreferences: SharedPreferences
+    @Inject lateinit var optionsRepository: OptionsRepository
     lateinit var prefFlow: MutableStateFlow<Preferences>
 
-    @Inject
-    lateinit var notificationHandler: NotificationHandler
+    @Inject lateinit var notificationHandler: NotificationHandler
 
     private var syncthingServiceState by mutableStateOf<SyncthingService?>(service)
 
@@ -82,25 +89,26 @@ class SettingsActivity : SyncthingActivity() {
 
         setContent {
             val backStack = rememberSettingsNavBackStack(startDestination)
-            val navigator = remember(backStack) {
-                object : Navigator<SettingsRoute> {
-                    override fun navigateTo(route: SettingsRoute) {
-                        backStack.add(route)
-                    }
+            val navigator =
+                remember(backStack) {
+                    object : Navigator<SettingsRoute> {
+                        override fun navigateTo(route: SettingsRoute) {
+                            backStack.add(route)
+                        }
 
-                    override fun navigateBack() {
-                        if (backStack.size == 1) {
+                        override fun navigateBack() {
+                            if (backStack.size == 1) {
+                                finish()
+                            } else {
+                                backStack.removeLastOrNull()
+                            }
+                        }
+
+                        override fun navigateUp() {
                             finish()
-                        } else {
-                            backStack.removeLastOrNull()
                         }
                     }
-
-                    override fun navigateUp() {
-                        finish()
-                    }
                 }
-            }
 
             ApplicationTheme {
                 CompositionLocalProvider(
@@ -112,6 +120,9 @@ class SettingsActivity : SyncthingActivity() {
                     ProvidePreferenceLocals(flow = prefFlow) {
                         SettingsNavDisplay(
                             aboutViewModel = { aboutViewModel },
+                            settingsSyncthingOptionsViewModel = {
+                                settingsSyncthingOptionsViewModel
+                            },
                             backStack = backStack,
                         )
                     }

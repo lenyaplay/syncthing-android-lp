@@ -3,6 +3,8 @@ package com.nutomic.syncthingandroid.http.retrofit.data.remote
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.CreateFolderConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.OptionsConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchOptionsConfigDto
 import kotlinx.serialization.json.JsonObject
 import retrofit2.http.Body
 import retrofit2.http.DELETE
@@ -43,4 +45,12 @@ interface SyncthingConfigApi {
 
     @GET("rest/config/devices/{id}")
     suspend fun getDevice(@Path("id") deviceId: String): DeviceConfigDto
+
+    @GET("rest/config/options")
+    suspend fun getOptions(): OptionsConfigDto
+
+    @PATCH("rest/config/options")
+    suspend fun patchOptions(
+        @Body changes: PatchOptionsConfigDto,
+    )
 }

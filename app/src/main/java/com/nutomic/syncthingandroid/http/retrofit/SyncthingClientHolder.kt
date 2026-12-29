@@ -12,6 +12,8 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.X509TrustManager
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,7 +40,7 @@ object TrafficTags {
 class SyncthingClientHolder @Inject constructor(private val json: Json) {
 
     @Volatile
-    var client: OkHttpClient = OkHttpClient.Builder().build()
+    var client: OkHttpClient? = null
         private set
 
     @Volatile private var _clusterApi: SyncthingClusterApi? = null
@@ -49,6 +51,7 @@ class SyncthingClientHolder @Inject constructor(private val json: Json) {
     val systemApiFlow: StateFlow<SyncthingSystemApi?> = _systemApiFlow.asStateFlow()
     private val _configApiFlow = MutableStateFlow<SyncthingConfigApi?>(null)
     val configApiFlow: StateFlow<SyncthingConfigApi?> = _configApiFlow.asStateFlow()
+
     val dbApi: SyncthingDbApi
         get() = _dbApiFlow.value ?: error("SyncthingClientHolder is not configured yet")
 
@@ -65,8 +68,6 @@ class SyncthingClientHolder @Inject constructor(private val json: Json) {
         sslSocketFactory: SSLSocketFactory? = null,
         trustManager: X509TrustManager? = null,
     ) {
-        val oldClient = client
-
         val builder =
             OkHttpClient.Builder()
                 .proxy(Proxy.NO_PROXY)
@@ -83,34 +84,40 @@ class SyncthingClientHolder @Inject constructor(private val json: Json) {
             builder.sslSocketFactory(sslSocketFactory, trustManager)
             builder.hostnameVerifier { _, _ -> true }
         }
-        client = builder.build()
 
+        val newClient = builder.build()
         val retrofit =
             Retrofit.Builder()
                 .baseUrl(baseUrl)
-                .client(client)
+                .client(newClient)
                 .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
                 .build()
+
         _clusterApi = retrofit.create(SyncthingClusterApi::class.java)
         _systemApiFlow.value = retrofit.create(SyncthingSystemApi::class.java)
         _dbApiFlow.value = retrofit.create(SyncthingDbApi::class.java)
         _configApiFlow.value = retrofit.create(SyncthingConfigApi::class.java)
-        shutdownClient(oldClient)
-    }
 
-    private fun shutdownClient(oldClient: OkHttpClient) {
-        oldClient.dispatcher.executorService.shutdown()
-        oldClient.connectionPool.evictAll()
+        val oldClient = client
+        client = newClient
+        oldClient?.let(::shutdownClient)
     }
 
     @Synchronized
     fun clear() {
         val oldClient = client
+        client = null
         _clusterApi = null
         _systemApiFlow.value = null
         _dbApiFlow.value = null
         _configApiFlow.value = null
-        client = OkHttpClient.Builder().build()
-        shutdownClient(oldClient)
+        oldClient?.let(::shutdownClient)
+    }
+
+    private fun shutdownClient(oldClient: OkHttpClient) {
+        oldClient.dispatcher.executorService.execute {
+            oldClient.connectionPool.evictAll()
+        }
+        oldClient.dispatcher.executorService.shutdown()
     }
 }

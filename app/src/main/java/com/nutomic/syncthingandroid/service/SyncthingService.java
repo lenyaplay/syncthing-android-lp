@@ -1,6 +1,7 @@
 package com.nutomic.syncthingandroid.service;
 
 import android.app.Service;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
@@ -15,6 +16,7 @@ import com.google.common.io.Files;
 import com.nutomic.syncthingandroid.R;
 import com.nutomic.syncthingandroid.SyncthingApp;
 import com.nutomic.syncthingandroid.http.PollWebGuiAvailableTask;
+import com.nutomic.syncthingandroid.http.SyncthingTrustManager;
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder;
 import com.nutomic.syncthingandroid.model.Device;
 import com.nutomic.syncthingandroid.model.Folder;
@@ -33,6 +35,10 @@ import java.io.IOException;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.io.PrintWriter;
+import java.net.URL;
+import java.security.KeyManagementException;
+import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -41,6 +47,8 @@ import java.util.Map;
 import java.util.Set;
 
 import javax.inject.Inject;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManager;
 
 import net.lingala.zip4j.ZipFile;
 import net.lingala.zip4j.exception.ZipException;
@@ -644,13 +652,14 @@ public class SyncthingService extends Service {
         // Start the syncthing binary in a separate thread.
         Thread.UncaughtExceptionHandler syncthingRunnableThreadExceptionHandler =
             new Thread.UncaughtExceptionHandler() {
-            public void uncaughtException(Thread syncthingRunnableThread, Throwable ex) {
-                Log.e(TAG,
-                    "mSyncthingRunnableThread: Uncaught exception [ExecutableNotFoundException]");
-                mNotificationHandler.showCrashedNotification(R.string.executable_not_found,
-                    Constants.FILENAME_SYNCTHING_BINARY);
-            }
-        };
+                public void uncaughtException(Thread syncthingRunnableThread, Throwable ex) {
+                    Log.e(TAG,
+                        "mSyncthingRunnableThread: Uncaught exception " +
+                            "[ExecutableNotFoundException]");
+                    mNotificationHandler.showCrashedNotification(R.string.executable_not_found,
+                        Constants.FILENAME_SYNCTHING_BINARY);
+                }
+            };
         mSyncthingRunnableThread = new Thread(mSyncthingRunnable);
         mSyncthingRunnableThread.setUncaughtExceptionHandler(syncthingRunnableThreadExceptionHandler);
         mSyncthingRunnableThread.start();
@@ -668,10 +677,33 @@ public class SyncthingService extends Service {
                 this, mConfig.getWebGuiUrl(), mConfig.getApiKey(), result -> {
                 Log.i(TAG, "Web GUI has come online at " + mConfig.getWebGuiUrl());
                 if (mRestApi != null) {
+                    configureClientHolder(this, mConfig.getWebGuiUrl(), mConfig.getApiKey());
                     mRestApi.readConfigFromRestApi();
                 }
-            }
-            );
+            });
+        }
+    }
+
+    private void configureClientHolder(Context context, URL url, String apiKey) {
+        try {
+            var sslContext = SSLContext.getInstance("TLS");
+            var httpsCertPath = Constants.getHttpsCertFile(context);
+            var trustManager = new SyncthingTrustManager(httpsCertPath);
+            sslContext.init(null, new TrustManager[]{trustManager}, new SecureRandom());
+            mSyncthingClientHolder.reconfigure(url,
+                apiKey,
+                sslContext.getSocketFactory(),
+                trustManager);
+            LogV("SyncthingClientHolder configured for url=" + url);
+        } catch (NoSuchAlgorithmException e) {
+            Log.e(TAG, "TLS algorithm is not supported on this device", e);
+            throw new RuntimeException("TLS algorithm unavailable", e);
+        } catch (KeyManagementException e) {
+            Log.e(TAG,
+                "Failed to initialize SSLContext with SyncthingTrustManager (cert=" + Constants.getHttpsCertFile(
+                    context) + ")",
+                e);
+            throw new RuntimeException("Invalid SSL key/trust configuration", e);
         }
     }
 
