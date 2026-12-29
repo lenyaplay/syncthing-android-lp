@@ -12,8 +12,6 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.X509TrustManager
-import kotlin.coroutines.EmptyCoroutineContext
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -52,14 +50,14 @@ class SyncthingClientHolder @Inject constructor(private val json: Json) {
     private val _configApiFlow = MutableStateFlow<SyncthingConfigApi?>(null)
     val configApiFlow: StateFlow<SyncthingConfigApi?> = _configApiFlow.asStateFlow()
 
-    val dbApi: SyncthingDbApi
-        get() = _dbApiFlow.value ?: error("SyncthingClientHolder is not configured yet")
+    val dbApi: SyncthingDbApi?
+        get() = _dbApiFlow.value
 
-    val configApi: SyncthingConfigApi
-        get() = _configApiFlow.value ?: error("SyncthingClientHolder is not configured yet")
+    val configApi: SyncthingConfigApi?
+        get() = _configApiFlow.value
 
-    val clusterApi: SyncthingClusterApi
-        get() = _clusterApi ?: error("SyncthingClientHolder is not configured yet")
+    val clusterApi: SyncthingClusterApi?
+        get() = _clusterApi
 
     @Synchronized
     fun reconfigure(

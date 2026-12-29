@@ -173,7 +173,7 @@ public class RestApi {
     private int mLastOnlineDeviceCount = 0;
     private int mLastTotalSyncCompletion = -1;
 
-    private Boolean hasShutdown = false;
+    private volatile Boolean hasShutdown = false;
 
     private Gson mGson;
 
@@ -303,6 +303,9 @@ public class RestApi {
     }
 
     private void onReloadConfigComplete(String configResult) {
+        if (hasShutdown) {
+            return;
+        }
         Boolean configParseSuccess;
         synchronized (mConfigLock) {
             mConfig = mGson.fromJson(configResult, Config.class);
@@ -362,41 +365,45 @@ public class RestApi {
         }, error -> {
         });
 
+
         final var api = syncthingClientHolder.getClusterApi();
-        apiBridge.getPendingFolders(null, api,
-            (pendingFoldersDto) -> {
-                for (var folderEntry : pendingFoldersDto.entrySet()) {
-                    String folderId = folderEntry.getKey();
-                    var offeredBy = folderEntry.getValue().getOfferedBy();
-                    for (var offerEntry : offeredBy.entrySet()) {
-                        String deviceId = offerEntry.getKey();
-                        var offer = offerEntry.getValue();
-                        Log.d(TAG,
-                            "ORCC: folderId=" + folderId + ", label='" + offer.getLabel() + "', " +
-                                "deviceId=" + deviceId);
-                        // TODO - добавить проверку на null для deviceId, на случай гонок,
-                        //  избавить от Stream из не java либы
-                        Device matchingDevice = Stream.of(getDevices(false))
-                            .filter(d -> d.deviceID.equals(deviceId))
-                            .findFirst()
-                            .get();
-                        Boolean isNewFolder = Stream.of(getFolders())
-                            .noneMatch(f -> f.id.equals(folderId));
-                        mNotificationHandler.showFolderShareNotification(
-                            deviceId,
-                            matchingDevice.getDisplayName(),
-                            folderId,
-                            offer.getLabel(),
-                            offer.getReceiveEncrypted(),
-                            offer.getRemoteEncrypted(), isNewFolder);
+        if (api != null) {
+            apiBridge.getPendingFolders(null, api,
+                (pendingFoldersDto) -> {
+                    for (var folderEntry : pendingFoldersDto.entrySet()) {
+                        String folderId = folderEntry.getKey();
+                        var offeredBy = folderEntry.getValue().getOfferedBy();
+                        for (var offerEntry : offeredBy.entrySet()) {
+                            String deviceId = offerEntry.getKey();
+                            var offer = offerEntry.getValue();
+                            Log.d(TAG,
+                                "ORCC: folderId=" + folderId + ", label='" + offer.getLabel() +
+                                    "', " +
+                                    "deviceId=" + deviceId);
+                            // TODO - добавить проверку на null для deviceId, на случай гонок,
+                            //  избавить от Stream из не java либы
+                            Device matchingDevice = Stream.of(getDevices(false))
+                                .filter(d -> d.deviceID.equals(deviceId))
+                                .findFirst()
+                                .get();
+                            Boolean isNewFolder = Stream.of(getFolders())
+                                .noneMatch(f -> f.id.equals(folderId));
+                            mNotificationHandler.showFolderShareNotification(
+                                deviceId,
+                                matchingDevice.getDisplayName(),
+                                folderId,
+                                offer.getLabel(),
+                                offer.getReceiveEncrypted(),
+                                offer.getRemoteEncrypted(), isNewFolder);
+                        }
                     }
-                }
-                return Unit.INSTANCE;
-            },
-            error -> {
-                Log.e(TAG, "onReloadConfigComplete", error);
-                return Unit.INSTANCE;
-            });
+                    return Unit.INSTANCE;
+                },
+                error -> {
+                    Log.e(TAG, "onReloadConfigComplete", error);
+                    return Unit.INSTANCE;
+                });
+        }
 
         // Update cached device and folder information.
         final List<Folder> tmpFolders = getFolders();
@@ -407,8 +414,10 @@ public class RestApi {
         getRemoteDeviceStatus("");
 
         for (Folder folder : tmpFolders) {
+            if (folder.paused) continue;
             final List<SharedWithDevice> sharedWithDevices = folder.getSharedWithDevices();
             for (SharedWithDevice device : sharedWithDevices) {
+                if(device.deviceID.equals(mLocalDeviceId)) continue;
                 new GetRequest(mContext,
                     mUrl,
                     GetRequest.URI_DB_COMPLETION,
@@ -1113,8 +1122,14 @@ public class RestApi {
          * Query the required information so it will be available on a future call to this function.
          */
         LogV("getFolderStatus: Cache miss, folderId=\"" + folderId + "\". Performing query.");
+        if (hasShutdown) {
+            return cacheEntry;
+        }
         final var dbApi = syncthingClientHolder.getDbApi();
         final var configApi = syncthingClientHolder.getConfigApi();
+        if (dbApi == null || configApi == null) {
+            return cacheEntry;
+        }
         apiBridge.getFolderStatusWithConfig(folderId,
             dbApi,
             configApi,
@@ -1129,18 +1144,6 @@ public class RestApi {
                 Log.e(TAG, "getFolderStatus", error);
                 return Unit.INSTANCE;
             });
-//        TODO: remove after moving to retrofit
-//        new GetRequest(mContext, mUrl, GetRequest.URI_DB_STATUS, mApiKey, ImmutableMap.of
-//        ("folder", folderId), result -> {
-//            final Folder folder = getFolderByID(folderId);
-//            if (folder == null) {
-//                Log.e(TAG, "getFolderStatus#GetRequest#onResult: folderId == null");
-//                return;
-//            }
-//            mLocalCompletion.setFolderStatus(folderId, folder.paused, mGson.fromJson(result,
-//            FolderStatus.class));
-//        }, error -> {
-//        });
         return cacheEntry;
     }
 

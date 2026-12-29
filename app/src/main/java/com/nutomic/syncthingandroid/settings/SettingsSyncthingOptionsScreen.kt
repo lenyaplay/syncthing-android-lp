@@ -5,7 +5,6 @@ import android.os.Build
 import android.util.Log
 import android.widget.Toast
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -62,14 +61,6 @@ internal object Keys {
     const val DEVICE_NAME = "device_name"
     const val API_KEY = "api_key"
     const val USAGE_REPORTING = "usage_reporting"
-    const val INCOMING_RATE_LIMIT = "incoming_rate_limit"
-    const val OUTGOING_RATE_LIMIT = "outgoing_rate_limit"
-    const val NAT_TRAVERSAL = "nat_traversal"
-    const val LOCAL_DISCOVERY = "local_discovery"
-    const val GLOBAL_DISCOVERY = "global_discovery"
-    const val RELAYING = "relaying"
-    const val GLOBAL_SERVERS = "global_servers"
-
     const val WEB_GUI_PORT = "web_gui_port"
     const val WEB_GUI_REMOTE_ACCESS = "web_gui_remote_access"
     const val WEB_GUI_USERNAME = "web_gui_username"
@@ -118,6 +109,11 @@ fun SettingsSyncthingOptionsScreen(
                     val text = effect.message ?: resources.getString(R.string.generic_error)
                     Toast.makeText(context, text, Toast.LENGTH_LONG).show()
                 }
+                is SettingsSyncthingOptionsEffect.ShowInvalidInteger -> {
+                    val text =
+                        resources.getString(R.string.invalid_integer_value, effect.min, effect.max)
+                    Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+                }
             }
         }
     }
@@ -126,14 +122,6 @@ fun SettingsSyncthingOptionsScreen(
         val deviceName = rememberPreferenceState(Keys.DEVICE_NAME, "")
         val apiKey by rememberPreferenceState(Keys.API_KEY, "")
         val usageReporting = rememberPreferenceState(Keys.USAGE_REPORTING, false)
-
-        val incomingRateLimit = rememberPreferenceState(Keys.INCOMING_RATE_LIMIT, 0)
-        val outgoingRateLimit = rememberPreferenceState(Keys.OUTGOING_RATE_LIMIT, 0)
-        val natTraversal = rememberPreferenceState(Keys.NAT_TRAVERSAL, false)
-        val localDiscovery = rememberPreferenceState(Keys.LOCAL_DISCOVERY, false)
-        val globalDiscovery = rememberPreferenceState(Keys.GLOBAL_DISCOVERY, false)
-        val relaying = rememberPreferenceState(Keys.RELAYING, false)
-        val globalServers = rememberPreferenceState(Keys.GLOBAL_SERVERS, "default")
 
         val webGuiPort =
             rememberPreferenceState(Keys.WEB_GUI_PORT, Constants.DEFAULT_WEBGUI_TCP_PORT)
@@ -208,86 +196,71 @@ fun SettingsSyncthingOptionsScreen(
                     title = { Text(stringResource(R.string.listen_address)) },
                     summary = { Text(options.listenAddresses.joinToString()) },
                     value = options.listenAddresses.joinToString(),
-                    onValueChange = {
-                        vm.onListenAddressesChanged(it)
-                    },
+                    onValueChange = vm::onListenAddressesChanged,
                     textToValue = { it },
                     enabled = isLoaded,
                 )
             }
             item {
-                val rateLimitError =
-                    stringResource(R.string.invalid_integer_value, 0, Int.MAX_VALUE)
                 TextFieldPreference(
                     title = { Text(stringResource(R.string.max_recv_kbps)) },
-                    summary = { Text(incomingRateLimit.value.toString()) },
-                    state = incomingRateLimit,
-                    textToValue = {
-                        val newVal = it.toIntOrNull()
-                        if (newVal == null) {
-                            Toast.makeText(context, rateLimitError, Toast.LENGTH_LONG).show()
-                            null
-                        } else {
-                            newVal
-                        }
-                    },
-                    enabled = isStServiceActive,
+                    summary = { Text(options.maxRecvKbps.toString()) },
+                    value = options.maxRecvKbps,
+                    onValueChange = vm::onIncomingRateLimitChanged,
+                    textToValue = vm::parseRateLimit,
+                    enabled = isLoaded,
                 )
             }
             item {
-                val rateLimitError =
-                    stringResource(R.string.invalid_integer_value, 0, Int.MAX_VALUE)
                 TextFieldPreference(
                     title = { Text(stringResource(R.string.max_send_kbps)) },
-                    summary = { Text(outgoingRateLimit.value.toString()) },
-                    state = outgoingRateLimit,
-                    textToValue = {
-                        val newVal = it.toIntOrNull()
-                        if (newVal == null) {
-                            Toast.makeText(context, rateLimitError, Toast.LENGTH_LONG).show()
-                            null
-                        } else {
-                            newVal
-                        }
-                    },
-                    enabled = isStServiceActive,
+                    summary = { Text(options.maxSendKbps.toString()) },
+                    value = options.maxSendKbps,
+                    onValueChange = vm::onOutgoingRateLimitChanged,
+                    textToValue = vm::parseRateLimit,
+                    enabled = isLoaded,
                 )
             }
             item {
                 SwitchPreference(
                     title = { Text(stringResource(R.string.enable_nat_traversal)) },
-                    state = natTraversal,
-                    enabled = isStServiceActive,
+                    value = options.natEnabled,
+                    onValueChange = vm::onNatTraversalChanged,
+                    enabled = isLoaded,
                 )
             }
             item {
                 SwitchPreference(
                     title = { Text(stringResource(R.string.local_announce_enabled)) },
-                    state = localDiscovery,
-                    enabled = isStServiceActive,
+                    value = options.localAnnounceEnabled,
+                    onValueChange = vm::onLocalDiscoveryChanged,
+                    enabled = isLoaded,
                 )
             }
             item {
                 SwitchPreference(
                     title = { Text(stringResource(R.string.global_announce_enabled)) },
-                    state = globalDiscovery,
-                    enabled = isStServiceActive,
+                    value = options.globalAnnounceEnabled,
+                    onValueChange = vm::onGlobalDiscoveryChanged,
+                    enabled = isLoaded,
                 )
             }
             item {
                 SwitchPreference(
                     title = { Text(stringResource(R.string.enable_relaying)) },
-                    state = relaying,
-                    enabled = isStServiceActive,
+                    value = options.relaysEnabled,
+                    onValueChange = vm::onRelayingChanged,
+                    enabled = isLoaded,
                 )
             }
             item {
                 TextFieldPreference(
                     title = { Text(stringResource(R.string.global_announce_server)) },
-                    summary = { Text(globalServers.value) },
-                    state = globalServers,
+                    summary = { Text(options.globalAnnounceServers.joinToString()) },
+                    value = options.globalAnnounceServers.joinToString(),
+                    onValueChange = vm::onGlobalAnnounceServersChanged,
                     textToValue = { it },
-                    enabled = isStServiceActive,
+                    enabled = isLoaded,
                 )
             }
 
@@ -387,7 +360,6 @@ fun SettingsSyncthingOptionsScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ClearStVersionPreference(
     stService: SyncthingService?,

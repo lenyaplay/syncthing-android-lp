@@ -1,6 +1,5 @@
 package com.nutomic.syncthingandroid.settings.syncthingoptions
 
-import android.content.Intent
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -13,7 +12,6 @@ import com.nutomic.syncthingandroid.http.retrofit.data.dto.OptionsConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchOptionsConfigDto
 import com.nutomic.syncthingandroid.service.Constants
 import com.nutomic.syncthingandroid.service.RestApi
-import com.nutomic.syncthingandroid.service.SyncthingService
 import com.nutomic.syncthingandroid.settings.BIND_ALL
 import com.nutomic.syncthingandroid.settings.BIND_LOCALHOST
 import com.nutomic.syncthingandroid.settings.Keys
@@ -36,11 +34,12 @@ private val LIST_SPLITTER = Splitter.on(",").trimResults().omitEmptyStrings()
 
 sealed interface SettingsSyncthingOptionsEffect {
     data class ShowError(val message: String? = null) : SettingsSyncthingOptionsEffect
+
+    data class ShowInvalidInteger(val min: Int, val max: Int) : SettingsSyncthingOptionsEffect
 }
 
 @OptIn(FlowPreview::class)
 class SettingsSyncthingOptionsViewModel(
-    private val restartService: (RestApi) -> Unit,
     private val optionsRepository: OptionsRepository,
 ) : ViewModel() {
     val apiPrefFlow: MutableStateFlow<Preferences> = MutableStateFlow(MapPreferences())
@@ -59,17 +58,7 @@ class SettingsSyncthingOptionsViewModel(
                 if (prefs == lastSyncedPrefs) return@collect
                 val api = currentRestApi ?: return@collect
                 lastSyncedPrefs = prefs
-
-                val localDiscoveryBefore = api.options?.localAnnounceEnabled
                 api.preferences = prefs
-                val localDiscoveryAfter = prefs.asMap()[Keys.LOCAL_DISCOVERY] as Boolean?
-                if (
-                    localDiscoveryBefore != null &&
-                        localDiscoveryAfter != null &&
-                        localDiscoveryBefore != localDiscoveryAfter
-                ) {
-                    restartService(api)
-                }
             }
         }
     }
@@ -77,22 +66,75 @@ class SettingsSyncthingOptionsViewModel(
     fun onListenAddressesChanged(listenAddressesText: String) {
         val listenAddresses =
             LIST_SPLITTER.splitToList(listenAddressesText).ifEmpty { listOf("default") }
+        if (listenAddresses == options.value?.listenAddresses) return
         patchOptions(PatchOptionsConfigDto(listenAddresses = listenAddresses))
     }
 
-    private fun patchOptions(patch: PatchOptionsConfigDto) {
+    fun onIncomingRateLimitChanged(maxRecvKbps: Int) {
+        if (maxRecvKbps == options.value?.maxRecvKbps) return
+        patchOptions(PatchOptionsConfigDto(maxRecvKbps = maxRecvKbps))
+    }
+
+    fun onOutgoingRateLimitChanged(maxSendKbps: Int) {
+        if (maxSendKbps == options.value?.maxSendKbps) return
+        patchOptions(PatchOptionsConfigDto(maxSendKbps = maxSendKbps))
+    }
+
+    fun onNatTraversalChanged(enabled: Boolean) {
+        if (enabled == options.value?.natEnabled) return
+        patchOptions(PatchOptionsConfigDto(natEnabled = enabled))
+    }
+
+    fun onLocalDiscoveryChanged(enabled: Boolean) {
+        if (enabled == options.value?.localAnnounceEnabled) return
+        patchOptions(PatchOptionsConfigDto(localAnnounceEnabled = enabled))
+    }
+
+    fun onGlobalDiscoveryChanged(enabled: Boolean) {
+        if (enabled == options.value?.globalAnnounceEnabled) return
+        patchOptions(PatchOptionsConfigDto(globalAnnounceEnabled = enabled))
+    }
+
+    fun onRelayingChanged(enabled: Boolean) {
+        if (enabled == options.value?.relaysEnabled) return
+        patchOptions(PatchOptionsConfigDto(relaysEnabled = enabled))
+    }
+
+    fun onGlobalAnnounceServersChanged(serversText: String) {
+        val servers = LIST_SPLITTER.splitToList(serversText).ifEmpty { listOf("default") }
+        if (servers == options.value?.globalAnnounceServers) return
+        patchOptions(PatchOptionsConfigDto(globalAnnounceServers = servers))
+    }
+
+    fun parseRateLimit(text: String): Int? {
+        val parsed = text.trim().toIntOrNull()
+        if (parsed == null || parsed < 0) {
+            _effects.trySend(SettingsSyncthingOptionsEffect.ShowInvalidInteger(0, Int.MAX_VALUE))
+            return null
+        }
+        return parsed
+    }
+
+    private fun patchOptions(
+        patch: PatchOptionsConfigDto,
+        onSuccess: (() -> Unit)? = null,
+    ) {
         viewModelScope.launch {
-            optionsRepository.patchOptions(patch).onFailure { error ->
-                Log.w(TAG, "Failed to update Syncthing options", error)
-                val errorBody = (error as? HttpException)?.response()?.errorBody()
-                val details =
-                    try {
-                        errorBody?.string()?.trim()?.takeIf { it.isNotEmpty() }
-                    } catch (_: Exception) {
-                        null
-                    }
-                _effects.send(SettingsSyncthingOptionsEffect.ShowError(details))
-            }
+            optionsRepository
+                .patchOptions(patch)
+                .onSuccess { onSuccess?.invoke() }
+                .onFailure { error ->
+                    Log.w(TAG, "Failed to update Syncthing options", error)
+                    // TODO: switch to dispatcher io errorBody retrieving
+                    val errorBody = (error as? HttpException)?.response()?.errorBody()
+                    val details =
+                        try {
+                            errorBody?.string()?.trim()?.takeIf { it.isNotEmpty() }
+                        } catch (_: Exception) {
+                            null
+                        }
+                    _effects.send(SettingsSyncthingOptionsEffect.ShowError(details))
+                }
         }
     }
 
@@ -111,17 +153,8 @@ class SettingsSyncthingOptionsViewModel(
             optionsRepository: OptionsRepository,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
-                val app =
-                    checkNotNull(this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY])
                 SettingsSyncthingOptionsViewModel(
                     optionsRepository = optionsRepository,
-                    restartService = { api ->
-                        api.sendConfig {
-                            val intent = Intent(app, SyncthingService::class.java)
-                            intent.action = SyncthingService.ACTION_RESTART
-                            app.startService(intent)
-                        }
-                    },
                 )
             }
         }
@@ -138,13 +171,6 @@ private var RestApi.preferences: Preferences
         values[Keys.USAGE_REPORTING] = this.isUsageReportingAccepted
 
         this.options?.let { options ->
-            values[Keys.INCOMING_RATE_LIMIT] = options.maxRecvKbps
-            values[Keys.OUTGOING_RATE_LIMIT] = options.maxSendKbps
-            values[Keys.NAT_TRAVERSAL] = options.natEnabled
-            values[Keys.LOCAL_DISCOVERY] = options.localAnnounceEnabled
-            values[Keys.GLOBAL_DISCOVERY] = options.globalAnnounceEnabled
-            values[Keys.RELAYING] = options.relaysEnabled
-            values[Keys.GLOBAL_SERVERS] = options.globalAnnounceServers.joinToString()
             values[Keys.CRASH_REPORTING] = options.crashReportingEnabled
         }
 
@@ -160,7 +186,6 @@ private var RestApi.preferences: Preferences
         return MapPreferences(values)
     }
     set(value) {
-        val splitter = Splitter.on(",").trimResults().omitEmptyStrings()
         val valueMap = value.asMap()
 
         // update calls that change internal state of RestApi
@@ -171,28 +196,6 @@ private var RestApi.preferences: Preferences
         val gui = this.gui
         for ((key, mapValue) in valueMap) {
             when (key) {
-                Keys.INCOMING_RATE_LIMIT -> {
-                    options.maxRecvKbps = mapValue as Int
-                }
-                Keys.OUTGOING_RATE_LIMIT -> {
-                    options.maxSendKbps = mapValue as Int
-                }
-                Keys.NAT_TRAVERSAL -> {
-                    options.natEnabled = mapValue as Boolean
-                }
-                Keys.LOCAL_DISCOVERY -> {
-                    options.localAnnounceEnabled = mapValue as Boolean
-                }
-                Keys.GLOBAL_DISCOVERY -> {
-                    options.globalAnnounceEnabled = mapValue as Boolean
-                }
-                Keys.RELAYING -> {
-                    options.relaysEnabled = mapValue as Boolean
-                }
-                Keys.GLOBAL_SERVERS -> {
-                    val servers = splitter.splitToList(mapValue as String)
-                    options.globalAnnounceServers = servers.toTypedArray()
-                }
                 Keys.CRASH_REPORTING -> {
                     options.crashReportingEnabled = mapValue as Boolean
                 }

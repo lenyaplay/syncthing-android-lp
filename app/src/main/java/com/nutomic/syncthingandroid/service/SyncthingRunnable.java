@@ -7,8 +7,6 @@ import android.net.ConnectivityManager;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.RouteInfo;
-import android.net.wifi.WifiManager;
-import android.net.wifi.WifiManager.MulticastLock;
 import android.os.Build;
 import android.text.TextUtils;
 import android.util.Log;
@@ -17,9 +15,7 @@ import com.google.common.base.Charsets;
 import com.google.common.io.Files;
 import com.nutomic.syncthingandroid.R;
 import com.nutomic.syncthingandroid.SyncthingApp;
-import com.nutomic.syncthingandroid.util.ConfigXml;
 import com.nutomic.syncthingandroid.util.FileUtils;
-import com.nutomic.syncthingandroid.util.Util;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -84,7 +80,8 @@ public class SyncthingRunnable implements Runnable {
         ((SyncthingApp) context.getApplicationContext()).component().inject(this);
         ENABLE_VERBOSE_LOG = AppPrefs.getPrefVerboseLog(mPreferences);
         mContext = context;
-        // Example: mSyncthingBinary="/data/app/${applicationId}-8HsN-IsVtZXc8GrE5-Hepw==/lib/x86/libsyncthingnative.so"
+        // Example: mSyncthingBinary="/data/app/${applicationId}-8HsN-IsVtZXc8GrE5-Hepw==/lib/x86
+        // /libsyncthingnative.so"
         mSyncthingBinary = Constants.getSyncthingBinary(mContext);
         mSyncthingLogFile = Constants.getSyncthingLogFile(mContext);
 
@@ -103,7 +100,8 @@ public class SyncthingRunnable implements Runnable {
                 mCommand = new String[]{mSyncthingBinary.getPath(), "debug", "reset-database"};
                 break;
             case resetdeltas:
-                mCommand = new String[]{mSyncthingBinary.getPath(), "serve", "--debug-reset-delta-idxs"};
+                mCommand = new String[]{mSyncthingBinary.getPath(), "serve", "--debug-reset-delta" +
+                    "-idxs"};
                 break;
             default:
                 throw new InvalidParameterException("Unknown command option");
@@ -120,29 +118,17 @@ public class SyncthingRunnable implements Runnable {
     }
 
     public String run(boolean returnStdOut) throws ExecutableNotFoundException {
-        Boolean sendStopToService = false;
-        Boolean restartSyncthingNative = false;
+        boolean sendStopToService = false;
+        boolean restartSyncthingNative = false;
         int exitCode;
         String capturedStdOut = "";
 
         // Trim Syncthing log.
         trimSyncthingLogFile();
 
-        MulticastLock multicastLock = null;
+
         Process process = null;
         try {
-            // Android 11 blocks local discovery if we did not acquire MulticastLock.
-            // The lock lets every broadcast and multicast packet on the network wake the
-            // device, so only take it when local discovery is on.
-            if (isLocalDiscoveryEnabled()) {
-                WifiManager wifi = (WifiManager) mContext.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-                multicastLock = wifi.createMulticastLock("multicastLock");
-                multicastLock.setReferenceCounted(true);
-                multicastLock.acquire();
-            } else {
-                Log.i(TAG, "Local discovery is disabled, not acquiring MulticastLock.");
-            }
-
             /**
              * Setup and run a new syncthing instance
              */
@@ -156,7 +142,8 @@ public class SyncthingRunnable implements Runnable {
             if (returnStdOut) {
                 BufferedReader br = null;
                 try {
-                    br = new BufferedReader(new InputStreamReader(process.getInputStream(), Charsets.UTF_8));
+                    br = new BufferedReader(new InputStreamReader(process.getInputStream(),
+                        Charsets.UTF_8));
                     String line;
                     while ((line = br.readLine()) != null) {
                         Log.i(TAG_NATIVE, line);
@@ -186,17 +173,24 @@ public class SyncthingRunnable implements Runnable {
             switch (exitCode) {
                 case 0:
                 case 137:
-                    Log.i(TAG, "Syncthing was shut down normally via API or SIGKILL. Exit code = " + exitCode);
+                    Log.i(TAG,
+                        "Syncthing was shut down normally via API or SIGKILL. Exit code = " + exitCode);
                     break;
                 case 1:
-                    Log.w(TAG, "exit reason = exitError. Another Syncthing instance may be already running.");
-                    mNotificationHandler.showCrashedNotification(R.string.notification_crash_title, Integer.toString(exitCode));
+                    Log.w(TAG,
+                        "exit reason = exitError. Another Syncthing instance may be already " +
+                            "running.");
+                    mNotificationHandler.showCrashedNotification(R.string.notification_crash_title,
+                        Integer.toString(exitCode));
                     sendStopToService = true;
                     break;
                 case 2:
                     // This should not happen as STNOUPGRADE is set.
-                    Log.w(TAG, "exit reason = exitNoUpgradeAvailable. Another Syncthing instance may be already running.");
-                    mNotificationHandler.showCrashedNotification(R.string.notification_crash_title, Integer.toString(exitCode));
+                    Log.w(TAG,
+                        "exit reason = exitNoUpgradeAvailable. Another Syncthing instance may be " +
+                            "already running.");
+                    mNotificationHandler.showCrashedNotification(R.string.notification_crash_title,
+                        Integer.toString(exitCode));
                     sendStopToService = true;
                     break;
                 case 3:
@@ -207,26 +201,25 @@ public class SyncthingRunnable implements Runnable {
                 case 9:
                     // Native was force killed.
                     Log.w(TAG, "exit reason = exitForceKill.");
-                    mNotificationHandler.showCrashedNotification(R.string.notification_crash_title, Integer.toString(exitCode));
+                    mNotificationHandler.showCrashedNotification(R.string.notification_crash_title,
+                        Integer.toString(exitCode));
                     sendStopToService = true;
                     break;
                 case 64:
                     Log.w(TAG, "exit reason = exitInvalidCommandLine.");
-                    mNotificationHandler.showCrashedNotification(R.string.notification_crash_title, Integer.toString(exitCode));
+                    mNotificationHandler.showCrashedNotification(R.string.notification_crash_title,
+                        Integer.toString(exitCode));
                     sendStopToService = true;
                     break;
                 default:
                     Log.w(TAG, "Syncthing exited unexpectedly. Exit code = " + exitCode);
-                    mNotificationHandler.showCrashedNotification(R.string.notification_crash_title, Integer.toString(exitCode));
+                    mNotificationHandler.showCrashedNotification(R.string.notification_crash_title,
+                        Integer.toString(exitCode));
                     sendStopToService = true;
             }
         } catch (IOException | InterruptedException e) {
             Log.e(TAG, "Failed to execute syncthing binary or read output", e);
         } finally {
-            if (multicastLock != null) {
-                multicastLock.release();
-                multicastLock = null;
-            }
             if (process != null) {
                 process.destroy();
             }
@@ -235,7 +228,7 @@ public class SyncthingRunnable implements Runnable {
         // Restart syncthing if it exited unexpectedly while running on a separate thread.
         if (!returnStdOut && restartSyncthingNative) {
             mContext.startService(new Intent(mContext, SyncthingService.class)
-                    .setAction(SyncthingService.ACTION_RESTART));
+                .setAction(SyncthingService.ACTION_RESTART));
         }
 
         // Notify {@link SyncthingService} that service state State.ACTIVE is no longer valid.
@@ -250,22 +243,8 @@ public class SyncthingRunnable implements Runnable {
         return capturedStdOut;
     }
 
-    /**
-     * Reads localAnnounceEnabled from config.xml. Falls back to true, which keeps the old
-     * behaviour of always acquiring MulticastLock, if the config can't be read.
-     */
-    private boolean isLocalDiscoveryEnabled() {
-        try {
-            ConfigXml configXml = new ConfigXml(mContext);
-            configXml.loadConfig();
-            return configXml.getOptions().localAnnounceEnabled;
-        } catch (Exception e) {
-            Log.w(TAG, "isLocalDiscoveryEnabled: Failed to read config, assuming true", e);
-            return true;
-        }
-    }
-
-    private void putCustomEnvironmentVariables(Map<String, String> environment, SharedPreferences sp) {
+    private void putCustomEnvironmentVariables(Map<String, String> environment,
+                                               SharedPreferences sp) {
         String customEnvironment = sp.getString(Constants.PREF_ENVIRONMENT_VARIABLES, null);
         if (TextUtils.isEmpty(customEnvironment))
             return;
@@ -293,7 +272,8 @@ public class SyncthingRunnable implements Runnable {
                 while ((line = br.readLine()) != null) {
                     /*
                     if (ENABLE_VERBOSE_LOG) {
-                        String lineWithoutTimestamp = line.replaceFirst("\\d{4}/\\d{2}/\\d{2} \\d{2}:\\d{2}:\\d{2} ?", "");
+                        String lineWithoutTimestamp = line.replaceFirst("\\d{4}/\\d{2}/\\d{2}
+                        \\d{2}:\\d{2}:\\d{2} ?", "");
                         Log.println(priority, TAG_NATIVE, lineWithoutTimestamp);
                     }
                     */
@@ -303,12 +283,10 @@ public class SyncthingRunnable implements Runnable {
             } catch (IOException e) {
                 Log.w(TAG, "Failed to read Syncthing's command line output", e);
             }
-            if (br != null) {
-                try {
-                    br.close();
-                } catch (IOException e) {
-                    Log.w(TAG, "log: Failed to close bufferedReader", e);
-                }
+            try {
+                br.close();
+            } catch (IOException e) {
+                Log.w(TAG, "log: Failed to close bufferedReader", e);
             }
         });
         t.start();
@@ -407,7 +385,7 @@ public class SyncthingRunnable implements Runnable {
         // Set config, key and database directory.
         targetEnv.put("STHOMEDIR", mContext.getFilesDir().toString());
         targetEnv.put("STTRACE", TextUtils.join(" ",
-                mPreferences.getStringSet(Constants.PREF_DEBUG_FACILITIES_ENABLED, new HashSet<>())));
+            mPreferences.getStringSet(Constants.PREF_DEBUG_FACILITIES_ENABLED, new HashSet<>())));
         targetEnv.put("STMONITORED", "1");
         targetEnv.put("STNOUPGRADE", "1");
         targetEnv.put("STVERSIONEXTRA", mContext.getString(R.string.app_name));
@@ -425,7 +403,8 @@ public class SyncthingRunnable implements Runnable {
             targetEnv.put("all_proxy", "socks5://localhost:9050");
             targetEnv.put("ALL_PROXY_NO_FALLBACK", "1");
         } else {
-            String socksProxyAddress = mPreferences.getString(Constants.PREF_SOCKS_PROXY_ADDRESS, "");
+            String socksProxyAddress = mPreferences.getString(Constants.PREF_SOCKS_PROXY_ADDRESS,
+                "");
             if (!socksProxyAddress.equals("")) {
                 targetEnv.put("all_proxy", socksProxyAddress);
             }
@@ -449,12 +428,14 @@ public class SyncthingRunnable implements Runnable {
         return targetEnv;
     }
 
-    private Process setupAndLaunch(HashMap<String, String> env) throws IOException, ExecutableNotFoundException {
+    private Process setupAndLaunch(HashMap<String, String> env) throws IOException,
+        ExecutableNotFoundException {
         // Check if "libsyncthingnative.so" exists.
         if (mCommand.length > 0) {
             File libSyncthing = new File(mCommand[0]);
             if (!libSyncthing.exists()) {
-                Log.e(TAG, "CRITICAL - Syncthing core binary is missing in APK package location " + mCommand[0]);
+                Log.e(TAG,
+                    "CRITICAL - Syncthing core binary is missing in APK package location " + mCommand[0]);
                 throw new ExecutableNotFoundException(mCommand[0]);
             }
         }
@@ -482,7 +463,8 @@ public class SyncthingRunnable implements Runnable {
     }
 
     public static String getGatewayIpV4(final Context context) {
-        ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+        ConnectivityManager cm =
+            (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
         Network activeNetwork = cm.getActiveNetwork();
         if (activeNetwork == null) return null;
 

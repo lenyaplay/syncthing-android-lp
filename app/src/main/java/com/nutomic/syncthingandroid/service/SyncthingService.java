@@ -264,7 +264,8 @@ public class SyncthingService extends Service {
     SharedPreferences mPreferences;
     @Inject
     SyncthingClientHolder mSyncthingClientHolder;
-
+    @Inject
+    MulticastLockController mMulticastLockController;
     /**
      * Object that must be locked upon accessing mCurrentState
      */
@@ -875,6 +876,9 @@ public class SyncthingService extends Service {
         }
         Log.i(TAG, "onServiceStateChange: from " + mCurrentState + " to " + newState);
         mCurrentState = newState;
+        mMulticastLockController.setSyncthingRunning(
+            newState == State.STARTING || newState == State.ACTIVE
+        );
         mHandler.post(() -> {
             mNotificationHandler.updatePersistentNotification(this);
             Iterator<OnServiceStateChangeListener> it = mOnServiceStateChangeListeners.iterator();
