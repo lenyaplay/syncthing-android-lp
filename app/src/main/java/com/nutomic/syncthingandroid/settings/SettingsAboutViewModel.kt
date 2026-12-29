@@ -14,6 +14,7 @@ import com.nutomic.syncthingandroid.util.Util
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
@@ -44,15 +45,15 @@ private data class LocalAboutInfo(
 )
 
 class SettingsAboutViewModel(
-    private val appVersion: String?,
+    appVersion: String?,
     systemApiFlow: StateFlow<SyncthingSystemApi?>,
-    private val cachedBinaryVersion: () -> String?,
-    private val calculateDbSize: suspend () -> Long?,
-    private val getOpenFileLimit: suspend () -> String?,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    cachedBinaryVersion: () -> String?,
+    calculateDbSize: suspend () -> Long?,
+    getOpenFileLimit: suspend () -> String?,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
-    private val localInfoFlow = flow<LocalAboutInfo?> {
+    private val localInfoFlow: Flow<LocalAboutInfo?> = flow<LocalAboutInfo?> {
         val info = withContext(ioDispatcher) {
             LocalAboutInfo(
                 dbSizeBytes = calculateDbSize(),
@@ -64,7 +65,7 @@ class SettingsAboutViewModel(
     }.onStart { emit(null) }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private val liveVersionFlow = systemApiFlow
+    private val liveVersionFlow: Flow<String?> = systemApiFlow
         .filterNotNull()
         .mapLatest(::fetchVersion)
         .onStart { emit(null) }
