@@ -3,7 +3,9 @@ package com.nutomic.syncthingandroid.http.retrofit.data.remote
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.CreateFolderConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.GuiConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.OptionsConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchGuiConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchOptionsConfigDto
 import kotlinx.serialization.json.JsonObject
 import retrofit2.http.Body
@@ -18,9 +20,14 @@ interface SyncthingConfigApi {
     @GET("rest/config/folders") suspend fun getFolders(): List<FolderConfigDto>
 
     @GET("rest/config/folders/{id}")
-    suspend fun getFolder(@Path("id") folderId: String): FolderConfigDto
+    suspend fun getFolder(
+        @Path("id") folderId: String,
+    ): FolderConfigDto
 
-    @POST("rest/config/folders") suspend fun addFolder(@Body folder: CreateFolderConfigDto)
+    @POST("rest/config/folders")
+    suspend fun addFolder(
+        @Body folder: CreateFolderConfigDto,
+    )
 
     /** Apply partial updates to the folder configuration. */
     @PATCH("rest/config/folders/{id}")
@@ -39,18 +46,29 @@ interface SyncthingConfigApi {
         @Body folder: FolderConfigDto,
     )
 
-    @DELETE("rest/config/folders/{id}") suspend fun deleteFolder(@Path("id") folderId: String)
+    @DELETE("rest/config/folders/{id}")
+    suspend fun deleteFolder(
+        @Path("id") folderId: String,
+    )
 
     @GET("rest/config/devices") suspend fun getDevices(): List<DeviceConfigDto>
 
     @GET("rest/config/devices/{id}")
-    suspend fun getDevice(@Path("id") deviceId: String): DeviceConfigDto
+    suspend fun getDevice(
+        @Path("id") deviceId: String,
+    ): DeviceConfigDto
 
-    @GET("rest/config/options")
-    suspend fun getOptions(): OptionsConfigDto
+    @GET("rest/config/options") suspend fun getOptions(): OptionsConfigDto
 
     @PATCH("rest/config/options")
     suspend fun patchOptions(
         @Body changes: PatchOptionsConfigDto,
+    )
+
+    @GET("rest/config/gui") suspend fun getGui(): GuiConfigDto
+
+    @PATCH("rest/config/gui")
+    suspend fun patchGui(
+        @Body changes: PatchGuiConfigDto,
     )
 }

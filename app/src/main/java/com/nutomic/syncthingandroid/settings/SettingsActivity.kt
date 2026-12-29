@@ -19,6 +19,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.lifecycle.lifecycleScope
 import com.nutomic.syncthingandroid.SyncthingApp
 import com.nutomic.syncthingandroid.activities.SyncthingActivity
+import com.nutomic.syncthingandroid.http.retrofit.GuiRepository
 import com.nutomic.syncthingandroid.http.retrofit.OptionsRepository
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder
 import com.nutomic.syncthingandroid.service.Constants
@@ -57,13 +58,15 @@ class SettingsActivity : SyncthingActivity() {
 
     private val settingsSyncthingOptionsViewModel: SettingsSyncthingOptionsViewModel by viewModels {
         SettingsSyncthingOptionsViewModel.factory(
-            optionsRepository = optionsRepository
+            optionsRepository = optionsRepository,
+            guiRepository = guiRepository,
         )
     }
 
     @Inject lateinit var syncthingClientHolder: SyncthingClientHolder
     @Inject lateinit var sharedPreferences: SharedPreferences
     @Inject lateinit var optionsRepository: OptionsRepository
+    @Inject lateinit var guiRepository: GuiRepository
     lateinit var prefFlow: MutableStateFlow<Preferences>
 
     @Inject lateinit var notificationHandler: NotificationHandler

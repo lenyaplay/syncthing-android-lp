@@ -25,6 +25,7 @@ import com.google.gson.JsonObject;
 
 import com.nutomic.syncthingandroid.R;
 import com.nutomic.syncthingandroid.SyncthingApp;
+import com.nutomic.syncthingandroid.http.retrofit.GuiRepository;
 import com.nutomic.syncthingandroid.http.retrofit.OptionsRepository;
 import com.nutomic.syncthingandroid.model.Device;
 import com.nutomic.syncthingandroid.model.Event;
@@ -70,6 +71,8 @@ public class EventProcessor implements Runnable, RestApi.OnReceiveEventListener 
     SharedPreferences mPreferences;
     @Inject
     OptionsRepository mOptionsRepository;
+    @Inject
+    GuiRepository mGuiRepository;
     @Inject
     NotificationHandler mNotificationHandler;
 
@@ -121,6 +124,7 @@ public class EventProcessor implements Runnable, RestApi.OnReceiveEventListener 
                     mRestApi.reloadConfig();
                 }
                 mOptionsRepository.refreshAsync();
+                mGuiRepository.refreshAsync();
                 break;
             case "DeviceConnected":
                 mRestApi.updateRemoteDeviceConnected(

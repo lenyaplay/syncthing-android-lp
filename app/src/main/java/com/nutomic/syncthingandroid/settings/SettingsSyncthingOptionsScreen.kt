@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.EntryProviderScope
 import com.nutomic.syncthingandroid.R
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.GuiConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.OptionsConfigDto
 import com.nutomic.syncthingandroid.model.Folder
 import com.nutomic.syncthingandroid.service.Constants
@@ -59,18 +60,7 @@ fun EntryProviderScope<SettingsRoute>.settingsSyncthingOptionsEntry(
 
 internal object Keys {
     const val DEVICE_NAME = "device_name"
-    const val API_KEY = "api_key"
-    const val USAGE_REPORTING = "usage_reporting"
-    const val WEB_GUI_PORT = "web_gui_port"
-    const val WEB_GUI_REMOTE_ACCESS = "web_gui_remote_access"
-    const val WEB_GUI_USERNAME = "web_gui_username"
-    const val WEB_GUI_PASSWORD = Constants.PREF_WEBUI_PASSWORD
-
-    const val CRASH_REPORTING = "crash_reporting"
 }
-
-internal const val BIND_ALL = "0.0.0.0"
-internal const val BIND_LOCALHOST = "127.0.0.1"
 
 @Composable
 fun SettingsSyncthingOptionsScreen(
@@ -83,8 +73,6 @@ fun SettingsSyncthingOptionsScreen(
     val scope = LocalActivityScope.current
     val navigator = LocalSettingsNavigator.current
 
-    val sharedPrefWebGuiPassword = rememberPreferenceState(Constants.PREF_WEBUI_PASSWORD, "")
-
     val isStServiceActive by
         remember(stService, stServiceTick) {
             derivedStateOf {
@@ -96,6 +84,14 @@ fun SettingsSyncthingOptionsScreen(
     val loadedOptions by vm.options.collectAsStateWithLifecycle()
     val isLoaded = loadedOptions != null
     val options = loadedOptions ?: OptionsConfigDto()
+
+    val urVersionMax by vm.urVersionMax.collectAsStateWithLifecycle()
+    val isUsageReportingAccepted = loadedOptions?.isUsageReportingAccepted(urVersionMax) == true
+
+    val loadedGui by vm.gui.collectAsStateWithLifecycle()
+    val isGuiLoaded = loadedGui != null
+    val gui = loadedGui ?: GuiConfigDto()
+    val webGuiPassword by vm.webGuiPassword.collectAsStateWithLifecycle()
 
     LaunchedEffect(stService?.api, isStServiceActive) {
         vm.onRestApiChanged(if (isStServiceActive) stService?.api else null)
@@ -114,23 +110,18 @@ fun SettingsSyncthingOptionsScreen(
                         resources.getString(R.string.invalid_integer_value, effect.min, effect.max)
                     Toast.makeText(context, text, Toast.LENGTH_LONG).show()
                 }
+                is SettingsSyncthingOptionsEffect.ShowInvalidPort -> {
+                    val text =
+                        resources.getString(R.string.invalid_port_number, effect.min, effect.max)
+                    Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+                }
             }
         }
     }
 
     ProvidePreferenceFlow(vm.apiPrefFlow) {
         val deviceName = rememberPreferenceState(Keys.DEVICE_NAME, "")
-        val apiKey by rememberPreferenceState(Keys.API_KEY, "")
-        val usageReporting = rememberPreferenceState(Keys.USAGE_REPORTING, false)
-
-        val webGuiPort =
-            rememberPreferenceState(Keys.WEB_GUI_PORT, Constants.DEFAULT_WEBGUI_TCP_PORT)
-        val webGuiRemoteAccess = rememberPreferenceState(Keys.WEB_GUI_REMOTE_ACCESS, false)
-        val webGuiUsername = rememberPreferenceState(Keys.WEB_GUI_USERNAME, "syncthing")
-        val webGuiPassword =
-            rememberPreferenceState(Keys.WEB_GUI_PASSWORD, sharedPrefWebGuiPassword.value)
-
-        val crashReporting = rememberPreferenceState(Keys.CRASH_REPORTING, true)
+        val apiKey = gui.apiKey
 
         SettingsScaffold(
             title = stringResource(R.string.category_syncthing_options),
@@ -175,14 +166,15 @@ fun SettingsSyncthingOptionsScreen(
                             }
                         }
                     },
-                    enabled = isStServiceActive,
+                    enabled = isGuiLoaded,
                 )
             }
             item {
                 SwitchPreference(
                     title = { Text(stringResource(R.string.usage_reporting)) },
-                    state = usageReporting,
-                    enabled = isStServiceActive,
+                    value = isUsageReportingAccepted,
+                    onValueChange = vm::onUsageReportingChanged,
+                    enabled = isLoaded,
                 )
             }
 
@@ -270,50 +262,41 @@ fun SettingsSyncthingOptionsScreen(
                 )
             }
             item {
-                val portError = stringResource(R.string.invalid_port_number, 1024, 65535)
                 TextFieldPreference(
                     title = { Text(stringResource(R.string.webui_tcp_port_title)) },
-                    summary = { Text(webGuiPort.value.toString()) },
-                    state = webGuiPort,
-                    textToValue = {
-                        val newValue = it.toIntOrNull()
-                        if (newValue == null || newValue !in 1024..65535) {
-                            Toast.makeText(context, portError, Toast.LENGTH_LONG).show()
-                            null
-                        } else {
-                            newValue
-                        }
-                    },
-                    enabled = isStServiceActive,
+                    summary = { Text(gui.bindPort.toString()) },
+                    value = gui.bindPort,
+                    onValueChange = vm::onWebGuiPortChanged,
+                    textToValue = vm::parseWebGuiPort,
+                    enabled = isGuiLoaded,
                 )
             }
             item {
                 SwitchPreference(
                     title = { Text(stringResource(R.string.webui_remote_access_title)) },
                     summary = { Text(stringResource(R.string.webui_remote_access_summary)) },
-                    state = webGuiRemoteAccess,
-                    enabled = isStServiceActive,
+                    value = gui.isRemoteAccess,
+                    onValueChange = vm::onWebGuiRemoteAccessChanged,
+                    enabled = isGuiLoaded,
                 )
             }
             item {
                 TextFieldPreference(
                     title = { Text(stringResource(R.string.webui_username_title)) },
-                    summary = { Text(webGuiUsername.value) },
-                    state = webGuiUsername,
+                    summary = { Text(gui.user) },
+                    value = gui.user,
+                    onValueChange = vm::onWebGuiUsernameChanged,
                     textToValue = { it },
-                    enabled = isStServiceActive,
+                    enabled = isGuiLoaded,
                 )
             }
             item {
                 TextFieldPreference(
                     title = { Text(stringResource(R.string.webui_password_title)) },
-                    value = webGuiPassword.value,
-                    onValueChange = {
-                        webGuiPassword.value = it
-                        sharedPrefWebGuiPassword.value = it
-                    },
+                    value = webGuiPassword,
+                    onValueChange = vm::onWebGuiPasswordChanged,
                     textToValue = { it },
-                    enabled = isStServiceActive,
+                    enabled = isGuiLoaded,
                 )
             }
 
@@ -325,8 +308,9 @@ fun SettingsSyncthingOptionsScreen(
             item {
                 SwitchPreference(
                     title = { Text(stringResource(R.string.crash_reporting)) },
-                    state = crashReporting,
-                    enabled = isStServiceActive,
+                    value = options.crashReportingEnabled,
+                    onValueChange = vm::onCrashReportingChanged,
+                    enabled = isLoaded,
                 )
             }
             item {

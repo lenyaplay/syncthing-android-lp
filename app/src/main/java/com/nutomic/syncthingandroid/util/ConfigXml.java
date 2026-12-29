@@ -9,6 +9,7 @@ import androidx.preference.PreferenceManager;
 import android.text.TextUtils;
 import android.util.Log;
 
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchGuiConfigDto;
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchOptionsConfigDto;
 import com.nutomic.syncthingandroid.model.Device;
 import com.nutomic.syncthingandroid.model.Folder;
@@ -1450,6 +1451,29 @@ public class ConfigXml {
                 "crashReportingEnabled",
                 patch.getCrashReportingEnabled()
             ) || changed;
+        }
+        return changed;
+    }
+
+    public boolean patchGui(final PatchGuiConfigDto patch) {
+        Element elementGui = getGuiElement();
+        if (elementGui == null) {
+            Log.e(TAG, "patchGui: elementGui == null");
+            throw new IllegalStateException("Missing <gui> element in config.xml");
+        }
+
+        boolean changed = false;
+        if (patch.getAddress() != null) {
+            changed = setConfigElement(elementGui, "address", patch.getAddress());
+        }
+        if (patch.getUser() != null) {
+            changed = setConfigElement(elementGui, "user", patch.getUser()) || changed;
+        }
+        if (patch.getPassword() != null) {
+            changed = setConfigElement(elementGui, "password", patch.getPassword()) || changed;
+        }
+        if (patch.getTheme() != null) {
+            changed = setConfigElement(elementGui, "theme", patch.getTheme()) || changed;
         }
         return changed;
     }

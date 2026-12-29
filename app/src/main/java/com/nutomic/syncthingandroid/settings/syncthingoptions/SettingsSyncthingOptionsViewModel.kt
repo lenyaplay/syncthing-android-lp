@@ -7,15 +7,16 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.google.common.base.Splitter
+import com.nutomic.syncthingandroid.http.retrofit.GuiRepository
 import com.nutomic.syncthingandroid.http.retrofit.OptionsRepository
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.GuiConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.OptionsConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchGuiConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchOptionsConfigDto
-import com.nutomic.syncthingandroid.service.Constants
 import com.nutomic.syncthingandroid.service.RestApi
-import com.nutomic.syncthingandroid.settings.BIND_ALL
-import com.nutomic.syncthingandroid.settings.BIND_LOCALHOST
 import com.nutomic.syncthingandroid.settings.Keys
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -24,9 +25,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import me.zhanghai.compose.preference.MapPreferences
 import me.zhanghai.compose.preference.Preferences
-import org.mindrot.jbcrypt.BCrypt
 import retrofit2.HttpException
 
 private const val TAG = "SettingsSyncthingOptionsVM"
@@ -36,14 +37,20 @@ sealed interface SettingsSyncthingOptionsEffect {
     data class ShowError(val message: String? = null) : SettingsSyncthingOptionsEffect
 
     data class ShowInvalidInteger(val min: Int, val max: Int) : SettingsSyncthingOptionsEffect
+
+    data class ShowInvalidPort(val min: Int, val max: Int) : SettingsSyncthingOptionsEffect
 }
 
 @OptIn(FlowPreview::class)
 class SettingsSyncthingOptionsViewModel(
     private val optionsRepository: OptionsRepository,
+    private val guiRepository: GuiRepository,
 ) : ViewModel() {
     val apiPrefFlow: MutableStateFlow<Preferences> = MutableStateFlow(MapPreferences())
     val options: StateFlow<OptionsConfigDto?> = optionsRepository.options
+    val gui: StateFlow<GuiConfigDto?> = guiRepository.gui
+    val webGuiPassword: StateFlow<String> = guiRepository.webGuiPassword
+    val urVersionMax: StateFlow<Int?> = optionsRepository.urVersionMax
     private var currentRestApi: RestApi? = null
     private var lastSyncedPrefs: Preferences = MapPreferences()
     private val _effects = Channel<SettingsSyncthingOptionsEffect>(Channel.BUFFERED)
@@ -52,6 +59,9 @@ class SettingsSyncthingOptionsViewModel(
     init {
         viewModelScope.launch {
             optionsRepository.reloadOptions()
+        }
+        viewModelScope.launch {
+            guiRepository.reloadGui()
         }
         viewModelScope.launch {
             apiPrefFlow.debounce(0.5.seconds).collect { prefs ->
@@ -106,6 +116,44 @@ class SettingsSyncthingOptionsViewModel(
         patchOptions(PatchOptionsConfigDto(globalAnnounceServers = servers))
     }
 
+    fun onWebGuiPortChanged(port: Int) {
+        runPatch { guiRepository.setPort(port) }
+    }
+
+    fun onWebGuiRemoteAccessChanged(enabled: Boolean) {
+        runPatch { guiRepository.setRemoteAccess(enabled) }
+    }
+
+    fun onWebGuiUsernameChanged(username: String) {
+        if (username == gui.value?.user) return
+        runPatch { guiRepository.patchGui(PatchGuiConfigDto(user = username)) }
+    }
+
+    fun onWebGuiPasswordChanged(password: String) {
+        runPatch { guiRepository.setPassword(password) }
+    }
+
+    fun onCrashReportingChanged(enabled: Boolean) {
+        if (enabled == options.value?.crashReportingEnabled) return
+        patchOptions(PatchOptionsConfigDto(crashReportingEnabled = enabled))
+    }
+
+    fun onUsageReportingChanged(accepted: Boolean) {
+        runPatch { optionsRepository.setUsageReporting(accepted) }
+    }
+
+    private fun patchOptions(patch: PatchOptionsConfigDto) {
+        runPatch { optionsRepository.patchOptions(patch) }
+    }
+
+    private fun runPatch(action: suspend () -> Result<Unit>) {
+        viewModelScope.launch {
+            action().onFailure { error ->
+                handlePatchError(error as? Exception ?: throw error)
+            }
+        }
+    }
+
     fun parseRateLimit(text: String): Int? {
         val parsed = text.trim().toIntOrNull()
         if (parsed == null || parsed < 0) {
@@ -115,27 +163,27 @@ class SettingsSyncthingOptionsViewModel(
         return parsed
     }
 
-    private fun patchOptions(
-        patch: PatchOptionsConfigDto,
-        onSuccess: (() -> Unit)? = null,
-    ) {
-        viewModelScope.launch {
-            optionsRepository
-                .patchOptions(patch)
-                .onSuccess { onSuccess?.invoke() }
-                .onFailure { error ->
-                    Log.w(TAG, "Failed to update Syncthing options", error)
-                    // TODO: switch to dispatcher io errorBody retrieving
-                    val errorBody = (error as? HttpException)?.response()?.errorBody()
-                    val details =
-                        try {
-                            errorBody?.string()?.trim()?.takeIf { it.isNotEmpty() }
-                        } catch (_: Exception) {
-                            null
-                        }
-                    _effects.send(SettingsSyncthingOptionsEffect.ShowError(details))
-                }
+    fun parseWebGuiPort(text: String): Int? {
+        val parsed = text.trim().toIntOrNull()
+        if (parsed == null || parsed !in 1024..65535) {
+            _effects.trySend(SettingsSyncthingOptionsEffect.ShowInvalidPort(1024, 65535))
+            return null
         }
+        return parsed
+    }
+
+    private suspend fun handlePatchError(error: Exception) {
+        Log.w(TAG, "Failed to update Syncthing config", error)
+        val details =
+            withContext(Dispatchers.IO) {
+                val errorBody = (error as? HttpException)?.response()?.errorBody()
+                try {
+                    errorBody?.string()?.trim()?.takeIf { it.isNotEmpty() }
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        _effects.send(SettingsSyncthingOptionsEffect.ShowError(details))
     }
 
     fun onRestApiChanged(api: RestApi?) {
@@ -151,10 +199,12 @@ class SettingsSyncthingOptionsViewModel(
     companion object {
         fun factory(
             optionsRepository: OptionsRepository,
+            guiRepository: GuiRepository,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 SettingsSyncthingOptionsViewModel(
                     optionsRepository = optionsRepository,
+                    guiRepository = guiRepository,
                 )
             }
         }
@@ -164,65 +214,11 @@ class SettingsSyncthingOptionsViewModel(
 private var RestApi.preferences: Preferences
     get() {
         if (!this.isConfigLoaded) return MapPreferences()
-
-        val values = mutableMapOf<String, Any>()
-        values[Keys.DEVICE_NAME] = this.localDevice.name
-        values[Keys.API_KEY] = this.apiKey
-        values[Keys.USAGE_REPORTING] = this.isUsageReportingAccepted
-
-        this.options?.let { options ->
-            values[Keys.CRASH_REPORTING] = options.crashReportingEnabled
-        }
-
-        this.gui?.let { gui ->
-            values[Keys.WEB_GUI_PORT] =
-                gui.bindPort.toIntOrNull() ?: Constants.DEFAULT_WEBGUI_TCP_PORT
-            values[Keys.WEB_GUI_REMOTE_ACCESS] = gui.bindAddress != BIND_LOCALHOST
-            values[Keys.WEB_GUI_USERNAME] = gui.user
-            // use password saved in shared preference only
-            // values[Keys.WEB_GUI_PASSWORD] = gui.password
-        }
-
-        return MapPreferences(values)
+        return MapPreferences(mapOf(Keys.DEVICE_NAME to this.localDevice.name))
     }
     set(value) {
-        val valueMap = value.asMap()
-
-        // update calls that change internal state of RestApi
-        valueMap[Keys.USAGE_REPORTING]?.let { this.setUsageReporting(it as Boolean) }
-
-        // assignments to options and gui
-        val options = this.options
-        val gui = this.gui
-        for ((key, mapValue) in valueMap) {
-            when (key) {
-                Keys.CRASH_REPORTING -> {
-                    options.crashReportingEnabled = mapValue as Boolean
-                }
-                Keys.WEB_GUI_REMOTE_ACCESS -> {
-                    val address = if (mapValue as Boolean) BIND_ALL else BIND_LOCALHOST
-                    val port =
-                        (valueMap[Keys.WEB_GUI_PORT] as Int?) ?: Constants.DEFAULT_WEBGUI_TCP_PORT
-                    gui.address = "$address:$port"
-                }
-                Keys.WEB_GUI_PORT -> {
-                    /* Ignore here, handled in WEB_GUI_REMOTE_ACCESS */
-                }
-                Keys.WEB_GUI_USERNAME -> {
-                    gui.user = mapValue as String
-                }
-                Keys.WEB_GUI_PASSWORD -> {
-                    val hashed = BCrypt.hashpw(mapValue as String, BCrypt.gensalt(4))
-                    gui.password = hashed
-                }
-            }
-        }
-        // does not call sendConfig
-        this.editSettings(gui, options)
-
         val localDevice = this.localDevice
-        val deviceName = valueMap[Keys.DEVICE_NAME] as String? ?: localDevice.name
+        val deviceName = value.asMap()[Keys.DEVICE_NAME] as String? ?: localDevice.name
         localDevice.name = deviceName
-        // this calls the sendConfig method
         this.updateDevice(localDevice)
     }
