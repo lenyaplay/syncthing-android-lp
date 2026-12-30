@@ -173,7 +173,7 @@ public class ConfigXml {
         // Initialiaze password to the API key
         changed = setConfigElement(gui,
             "password",
-            BCrypt.hashpw(getApiKey(), BCrypt.gensalt(4))) || changed;
+            BCrypt.hashpw(getApiKey(), BCrypt.gensalt(10))) || changed;
         PreferenceManager.getDefaultSharedPreferences(mContext)
             .edit()
             .putString(Constants.PREF_WEBUI_PASSWORD, getApiKey())

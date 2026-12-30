@@ -339,7 +339,6 @@ public class EventProcessor implements Runnable, RestApi.OnReceiveEventListener 
         String folderId = added.get("folderID").toString();
         String folderLabel = added.get("folderLabel").toString();
         Boolean receiveEncrypted = (Boolean) added.get("receiveEncrypted");
-        Boolean remoteEncrypted = (Boolean) added.get("remoteEncrypted");
         if (deviceId == null || folderId == null) {
             return;
         }
@@ -362,7 +361,6 @@ public class EventProcessor implements Runnable, RestApi.OnReceiveEventListener 
             folderId,
             folderLabel,
             receiveEncrypted,
-            remoteEncrypted,
             isNewFolder
         );
     }

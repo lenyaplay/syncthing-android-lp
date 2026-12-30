@@ -3,6 +3,7 @@ package com.nutomic.syncthingandroid.http.retrofit
 import com.google.common.truth.Truth.assertThat
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.CreateFolderConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderIgnoresDto
 import com.nutomic.syncthingandroid.http.retrofit.data.local.LocalConfigDataSource
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingClusterApi
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingConfigApi
@@ -19,6 +20,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Before
 import org.junit.Test
@@ -171,5 +178,119 @@ class FolderRepositoryTest {
         assertThat(result.isFailure).isTrue()
         assertThat(result.exceptionOrNull()).isInstanceOf(SyncthingTransitioningException::class.java)
         coVerify(exactly = 0) { trackingLocal.getFolders() }
+    }
+
+    /** Verifies 1.2: unsafe folder IDs use collection endpoints instead of /folders/{id}. */
+    @Test
+    fun unsafeFolderIds_useCollectionEndpointsForGetAddUpdateDelete() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        connectionState.value = onlineState()
+        val slashId = "team/docs"
+        val dotDotId = ".."
+        val otherFolder = FolderConfigDto(id = "keep", path = "~/Sync/keep")
+        val targetFolder = FolderConfigDto(id = slashId, path = "/storage/team-docs")
+        coEvery { configApi.getFolders() } returns listOf(otherFolder, targetFolder)
+
+        val repo =
+            FolderRepository(
+                clientHolder = clientHolder,
+                localConfig = localConfig,
+                appScope = backgroundScope,
+                tildeAbsolutePath = "/storage/emulated/0",
+                ioDispatcher = dispatcher,
+            )
+
+        // getFolder
+        val fetched = repo.getFolder(slashId)
+        assertThat(fetched.getOrNull()?.id).isEqualTo(slashId)
+        coVerify(exactly = 0) { configApi.getFolder(slashId) }
+
+        // addFolder duplicate rejected via getFolders()
+        val dup = repo.addFolder(CreateFolderConfigDto(id = slashId, path = "/storage/new"))
+        assertThat(dup.isFailure).isTrue()
+        coVerify(exactly = 0) { configApi.addFolder(any()) }
+
+        // addFolder new ID ("..") succeeds via getFolders() + POST
+        val created = repo.addFolder(CreateFolderConfigDto(id = dotDotId, path = "/storage/dot"))
+        assertThat(created.isSuccess).isTrue()
+        coVerify(exactly = 1) { configApi.addFolder(match { it.id == dotDotId }) }
+        coVerify(exactly = 0) { configApi.getFolder(dotDotId) }
+
+        // updateFolder uses upsertFolder (POST)
+        val updated = repo.updateFolder(targetFolder.copy(label = "Updated"))
+        assertThat(updated.isSuccess).isTrue()
+        coVerify(exactly = 1) { configApi.upsertFolder(match { it.id == slashId && it.label == "Updated" }) }
+        coVerify(exactly = 0) { configApi.replaceFolder(any(), any()) }
+
+        // deleteFolder replaces full raw config JSON via PUT /rest/config (PUT /folders only upserts)
+        val rawConfig = buildJsonObject {
+            put("version", 37)
+            put("gui", buildJsonObject { put("password", "\$2a\$10\$hash") })
+            put(
+                "folders",
+                buildJsonArray {
+                    add(
+                        buildJsonObject {
+                            put("id", "keep")
+                            put("path", "~/Sync/keep")
+                        },
+                    )
+                    add(
+                        buildJsonObject {
+                            put("id", slashId)
+                            put("path", "/storage/team-docs")
+                        },
+                    )
+                },
+            )
+        }
+        val expectedConfig = buildJsonObject {
+            put("version", 37)
+            put("gui", buildJsonObject { put("password", "\$2a\$10\$hash") })
+            put(
+                "folders",
+                buildJsonArray {
+                    add(
+                        buildJsonObject {
+                            put("id", "keep")
+                            put("path", "~/Sync/keep")
+                        },
+                    )
+                },
+            )
+        }
+        coEvery { configApi.getConfig() } returns rawConfig
+
+        val deleted = repo.deleteFolder(slashId)
+        assertThat(deleted.isSuccess).isTrue()
+        coVerify(exactly = 1) { configApi.replaceConfig(expectedConfig) }
+        coVerify(exactly = 0) { configApi.deleteFolder(any()) }
+    }
+
+    /** Verifies 1.4: .stignore with both ignore lines and error stays editable; null ignore fails. */
+    @Test
+    fun getFolderIgnoreList_returnsParseErrorWhenIgnorePresentAndFailsWhenNull() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        connectionState.value = onlineState()
+        val repo =
+            FolderRepository(
+                clientHolder = clientHolder,
+                localConfig = localConfig,
+                appScope = backgroundScope,
+                tildeAbsolutePath = "/storage/emulated/0",
+                ioDispatcher = dispatcher,
+            )
+
+        coEvery { dbApi.getFolderIgnores("f1") } returns
+            FolderIgnoresDto(ignore = listOf("#include missing.txt", "*.tmp"), error = "missing include")
+        val partial = repo.getFolderIgnoreList("f1", "/docs")
+        assertThat(partial.isSuccess).isTrue()
+        assertThat(partial.getOrNull()?.lines).containsExactly("#include missing.txt", "*.tmp").inOrder()
+        assertThat(partial.getOrNull()?.parseError).isEqualTo("missing include")
+
+        coEvery { dbApi.getFolderIgnores("f1") } returns
+            FolderIgnoresDto(ignore = null, error = "cannot open file")
+        val failed = repo.getFolderIgnoreList("f1", "/docs")
+        assertThat(failed.isFailure).isTrue()
     }
 }

@@ -52,7 +52,7 @@ class GuiRepository(
     private val restartService: () -> Unit,
     private val appScope: CoroutineScope,
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
-    private val hashPassword: (String) -> String = { BCrypt.hashpw(it, BCrypt.gensalt(4)) },
+    private val hashPassword: (String) -> String = { BCrypt.hashpw(it, BCrypt.gensalt(10)) },
 ) {
     private val _gui = MutableStateFlow<GuiConfigDto?>(null)
     val gui: StateFlow<GuiConfigDto?> = _gui.asStateFlow()
@@ -259,7 +259,13 @@ class GuiRepository(
                 if (previous != null) {
                     previous.address
                 } else if (state is SyncthingConnectionState.Online && patch.address != null) {
-                    localConfig.getGui().getOrNull()?.address
+                    try {
+                        state.configApi.getGui().address
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        localConfig.getGui().getOrNull()?.address
+                    }
                 } else {
                     null
                 }

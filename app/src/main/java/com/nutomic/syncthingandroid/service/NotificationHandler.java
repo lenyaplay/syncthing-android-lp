@@ -359,7 +359,6 @@ public class NotificationHandler {
                                                 String folderId,
                                                 String folderLabel,
                                                 Boolean receiveEncrypted,
-                                                Boolean remoteEncrypted,
                                                 Boolean isNewFolder) {
         if (deviceId == null) {
             Log.e(TAG, "showFolderShareNotification: deviceId == null");
@@ -380,8 +379,7 @@ public class NotificationHandler {
                 .putExtra(FolderActivity.EXTRA_DEVICE_ID, deviceId)
                 .putExtra(FolderActivity.EXTRA_FOLDER_ID, folderId)
                 .putExtra(FolderActivity.EXTRA_FOLDER_LABEL, folderLabel)
-                .putExtra(FolderActivity.EXTRA_RECEIVE_ENCRYPTED, receiveEncrypted)
-                .putExtra(FolderActivity.EXTRA_REMOTE_ENCRYPTED, remoteEncrypted);
+                .putExtra(FolderActivity.EXTRA_RECEIVE_ENCRYPTED, receiveEncrypted);
         PendingIntent piAccept = PendingIntent.getActivity(mContext, notificationId,
             intentAccept, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
 

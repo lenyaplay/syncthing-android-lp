@@ -280,4 +280,46 @@ class OptionsAndGuiRepositoryBugRegressionTest {
         assertThat(result.isFailure).isTrue()
         assertThat(restarts.get()).isEqualTo(0)
     }
+
+    /**
+     * Verifies 2.5: when _gui cache is null and local config.xml is unavailable, patchGui(address)
+     * queries live configApi.getGui() so an actual port change still triggers restartService().
+     */
+    @Test
+    fun guiPatch_whenCacheNullAndLocalUnavailable_readsLiveAddressAndRestarts() = runTest {
+        connectionState.value = onlineState()
+        val local = mockk<LocalConfigDataSource>(relaxed = true)
+        every { local.configReplaced } returns kotlinx.coroutines.flow.emptyFlow()
+        val restarts = AtomicInteger(0)
+        val getGuiCalls = AtomicInteger(0)
+        coEvery { configApi.getGui() } coAnswers {
+            if (getGuiCalls.incrementAndGet() == 1) {
+                throw IOException("initial reload failed")
+            } else {
+                GuiConfigDto(address = "127.0.0.1:8384")
+            }
+        }
+        coEvery { local.getGui() } returns Result.failure(IOException("config.xml unreadable"))
+        coEvery { configApi.patchGui(PatchGuiConfigDto(address = "127.0.0.1:8385")) } returns Unit
+
+        val repo =
+            GuiRepository(
+                clientHolder = clientHolder,
+                localConfig = local,
+                readLocalPassword = { "" },
+                writeLocalPassword = {},
+                restartService = { restarts.incrementAndGet() },
+                appScope = backgroundScope,
+                defaultDispatcher = StandardTestDispatcher(testScheduler),
+                hashPassword = { it },
+            )
+        runCurrent()
+        assertThat(repo.gui.value).isNull()
+
+        val result = repo.patchGui(PatchGuiConfigDto(address = "127.0.0.1:8385"))
+
+        assertThat(result.isSuccess).isTrue()
+        assertThat(restarts.get()).isEqualTo(1)
+        coVerify(exactly = 2) { configApi.getGui() }
+    }
 }

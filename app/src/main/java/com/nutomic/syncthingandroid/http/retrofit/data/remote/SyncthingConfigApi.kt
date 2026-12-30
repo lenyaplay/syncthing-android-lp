@@ -31,6 +31,22 @@ interface SyncthingConfigApi {
         @Body folder: CreateFolderConfigDto,
     )
 
+    /** Upserts a full folder config via body so IDs unsafe in URL path segments work cleanly. */
+    @POST("rest/config/folders")
+    suspend fun upsertFolder(
+        @Body folder: FolderConfigDto,
+    )
+
+    /** Fetches the raw full config JSON (used to delete folders whose IDs are unsafe in URL paths). */
+    @GET("rest/config")
+    suspend fun getConfig(): JsonObject
+
+    /** Replaces the full config JSON so omitted folders are actually removed (PUT /folders only upserts). */
+    @PUT("rest/config")
+    suspend fun replaceConfig(
+        @Body config: JsonObject,
+    )
+
     /** Apply partial updates to the folder configuration. */
     @PATCH("rest/config/folders/{id}")
     suspend fun patchFolder(

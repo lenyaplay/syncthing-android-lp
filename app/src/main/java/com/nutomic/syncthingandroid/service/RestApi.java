@@ -851,7 +851,7 @@ public class RestApi {
                             folderId,
                             offer.getLabel(),
                             offer.getReceiveEncrypted(),
-                            offer.getRemoteEncrypted(), isNewFolder);
+                            isNewFolder);
                     }
                 }
                 return Unit.INSTANCE;

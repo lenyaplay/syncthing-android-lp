@@ -15,6 +15,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import retrofit2.HttpException
 import java.io.File
 import javax.inject.Inject
@@ -81,19 +84,35 @@ class FolderRepository(
     ): Result<Unit> {
         // Syncthing's POST /rest/config/folders is an upsert (cfg.SetFolder). Check existence first
         // to match offline ConfigXmlDataSource.addFolder() duplicate-ID rejection.
-        try {
-            state.configApi.getFolder(folder.id)
-            return Result.failure(
-                IllegalStateException("Folder '${folder.id}' already exists"),
-            )
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: HttpException) {
-            if (e.code() != 404) {
+        if (isPathSegmentSafe(folder.id)) {
+            try {
+                state.configApi.getFolder(folder.id)
+                return Result.failure(
+                    IllegalStateException("Folder '${folder.id}' already exists"),
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: HttpException) {
+                if (e.code() != 404) {
+                    return Result.failure(e)
+                }
+            } catch (e: Exception) {
                 return Result.failure(e)
             }
-        } catch (e: Exception) {
-            return Result.failure(e)
+        } else {
+            val exists =
+                try {
+                    state.configApi.getFolders().any { it.id == folder.id }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    return Result.failure(e)
+                }
+            if (exists) {
+                return Result.failure(
+                    IllegalStateException("Folder '${folder.id}' already exists"),
+                )
+            }
         }
 
         val currentState = clientHolder.connectionState.value
@@ -120,7 +139,13 @@ class FolderRepository(
                 writeMutex.withLock {
                     when (val state = clientHolder.connectionState.value) {
                         is SyncthingConnectionState.Online ->
-                            executeRestWrite { state.configApi.replaceFolder(folder.id, folder) }
+                            executeRestWrite {
+                                if (isPathSegmentSafe(folder.id)) {
+                                    state.configApi.replaceFolder(folder.id, folder)
+                                } else {
+                                    state.configApi.upsertFolder(folder)
+                                }
+                            }
                         is SyncthingConnectionState.Offline -> localConfig.updateFolder(folder)
                         is SyncthingConnectionState.Transitioning ->
                             Result.failure(SyncthingTransitioningException(state))
@@ -140,7 +165,11 @@ class FolderRepository(
                 writeMutex.withLock {
                     when (val state = clientHolder.connectionState.value) {
                         is SyncthingConnectionState.Online ->
-                            executeRestWrite { state.configApi.deleteFolder(folderId) }
+                            if (isPathSegmentSafe(folderId)) {
+                                executeRestWrite { state.configApi.deleteFolder(folderId) }
+                            } else {
+                                deleteFolderViaReplaceOnlineLocked(state, folderId)
+                            }
                         is SyncthingConnectionState.Offline -> localConfig.deleteFolder(folderId)
                         is SyncthingConnectionState.Transitioning ->
                             Result.failure(SyncthingTransitioningException(state))
@@ -148,6 +177,47 @@ class FolderRepository(
                 }
             }
             .await()
+    }
+
+    private suspend fun deleteFolderViaReplaceOnlineLocked(
+        state: SyncthingConnectionState.Online,
+        folderId: String,
+    ): Result<Unit> {
+        // PUT /rest/config/folders calls cfg.SetFolders which only upserts and never deletes.
+        // Replace the full raw config JSON via PUT /rest/config so omitted folders are removed
+        // while preserving every other field (including `~` paths and hashed `gui.password`).
+        val config =
+            try {
+                state.configApi.getConfig()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return Result.failure(e)
+            }
+
+        val currentState = clientHolder.connectionState.value
+        if (currentState is SyncthingConnectionState.Transitioning) {
+            return Result.failure(SyncthingTransitioningException(currentState))
+        }
+        if (currentState !== state) {
+            return Result.failure(IllegalStateException("Syncthing connection state changed"))
+        }
+
+        val foldersArray =
+            config["folders"] as? JsonArray
+                ?: return Result.failure(
+                    IllegalStateException("Config JSON is missing 'folders' array"),
+                )
+        val remaining =
+            foldersArray.filterNot { element ->
+                val idElement = (element as? JsonObject)?.get("id")
+                idElement is JsonPrimitive && idElement.isString && idElement.content == folderId
+            }
+        if (remaining.size == foldersArray.size) {
+            return Result.success(Unit)
+        }
+        val updatedConfig = JsonObject(config + ("folders" to JsonArray(remaining)))
+        return executeRestWrite { state.configApi.replaceConfig(updatedConfig) }
     }
 
     private suspend fun executeRestWrite(call: suspend () -> Unit): Result<Unit> =
@@ -207,7 +277,15 @@ class FolderRepository(
             }
 
         return runRestWithFallback(
-            restCall = { Result.success(configApi.getFolder(folderId).normalizePath()) },
+            restCall = {
+                val folder =
+                    if (isPathSegmentSafe(folderId)) {
+                        configApi.getFolder(folderId).normalizePath()
+                    } else {
+                        configApi.getFolders().firstOrNull { it.id == folderId }?.normalizePath()
+                    }
+                Result.success(folder)
+            },
             onHttpError = { if (it.code() == 404) Result.success(null) else null },
             shouldFallbackOnHttp = { it.code() in 500..599 },
             canFallback = {
@@ -243,19 +321,27 @@ class FolderRepository(
     suspend fun getFolderIgnoreList(
         folderId: String,
         folderPath: String,
-    ): Result<List<String>> {
-        val dbApi = clientHolder.onlineOrNull?.dbApi ?: return readIgnoreFile(folderPath)
+    ): Result<FolderIgnoreListResult> {
+        val dbApi =
+            clientHolder.onlineOrNull?.dbApi
+                ?: return readIgnoreFile(folderPath).map { FolderIgnoreListResult(it) }
         return runRestWithFallback(
             restCall = {
                 val dto = dbApi.getFolderIgnores(folderId = folderId)
                 if (!dto.error.isNullOrBlank()) {
-                    Result.failure(IllegalStateException(dto.error))
+                    if (dto.ignore != null) {
+                        Result.success(
+                            FolderIgnoreListResult(lines = dto.ignore, parseError = dto.error),
+                        )
+                    } else {
+                        Result.failure(IllegalStateException(dto.error))
+                    }
                 } else {
-                    Result.success(dto.ignore.orEmpty())
+                    Result.success(FolderIgnoreListResult(lines = dto.ignore.orEmpty()))
                 }
             },
             shouldFallbackOnHttp = { it.code() in 500..599 },
-            fallback = { readIgnoreFile(folderPath) },
+            fallback = { readIgnoreFile(folderPath).map { FolderIgnoreListResult(it) } },
         )
     }
 
@@ -329,5 +415,22 @@ class FolderRepository(
                     it.label.ifEmpty { it.id }
                 }
                 .thenBy { it.id }
+
+        /**
+         * Returns `false` for folder IDs that would break `/rest/config/folders/{id}` routing
+         * (`httprouter` splits `/`, Go `path.Clean` redirects `.`/`..`, and control chars break URLs).
+         */
+        internal fun isPathSegmentSafe(folderId: String): Boolean =
+            folderId != "." &&
+                folderId != ".." &&
+                '/' !in folderId &&
+                '\\' !in folderId &&
+                '\r' !in folderId &&
+                '\n' !in folderId
     }
 }
+
+data class FolderIgnoreListResult(
+    val lines: List<String>,
+    val parseError: String? = null,
+)

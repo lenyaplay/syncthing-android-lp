@@ -94,6 +94,7 @@ class FolderViewModel(
     private var reloadDevicesJob: Job? = null
     private val writeCheckMutex = Mutex()
     private var baseFolder: FolderConfigDto? = null
+    private var localDeviceId: String? = null
     private var knownRemoteDeviceIds: Set<String> = emptySet()
 
     init {
@@ -106,6 +107,7 @@ class FolderViewModel(
                     activeDialog = restored.activeDialog,
                     hasPersistedChanges = restored.hasPersistedChanges,
                     isIgnoreListLoadFailed = restored.isIgnoreListLoadFailed,
+                    ignoreListError = restored.ignoreListError,
                 )
             }
         }
@@ -149,12 +151,13 @@ class FolderViewModel(
             }
 
             baseFolder = foundFolder
+            localDeviceId =
+                deviceRepository.getLocalDeviceId().getOrNull()?.takeIf { it.isNotBlank() }
 
             if (!isRestored) {
-                val (ignoreListText, ignoreLoadFailed) =
-                    loadIgnoreListText(foundFolder.id, foundFolder.path)
+                val loadedIgnore = loadIgnoreListText(foundFolder.id, foundFolder.path)
                 val initialDraft =
-                    buildInitialDraft(foundFolder).copy(ignoreListText = ignoreListText)
+                    buildInitialDraft(foundFolder).copy(ignoreListText = loadedIgnore.text)
                 val draft =
                     if (!shareDeviceId.isNullOrBlank()) {
                         initialDraft.copy(
@@ -167,7 +170,8 @@ class FolderViewModel(
                     it.copy(
                         initialDraft = initialDraft,
                         draft = draft,
-                        isIgnoreListLoadFailed = ignoreLoadFailed,
+                        isIgnoreListLoadFailed = loadedIgnore.loadFailed,
+                        ignoreListError = loadedIgnore.error,
                     )
                 }
             }
@@ -190,6 +194,7 @@ class FolderViewModel(
                 checkCanWrite(path) -> PathWriteAccess.READ_WRITE
                 else -> PathWriteAccess.READ_ONLY
             }
+        var coercedToSendOnly = false
         _vmState.update { current ->
             val reconciled =
                 if (isRestored && !isCreateMode && baseFolder != null) {
@@ -202,8 +207,10 @@ class FolderViewModel(
                     writeAccess == PathWriteAccess.READ_ONLY &&
                         reconciled.isFolderTypeContainerEnabled
                 ) {
+                    coercedToSendOnly = reconciled.draft.folderType != FolderTypeUi.SEND_ONLY
                     reconciled.draft.copy(folderType = FolderTypeUi.SEND_ONLY)
                 } else {
+                    coercedToSendOnly = false
                     reconciled.draft
                 }
             reconciled.copy(
@@ -212,6 +219,9 @@ class FolderViewModel(
                 writeAccess = writeAccess,
                 availableDevices = availableDevices,
             )
+        }
+        if (!isCreateMode && coercedToSendOnly) {
+            emitEffect(FolderUiEffect.ShowToast(R.string.folder_path_readonly))
         }
     }
 
@@ -227,9 +237,9 @@ class FolderViewModel(
             serverFolder.devices
                 .filter { it.deviceID.isNotEmpty() }
                 .associateBy { it.deviceID }
-        // Keep local device ID (present in serverFolder.devices but absent from remoteIds) so
-        // editing never drops the local device entry.
-        val validIds = remoteIds + serverById.keys
+        // Prefer the explicit localDeviceId when available; fall back to serverFolder.devices only
+        // if DeviceRepository could not resolve it so the local device entry is never dropped.
+        val validIds = localDeviceId?.let { remoteIds + it } ?: (remoteIds + serverById.keys)
 
         var updatedInitialIds = initial.sharedDeviceIds.intersect(validIds)
         var updatedInitialPasswords = initial.devicePasswords.filterKeys { it in validIds }
@@ -320,10 +330,16 @@ class FolderViewModel(
                     ),
         )
 
+    private data class LoadedIgnoreList(
+        val text: String,
+        val loadFailed: Boolean,
+        val error: String?,
+    )
+
     private suspend fun loadIgnoreListText(
         folderId: String,
         folderPath: String,
-    ): Pair<String, Boolean> {
+    ): LoadedIgnoreList {
         val result = folderRepository.getFolderIgnoreList(folderId, folderPath)
         result.onFailure { e ->
             Log.e(
@@ -333,9 +349,14 @@ class FolderViewModel(
             )
         }
         return if (result.isFailure) {
-            "" to true
+            LoadedIgnoreList(text = "", loadFailed = true, error = null)
         } else {
-            result.getOrNull()?.joinToString("\n").orEmpty() to false
+            val loaded = result.getOrNull()
+            LoadedIgnoreList(
+                text = loaded?.lines?.joinToString("\n").orEmpty(),
+                loadFailed = false,
+                error = loaded?.parseError,
+            )
         }
     }
 
@@ -678,6 +699,8 @@ class FolderViewModel(
             return
         }
 
+        val writeCheckWasActive = checkWriteJob?.isActive == true
+        val folderTypeBeforeWriteCheck = current.draft.folderType
         reloadDevicesJob?.cancel()
         setSavingState(true)
         saveJob = viewModelScope.launch {
@@ -686,6 +709,16 @@ class FolderViewModel(
                 checkWriteJob?.join()
                 val snapshot = _vmState.value
                 val draft = snapshot.draft
+                if (
+                    writeCheckWasActive &&
+                        snapshot.isCreateMode &&
+                        snapshot.writeAccess == PathWriteAccess.READ_ONLY &&
+                        snapshot.isFolderTypeContainerEnabled &&
+                        folderTypeBeforeWriteCheck != FolderTypeUi.SEND_ONLY
+                ) {
+                    emitEffect(FolderUiEffect.ShowToast(R.string.folder_path_readonly))
+                    return@launch
+                }
                 if (draft.id.isBlank()) {
                     emitEffect(FolderUiEffect.ShowToast(R.string.folder_id_required))
                     return@launch
@@ -971,13 +1004,16 @@ class FolderViewModel(
                     if (current.isCreateMode) {
                         remoteIds
                     } else {
-                        val localOrServerIds =
-                            baseFolder?.devices
-                                ?.map { it.deviceID }
-                                ?.filter { it.isNotEmpty() }
-                                ?.toSet()
-                                .orEmpty()
-                        (remoteIds + localOrServerIds) - deletedRemoteIds
+                        localDeviceId?.let { remoteIds + it }
+                            ?: run {
+                                val localOrServerIds =
+                                    baseFolder?.devices
+                                        ?.map { it.deviceID }
+                                        ?.filter { it.isNotEmpty() }
+                                        ?.toSet()
+                                        .orEmpty()
+                                (remoteIds + localOrServerIds) - deletedRemoteIds
+                            }
                     }
                 val updatedInitial =
                     current.initialDraft?.let { initial ->

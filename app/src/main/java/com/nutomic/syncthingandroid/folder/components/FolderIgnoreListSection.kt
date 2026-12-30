@@ -27,6 +27,7 @@ fun FolderIgnoreListSection(
     enabled: Boolean,
     onIgnoreListChanged: (String) -> Unit,
     modifier: Modifier = Modifier,
+    errorMessage: String? = null,
 ) {
     val titleColor = if (enabled) {
         MaterialTheme.colorScheme.onSurface
@@ -65,6 +66,18 @@ fun FolderIgnoreListSection(
                 value = ignoreListText,
                 onValueChange = onIgnoreListChanged,
                 enabled = enabled,
+                isError = !errorMessage.isNullOrBlank(),
+                supportingText =
+                    errorMessage
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { msg ->
+                            {
+                                Text(
+                                    text = msg,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        },
                 placeholder = { Text(stringResource(R.string.ignore_patterns)) },
                 minLines = 5,
                 keyboardOptions = KeyboardOptions(autoCorrectEnabled = false),

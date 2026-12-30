@@ -13,6 +13,7 @@ data class FolderVmState(
     val isSaving: Boolean = false,
     val activeDialog: FolderDialog? = null,
     val isIgnoreListLoadFailed: Boolean = false,
+    val ignoreListError: String? = null,
     val hasPersistedChanges: Boolean = false,
 ) {
     val isFolderTypeContainerEnabled: Boolean
@@ -58,6 +59,7 @@ data class FolderVmState(
             activeDialog = activeDialog,
             hasPersistedChanges = hasPersistedChanges,
             isIgnoreListLoadFailed = isIgnoreListLoadFailed,
+            ignoreListError = ignoreListError,
         )
     }
 
@@ -84,6 +86,7 @@ data class FolderVmState(
             isSaving = isSaving,
             activeDialog = activeDialog,
             isIgnoreListLoadFailed = isIgnoreListLoadFailed,
+            ignoreListError = ignoreListError,
         )
     }
 }

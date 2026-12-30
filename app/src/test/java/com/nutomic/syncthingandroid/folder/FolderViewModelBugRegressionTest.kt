@@ -9,6 +9,7 @@ import androidx.lifecycle.SavedStateHandle
 import com.google.common.truth.Truth.assertThat
 import com.nutomic.syncthingandroid.R
 import com.nutomic.syncthingandroid.http.retrofit.DeviceRepository
+import com.nutomic.syncthingandroid.http.retrofit.FolderIgnoreListResult
 import com.nutomic.syncthingandroid.http.retrofit.FolderRepository
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto
@@ -73,9 +74,10 @@ class FolderViewModelBugRegressionTest {
 
         folderRepository = mockk(relaxed = true)
         deviceRepository = mockk(relaxed = true)
+        coEvery { deviceRepository.getLocalDeviceId() } returns Result.success("LOCAL")
         coEvery { deviceRepository.getRemoteDevices() } returns Result.success(emptyList())
         coEvery { folderRepository.getFolderIgnoreList(any(), any()) } returns
-            Result.success(emptyList())
+            Result.success(FolderIgnoreListResult(emptyList()))
         coEvery { folderRepository.updateFolder(any()) } returns Result.success(Unit)
         coEvery { folderRepository.addFolder(any()) } returns Result.success(Unit)
         coEvery { folderRepository.deleteFolder(any()) } returns Result.success(Unit)
@@ -189,7 +191,7 @@ class FolderViewModelBugRegressionTest {
         coEvery { folderRepository.getFolder("f1") } returns
             Result.success(FolderConfigDto(id = "f1", label = "Docs", path = "/docs"))
         coEvery { folderRepository.getFolderIgnoreList("f1", "/docs") } returns
-            Result.success(listOf("*.log"))
+            Result.success(FolderIgnoreListResult(listOf("*.log")))
 
         val vm = createVm(FolderLaunchArgs(isCreateMode = false, folderId = "f1"))
         runCurrent()
@@ -583,5 +585,160 @@ class FolderViewModelBugRegressionTest {
 
             assertThat(File(targetDir, ".stfolder/DO_NOT_DELETE").exists()).isTrue()
             assertThat(File(targetDir, ".stversions/.nomedia").exists()).isTrue()
+        }
+
+    /** Verifies 1.3: edit mode on READ_ONLY path coerces non-encrypted folder to SEND_ONLY with toast. */
+    @Test
+    fun editMode_nonEncryptedOnReadOnlyPath_coercesToSendOnlyAndShowsToast() =
+        runTest(testDispatcher) {
+            coEvery { folderRepository.getFolder("f1") } returns
+                Result.success(
+                    FolderConfigDto(
+                        id = "f1",
+                        label = "Docs",
+                        path = "/readonly",
+                        type = Constants.FOLDER_TYPE_SEND_RECEIVE,
+                    ),
+                )
+
+            val vm =
+                createVm(
+                    launchArgs = FolderLaunchArgs(isCreateMode = false, folderId = "f1"),
+                    checkCanWrite = { false },
+                )
+            val effects = mutableListOf<FolderUiEffect>()
+            val collectJob = launch { vm.effects.collect { effects += it } }
+            runCurrent()
+
+            val content = vm.uiState.value as FolderUiState.Content
+            assertThat(content.draft.folderType).isEqualTo(FolderTypeUi.SEND_ONLY)
+            assertThat(effects).contains(FolderUiEffect.ShowToast(R.string.folder_path_readonly))
+            collectJob.cancel()
+        }
+
+    /** Verifies 1.4: .stignore parse error keeps editor enabled and surfaces error message. */
+    @Test
+    fun editMode_ignoreListParseError_keepsEditorEnabledAndShowsError() =
+        runTest(testDispatcher) {
+            coEvery { folderRepository.getFolder("f1") } returns
+                Result.success(FolderConfigDto(id = "f1", label = "Docs", path = "/docs"))
+            coEvery { folderRepository.getFolderIgnoreList("f1", "/docs") } returns
+                Result.success(
+                    FolderIgnoreListResult(
+                        lines = listOf("#include missing.txt"),
+                        parseError = "missing include",
+                    ),
+                )
+
+            val vm = createVm(FolderLaunchArgs(isCreateMode = false, folderId = "f1"))
+            runCurrent()
+
+            val content = vm.uiState.value as FolderUiState.Content
+            assertThat(content.isIgnoreListLoadFailed).isFalse()
+            assertThat(content.isIgnoreListEnabled).isTrue()
+            assertThat(content.ignoreListError).isEqualTo("missing include")
+            assertThat(content.draft.ignoreListText).isEqualTo("#include missing.txt")
+
+            vm.onIgnoreListChanged("*.tmp")
+            runCurrent()
+            assertThat((vm.uiState.value as FolderUiState.Content).draft.ignoreListText)
+                .isEqualTo("*.tmp")
+        }
+
+    /** Verifies 1.5: create-mode save() while checkWriteJob resolves READ_ONLY aborts with toast. */
+    @Test
+    fun save_createMode_writeCheckResolvesReadOnly_abortsAndShowsToast() =
+        runTest(testDispatcher) {
+            val writeCheckGate = CompletableDeferred<Boolean>()
+            val vm =
+                createVm(
+                    launchArgs = FolderLaunchArgs(isCreateMode = true, folderId = "new-f"),
+                    checkCanWrite = { writeCheckGate.await() },
+                )
+            val effects = mutableListOf<FolderUiEffect>()
+            val collectJob = launch { vm.effects.collect { effects += it } }
+            runCurrent()
+
+            vm.onLabelChanged("Docs")
+            vm.onPathChanged("/readonly", folderUri = null)
+            runCurrent()
+            vm.save()
+            runCurrent()
+
+            writeCheckGate.complete(false)
+            runCurrent()
+
+            val content = vm.uiState.value as FolderUiState.Content
+            assertThat(content.isSaving).isFalse()
+            assertThat(content.draft.folderType).isEqualTo(FolderTypeUi.SEND_ONLY)
+            assertThat(effects).contains(FolderUiEffect.ShowToast(R.string.folder_path_readonly))
+            coVerify(exactly = 0) { folderRepository.addFolder(any()) }
+
+            // Second tap now saves cleanly as SEND_ONLY without re-aborting (preCreateFolderStruct runs on Dispatchers.IO).
+            vm.save()
+            var attempts = 0
+            while (effects.none { it is FolderUiEffect.Finish } && attempts < 200) {
+                runCurrent()
+                if (effects.any { it is FolderUiEffect.Finish }) break
+                kotlinx.coroutines.withContext(Dispatchers.Default) {
+                    kotlinx.coroutines.delay(10)
+                }
+                attempts++
+            }
+            coVerify(exactly = 1) {
+                folderRepository.addFolder(match { it.type == Constants.FOLDER_TYPE_SEND_ONLY })
+            }
+            collectJob.cancel()
+        }
+
+    /** Verifies 1.7: explicit localDeviceId prunes ghost remote ID from serverFolder.devices. */
+    @Test
+    fun loadInitialData_restoredEditMode_withLocalDeviceId_prunesGhostRemoteDevice() =
+        runTest(testDispatcher) {
+            val savedDraft =
+                FolderDraft(
+                    id = "f1",
+                    label = "Docs",
+                    path = "/docs",
+                    sharedDeviceIds = setOf("LOCAL", "GHOST_REMOTE"),
+                    devicePasswords = mapOf("GHOST_REMOTE" to "pw"),
+                )
+            val savedState = FolderSavedState(initialDraft = savedDraft, draft = savedDraft)
+            val jsonPayload =
+                kotlinx.serialization.json.Json.encodeToString(
+                    FolderSavedState.serializer(),
+                    savedState,
+                )
+            val bundle = mockk<android.os.Bundle>()
+            every { bundle.getString(FolderSavedState.KEY_JSON) } returns jsonPayload
+            val savedHandle = SavedStateHandle(mapOf(FolderSavedState.PROVIDER_KEY to bundle))
+
+            coEvery { deviceRepository.getLocalDeviceId() } returns Result.success("LOCAL")
+            coEvery { folderRepository.getFolder("f1") } returns
+                Result.success(
+                    FolderConfigDto(
+                        id = "f1",
+                        label = "Docs",
+                        path = "/docs",
+                        devices =
+                            listOf(
+                                FolderDeviceDto(deviceID = "LOCAL"),
+                                FolderDeviceDto(deviceID = "GHOST_REMOTE"),
+                            ),
+                    ),
+                )
+            coEvery { deviceRepository.getRemoteDevices() } returns Result.success(emptyList())
+
+            val vm =
+                createVm(
+                    launchArgs = FolderLaunchArgs(isCreateMode = false, folderId = "f1"),
+                    savedStateHandle = savedHandle,
+                )
+            runCurrent()
+
+            val content = vm.uiState.value as FolderUiState.Content
+            assertThat(content.draft.sharedDeviceIds).containsExactly("LOCAL")
+            assertThat(content.draft.devicePasswords).doesNotContainKey("GHOST_REMOTE")
+            assertThat(vm.hasUnsavedChanges).isFalse()
         }
 }

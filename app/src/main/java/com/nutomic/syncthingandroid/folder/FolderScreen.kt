@@ -13,10 +13,12 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import com.nutomic.syncthingandroid.folder.components.*
@@ -97,6 +99,13 @@ fun FolderScreenContent(
     onRunScriptChanged: (Boolean) -> Unit,
     onIgnoreListChanged: (String) -> Unit,
 ) {
+
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(state.isSaving) {
+        if (state.isSaving) {
+            focusManager.clearFocus()
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         val scaffoldModifier =
@@ -221,6 +230,7 @@ fun FolderScreenContent(
                     FolderIgnoreListSection(
                         ignoreListText = state.draft.ignoreListText,
                         enabled = state.isIgnoreListEnabled,
+                        errorMessage = state.ignoreListError,
                         onIgnoreListChanged = onIgnoreListChanged,
                     )
                 }

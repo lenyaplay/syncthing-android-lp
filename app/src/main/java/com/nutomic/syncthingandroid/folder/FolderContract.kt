@@ -223,6 +223,7 @@ data class FolderSavedState(
     val activeDialog: FolderDialog? = null,
     val hasPersistedChanges: Boolean = false,
     val isIgnoreListLoadFailed: Boolean = false,
+    val ignoreListError: String? = null,
 ) {
     fun toBundle(): Bundle =
         Bundle(1).apply {
@@ -280,6 +281,7 @@ sealed interface FolderUiState {
         val isSaving: Boolean,
         val activeDialog: FolderDialog?,
         val isIgnoreListLoadFailed: Boolean = false,
+        val ignoreListError: String? = null,
     ) : FolderUiState {
         val isIdEditable: Boolean
             get() = isCreateMode
