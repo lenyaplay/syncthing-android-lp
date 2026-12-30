@@ -1,9 +1,12 @@
 package com.nutomic.syncthingandroid.http.retrofit
 
+import android.content.Context
+import com.android.volley.RequestQueue
+import com.nutomic.syncthingandroid.http.ApiRequest
 import dagger.Module
 import dagger.Provides
-import javax.inject.Singleton
 import kotlinx.serialization.json.Json
+import javax.inject.Singleton
 
 @Module
 class NetworkModule {
@@ -19,4 +22,8 @@ class NetworkModule {
     @Provides
     @Singleton
     fun provideApi(json: Json): SyncthingClientHolder = SyncthingClientHolder(json)
+
+    @Provides
+    @Singleton
+    fun provideVolleyQueue(context: Context): RequestQueue = ApiRequest.createVolleyQueue(context)
 }

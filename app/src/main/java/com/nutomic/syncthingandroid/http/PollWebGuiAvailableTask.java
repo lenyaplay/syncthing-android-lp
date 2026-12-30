@@ -40,17 +40,20 @@ public class PollWebGuiAvailableTask extends ApiRequest {
 
     private final RequestQueue volleyQueue;
 
-    public PollWebGuiAvailableTask(Context context, URL url, String apiKey,
+    public PollWebGuiAvailableTask(Context context,
+                                   RequestQueue volleyQueue,
+                                   URL url,
+                                   String apiKey,
                                    OnSuccessListener listener) {
         super(url, "", apiKey, AppPrefs.getPrefVerboseLog(context));
         Log.i(TAG, "Starting to poll for web gui availability");
         mListener = listener;
-        this.volleyQueue = this.makeVolleyQueue(context);
+        this.volleyQueue = volleyQueue;
         performRequest();
     }
 
     public void cancelRequestsAndCallback() {
-        synchronized(mListenerLock) {
+        synchronized (mListenerLock) {
             mListener = null;
         }
     }
@@ -61,7 +64,7 @@ public class PollWebGuiAvailableTask extends ApiRequest {
     }
 
     private void onSuccess(String result) {
-        synchronized(mListenerLock) {
+        synchronized (mListenerLock) {
             if (mListener != null) {
                 mListener.onSuccess(result);
             } else {
@@ -71,7 +74,7 @@ public class PollWebGuiAvailableTask extends ApiRequest {
     }
 
     private void onError(VolleyError error) {
-        synchronized(mListenerLock) {
+        synchronized (mListenerLock) {
             if (mListener == null) {
                 Log.v(TAG, "Cancelled callback and outstanding requests");
                 return;

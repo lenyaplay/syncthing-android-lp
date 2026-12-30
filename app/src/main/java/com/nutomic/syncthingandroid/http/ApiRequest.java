@@ -3,10 +3,9 @@ package com.nutomic.syncthingandroid.http;
 
 import android.content.Context;
 import android.net.Uri;
+import android.util.Log;
 
 import androidx.annotation.Nullable;
-
-import android.util.Log;
 
 import com.android.volley.AuthFailureError;
 import com.android.volley.DefaultRetryPolicy;
@@ -20,7 +19,6 @@ import com.android.volley.toolbox.StringRequest;
 import com.android.volley.toolbox.Volley;
 import com.google.common.base.Optional;
 import com.google.common.collect.ImmutableMap;
-
 import com.nutomic.syncthingandroid.service.Constants;
 
 import java.io.File;
@@ -60,8 +58,9 @@ public abstract class ApiRequest {
         void onError(VolleyError error);
     }
 
-    public RequestQueue makeVolleyQueue(Context context) {
-        return Volley.newRequestQueue(context, new NetworkStack(context));
+    public static RequestQueue createVolleyQueue(Context context) {
+        Context appContext = context.getApplicationContext();
+        return Volley.newRequestQueue(appContext, new NetworkStack(appContext));
     }
 
     private final URL mUrl;
@@ -194,7 +193,7 @@ public abstract class ApiRequest {
      * Extends {@link HurlStack}, uses {@link #getSslSocketFactory()} and disables hostname
      * verification.
      */
-    private class NetworkStack extends HurlStack {
+    private static class NetworkStack extends HurlStack {
 
         public NetworkStack(Context context) {
             super(null, getSslSocketFactory(context));
@@ -202,7 +201,7 @@ public abstract class ApiRequest {
 
         @Override
         protected HttpURLConnection createConnection(URL url) throws IOException {
-            if (mUrl.toString().startsWith("https://")) {
+            if ("https".equalsIgnoreCase(url.getProtocol())) {
                 HttpsURLConnection connection = (HttpsURLConnection) super.createConnection(url);
                 // Safe to skip hostname verification: the connection is pinned to the loopback
                 // interface (see forceLoopbackHost), so there is no network MITM surface and the

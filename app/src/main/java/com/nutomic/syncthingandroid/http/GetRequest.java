@@ -5,6 +5,7 @@ import android.net.Uri;
 import androidx.annotation.Nullable;
 
 import com.android.volley.Request;
+import com.android.volley.RequestQueue;
 import com.google.common.base.Optional;
 import com.nutomic.syncthingandroid.service.AppPrefs;
 
@@ -35,11 +36,10 @@ public class GetRequest extends ApiRequest {
     public static final String URI_EVENTS_DISK      = "/rest/events/disk";
     public static final String URI_STATS_DEVICE     = "/rest/stats/device";
 
-    public GetRequest(Context context, URL url, String path, String apiKey,
+    public GetRequest(Context context, RequestQueue volleyQueue, URL url, String path, String apiKey,
                       @Nullable Map<String, String> params,
                       OnSuccessListener onSuccess, OnErrorListener onError) {
         super(url, path, apiKey, AppPrefs.getPrefVerboseLog(context));
-        final var volleyQueue = this.makeVolleyQueue(context);
         Map<String, String> safeParams = Optional.fromNullable(params).or(Collections.emptyMap());
         Uri uri = buildUri(safeParams);
         connect(Request.Method.GET, uri, null, onSuccess, onError, volleyQueue);

@@ -14,6 +14,7 @@ import android.util.Log;
 import androidx.annotation.Nullable;
 import androidx.preference.PreferenceManager;
 
+import com.android.volley.RequestQueue;
 import com.annimon.stream.Stream;
 import com.google.common.base.Optional;
 import com.google.common.collect.ImmutableMap;
@@ -181,7 +182,8 @@ public class RestApi {
 
     @Inject
     NotificationHandler mNotificationHandler;
-
+    @Inject
+    RequestQueue mVolleyQueue;
     @Inject
     SyncthingClientHolder syncthingClientHolder;
     @Inject
@@ -224,24 +226,38 @@ public class RestApi {
             asyncQueryConfigComplete = false;
             asyncQuerySystemStatusComplete = false;
         }
-        new GetRequest(mContext, mUrl, GetRequest.URI_VERSION, mApiKey, null, result -> {
-            JsonObject json = new JsonParser().parse(result).getAsJsonObject();
-            final var mVersion = json.get("version").getAsString();
-            updateDebugFacilitiesCache(mVersion);
-            synchronized (mAsyncQueryCompleteLock) {
-                asyncQueryVersionComplete = true;
-                checkReadConfigFromRestApiCompleted();
-            }
-        }, error -> {
-        });
-        new GetRequest(mContext, mUrl, GetRequest.URI_CONFIG, mApiKey, null, result -> {
-            onReloadConfigComplete(result);
-            synchronized (mAsyncQueryCompleteLock) {
-                asyncQueryConfigComplete = true;
-                checkReadConfigFromRestApiCompleted();
-            }
-        }, error -> {
-        });
+        new GetRequest(mContext,
+            mVolleyQueue,
+            mUrl,
+            GetRequest.URI_VERSION,
+            mApiKey,
+            null,
+            result -> {
+                JsonObject json = new JsonParser().parse(result).getAsJsonObject();
+                final var mVersion = json.get("version").getAsString();
+                updateDebugFacilitiesCache(mVersion);
+                synchronized (mAsyncQueryCompleteLock) {
+                    asyncQueryVersionComplete = true;
+                    checkReadConfigFromRestApiCompleted();
+                }
+            },
+            error -> {
+            });
+        new GetRequest(mContext,
+            mVolleyQueue,
+            mUrl,
+            GetRequest.URI_CONFIG,
+            mApiKey,
+            null,
+            result -> {
+                onReloadConfigComplete(result);
+                synchronized (mAsyncQueryCompleteLock) {
+                    asyncQueryConfigComplete = true;
+                    checkReadConfigFromRestApiCompleted();
+                }
+            },
+            error -> {
+            });
         getSystemStatus(info -> {
             mLocalDeviceId = info.myID;
             mUrVersionMax = info.urVersionMax;
@@ -292,7 +308,7 @@ public class RestApi {
     }
 
     public void reloadConfig() {
-        new GetRequest(mContext,
+        new GetRequest(mContext, mVolleyQueue,
             mUrl,
             GetRequest.URI_CONFIG,
             mApiKey,
@@ -331,39 +347,47 @@ public class RestApi {
             }
         }
 
-        new GetRequest(mContext, mUrl, GetRequest.URI_PENDING_DEVICES, mApiKey, null, result -> {
-            if (mNotificationHandler == null) {
-                Log.e(TAG, "ORCC: URI_PENDING_DEVICES, mNotificationHandler == null");
-                return;
-            }
-            if (result == null) {
-                Log.e(TAG, "ORCC: URI_PENDING_DEVICES, result == null");
-                return;
-            }
-            JsonObject jsonObject = new JsonParser().parse(result).getAsJsonObject();
-            if (jsonObject == null) {
-                Log.e(TAG, "ORCC: URI_PENDING_DEVICES, jsonObject == null");
-                return;
-            }
-            Set<Map.Entry<String, JsonElement>> entries = jsonObject.entrySet();
-            for (Map.Entry<String, JsonElement> deviceEntry : entries) {
-                final String resultDeviceId = deviceEntry.getKey();
-                if (resultDeviceId == null) {
-                    continue;
+        new GetRequest(mContext,
+            mVolleyQueue,
+            mUrl,
+            GetRequest.URI_PENDING_DEVICES,
+            mApiKey,
+            null,
+            result -> {
+                if (mNotificationHandler == null) {
+                    Log.e(TAG, "ORCC: URI_PENDING_DEVICES, mNotificationHandler == null");
+                    return;
                 }
-                final PendingDevice pendingDevice = mGson.fromJson(deviceEntry.getValue(),
-                    PendingDevice.class);
-                if (pendingDevice.time == null) {
-                    continue;
+                if (result == null) {
+                    Log.e(TAG, "ORCC: URI_PENDING_DEVICES, result == null");
+                    return;
                 }
-                Log.d(TAG,
-                    "ORCC: resultDeviceId = " + resultDeviceId + "('" + pendingDevice.name + "')");
-                mNotificationHandler.showDeviceConnectNotification(resultDeviceId,
-                    pendingDevice.name,
-                    pendingDevice.address);
-            }
-        }, error -> {
-        });
+                JsonObject jsonObject = new JsonParser().parse(result).getAsJsonObject();
+                if (jsonObject == null) {
+                    Log.e(TAG, "ORCC: URI_PENDING_DEVICES, jsonObject == null");
+                    return;
+                }
+                Set<Map.Entry<String, JsonElement>> entries = jsonObject.entrySet();
+                for (Map.Entry<String, JsonElement> deviceEntry : entries) {
+                    final String resultDeviceId = deviceEntry.getKey();
+                    if (resultDeviceId == null) {
+                        continue;
+                    }
+                    final PendingDevice pendingDevice = mGson.fromJson(deviceEntry.getValue(),
+                        PendingDevice.class);
+                    if (pendingDevice.time == null) {
+                        continue;
+                    }
+                    Log.d(TAG,
+                        "ORCC: resultDeviceId = " + resultDeviceId + "('" + pendingDevice.name +
+                            "')");
+                    mNotificationHandler.showDeviceConnectNotification(resultDeviceId,
+                        pendingDevice.name,
+                        pendingDevice.address);
+                }
+            },
+            error -> {
+            });
 
 
         final var api = syncthingClientHolder.getClusterApi();
@@ -418,7 +442,7 @@ public class RestApi {
             final List<SharedWithDevice> sharedWithDevices = folder.getSharedWithDevices();
             for (SharedWithDevice device : sharedWithDevices) {
                 if (Objects.equals(device.deviceID, mLocalDeviceId)) continue;
-                new GetRequest(mContext,
+                new GetRequest(mContext, mVolleyQueue,
                     mUrl,
                     GetRequest.URI_DB_COMPLETION,
                     mApiKey,
@@ -457,27 +481,34 @@ public class RestApi {
         if (mVersion.equals(lastBinaryVersion)) return;
 
         // First binary launch or binary upgraded case.
-        new GetRequest(mContext, mUrl, GetRequest.URI_SYSTEM_LOGLEVELS, mApiKey, null, result -> {
-            try {
-                JsonObject json = JsonParser.parseString(result).getAsJsonObject();
-                JsonObject jsonFacilities = json.getAsJsonObject("packages");
-                Set<String> facilitiesToStore = new HashSet<>(jsonFacilities.keySet());
+        new GetRequest(mContext,
+            mVolleyQueue,
+            mUrl,
+            GetRequest.URI_SYSTEM_LOGLEVELS,
+            mApiKey,
+            null,
+            result -> {
+                try {
+                    JsonObject json = JsonParser.parseString(result).getAsJsonObject();
+                    JsonObject jsonFacilities = json.getAsJsonObject("packages");
+                    Set<String> facilitiesToStore = new HashSet<>(jsonFacilities.keySet());
 
-                SharedPreferences.Editor editor = PreferenceManager.getDefaultSharedPreferences(
-                    mContext).edit();
-                if (!facilitiesToStore.isEmpty()) {
-                    editor.putStringSet(Constants.PREF_DEBUG_FACILITIES_AVAILABLE,
-                        facilitiesToStore);
+                    SharedPreferences.Editor editor = PreferenceManager.getDefaultSharedPreferences(
+                        mContext).edit();
+                    if (!facilitiesToStore.isEmpty()) {
+                        editor.putStringSet(Constants.PREF_DEBUG_FACILITIES_AVAILABLE,
+                            facilitiesToStore);
+                    }
+                    // Store current binary version so we will only store this information again
+                    // after a binary update.
+                    editor.putString(Constants.PREF_LAST_BINARY_VERSION, mVersion).apply();
+                } catch (Exception e) {
+                    Log.w(TAG,
+                        "updateDebugFacilitiesCache: Failed to get debug facilities. result=" + result);
                 }
-                // Store current binary version so we will only store this information again
-                // after a binary update.
-                editor.putString(Constants.PREF_LAST_BINARY_VERSION, mVersion).apply();
-            } catch (Exception e) {
-                Log.w(TAG,
-                    "updateDebugFacilitiesCache: Failed to get debug facilities. result=" + result);
-            }
-        }, error -> {
-        });
+            },
+            error -> {
+            });
     }
 
     /**
@@ -573,7 +604,7 @@ public class RestApi {
      */
     public void overrideChanges(String folderId) {
         Log.d(TAG, "overrideChanges '" + folderId + "'");
-        new PostRequest(mContext,
+        new PostRequest(mContext, mVolleyQueue,
             mUrl,
             PostRequest.URI_DB_OVERRIDE,
             mApiKey,
@@ -587,7 +618,14 @@ public class RestApi {
      */
     public void rescanAll() {
         Log.d(TAG, "rescanAll");
-        new PostRequest(mContext, mUrl, PostRequest.URI_DB_SCAN, mApiKey, null, null, null);
+        new PostRequest(mContext,
+            mVolleyQueue,
+            mUrl,
+            PostRequest.URI_DB_SCAN,
+            mApiKey,
+            null,
+            null,
+            null);
     }
 
     /**
@@ -596,7 +634,7 @@ public class RestApi {
      */
     public void revertLocalChanges(String folderId) {
         Log.d(TAG, "revertLocalChanges '" + folderId + "'");
-        new PostRequest(mContext,
+        new PostRequest(mContext, mVolleyQueue,
             mUrl,
             PostRequest.URI_DB_REVERT,
             mApiKey,
@@ -640,7 +678,7 @@ public class RestApi {
             jsonConfig = mGson.toJson(mConfig);
         }
 //        LogVMultipleLines("sendConfig: config=" + jsonToPrettyFormat(jsonConfig));
-        new PostRequest(mContext,
+        new PostRequest(mContext, mVolleyQueue,
             mUrl,
             PostRequest.URI_SYSTEM_CONFIG,
             mApiKey,
@@ -659,7 +697,14 @@ public class RestApi {
         hasShutdown = true;
         executorService.shutdownNow();
         conflictFilesFinder.close();
-        new PostRequest(mContext, mUrl, PostRequest.URI_SYSTEM_SHUTDOWN, mApiKey, null, null, null);
+        new PostRequest(mContext,
+            mVolleyQueue,
+            mUrl,
+            PostRequest.URI_SYSTEM_SHUTDOWN,
+            mApiKey,
+            null,
+            null,
+            null);
     }
 
     public List<Folder> getFolders() {
@@ -823,16 +868,23 @@ public class RestApi {
      * Requests and parses information about current system status and resource usage.
      */
     public void getSystemStatus(OnResultListener1<SystemStatus> listener) {
-        new GetRequest(mContext, mUrl, GetRequest.URI_SYSTEM_STATUS, mApiKey, null, result -> {
-            SystemStatus systemStatus;
-            try {
-                systemStatus = mGson.fromJson(result, SystemStatus.class);
-                listener.onResult(systemStatus);
-            } catch (Exception e) {
-                Log.e(TAG, "getSystemStatus: Parsing REST API result failed. result=" + result);
-            }
-        }, error -> {
-        });
+        new GetRequest(mContext,
+            mVolleyQueue,
+            mUrl,
+            GetRequest.URI_SYSTEM_STATUS,
+            mApiKey,
+            null,
+            result -> {
+                SystemStatus systemStatus;
+                try {
+                    systemStatus = mGson.fromJson(result, SystemStatus.class);
+                    listener.onResult(systemStatus);
+                } catch (Exception e) {
+                    Log.e(TAG, "getSystemStatus: Parsing REST API result failed. result=" + result);
+                }
+            },
+            error -> {
+            });
     }
 
     public boolean isConfigLoaded() {
@@ -845,19 +897,26 @@ public class RestApi {
      * Requests locally discovered devices.
      */
     public void getDiscoveredDevices(OnResultListener1<Map<String, DiscoveredDevice>> listener) {
-        new GetRequest(mContext, mUrl, GetRequest.URI_SYSTEM_DISCOVERY, mApiKey, null, result -> {
-            Map<String, DiscoveredDevice> discoveredDevices = mGson.fromJson(result,
-                new TypeToken<Map<String, DiscoveredDevice>>() {
-                }.getType());
-            if (ENABLE_TEST_DATA) {
-                DiscoveredDevice fakeDiscoveredDevice = new DiscoveredDevice();
-                fakeDiscoveredDevice.addresses = new String[]{"tcp4://192.168.178.10:40004"};
-                discoveredDevices.put(TestData.DEVICE_A_ID, fakeDiscoveredDevice);
-                discoveredDevices.put(TestData.DEVICE_B_ID, fakeDiscoveredDevice);
-            }
-            listener.onResult(discoveredDevices);
-        }, error -> {
-        });
+        new GetRequest(mContext,
+            mVolleyQueue,
+            mUrl,
+            GetRequest.URI_SYSTEM_DISCOVERY,
+            mApiKey,
+            null,
+            result -> {
+                Map<String, DiscoveredDevice> discoveredDevices = mGson.fromJson(result,
+                    new TypeToken<Map<String, DiscoveredDevice>>() {
+                    }.getType());
+                if (ENABLE_TEST_DATA) {
+                    DiscoveredDevice fakeDiscoveredDevice = new DiscoveredDevice();
+                    fakeDiscoveredDevice.addresses = new String[]{"tcp4://192.168.178.10:40004"};
+                    discoveredDevices.put(TestData.DEVICE_A_ID, fakeDiscoveredDevice);
+                    discoveredDevices.put(TestData.DEVICE_B_ID, fakeDiscoveredDevice);
+                }
+                listener.onResult(discoveredDevices);
+            },
+            error -> {
+            });
     }
 
 
@@ -877,48 +936,62 @@ public class RestApi {
                 LogV("getRemoteDeviceStatus: Cache miss, deviceId=\"" + deviceId + "\". " +
                     "Performing query.");
             }
-            new GetRequest(mContext, mUrl, GetRequest.URI_CONNECTIONS, mApiKey, null, result -> {
-                /**
-                 * We got connection status information for ALL devices instead of one.
-                 * It does not hurt storing all of them.
-                 */
-                Connections connections = mGson.fromJson(result, Connections.class);
-                calculateConnectionStats(connections);
-                for (Map.Entry<String, Connection> e : connections.connections.entrySet()) {
-                    mRemoteCompletion.setDeviceStatus(e.getKey(),             // deviceId
-                        e.getValue()            // connection
-                    );
-                }
-            }, error -> {
-            });
-            new GetRequest(mContext, mUrl, GetRequest.URI_STATS_DEVICE, mApiKey, null, result -> {
-                /**
-                 * We got the last seen timestamp for ALL devices - including the local device -
-                 * instead of one.
-                 * It does not hurt storing all of them.
-                 */
-                if (result == null) {
-                    Log.e(TAG, "getRemoteDeviceStatus: URI_STATS_DEVICE, result == null");
-                    return;
-                }
-                JsonObject jsonObject = new JsonParser().parse(result).getAsJsonObject();
-                if (jsonObject == null) {
-                    Log.e(TAG, "getRemoteDeviceStatus: URI_STATS_DEVICE, jsonObject == null");
-                    return;
-                }
-                Set<Map.Entry<String, JsonElement>> entries = jsonObject.entrySet();
-                for (Map.Entry<String, JsonElement> entry : entries) {
-                    final String resultDeviceId = entry.getKey();
-                    final DeviceStat deviceStat = mGson.fromJson(entry.getValue(),
-                        DeviceStat.class);
-                    PreferenceManager.getDefaultSharedPreferences(mContext)
-                        .edit()
-                        .putString(Constants.PREF_CACHE_DEVICE_LASTSEEN_PREFIX + resultDeviceId,
-                            deviceStat.lastSeen)
-                        .apply();
-                }
-            }, error -> {
-            });
+            new GetRequest(mContext,
+                mVolleyQueue,
+                mUrl,
+                GetRequest.URI_CONNECTIONS,
+                mApiKey,
+                null,
+                result -> {
+                    /**
+                     * We got connection status information for ALL devices instead of one.
+                     * It does not hurt storing all of them.
+                     */
+                    Connections connections = mGson.fromJson(result, Connections.class);
+                    calculateConnectionStats(connections);
+                    for (Map.Entry<String, Connection> e : connections.connections.entrySet()) {
+                        mRemoteCompletion.setDeviceStatus(e.getKey(),             // deviceId
+                            e.getValue()            // connection
+                        );
+                    }
+                },
+                error -> {
+                });
+            new GetRequest(mContext,
+                mVolleyQueue,
+                mUrl,
+                GetRequest.URI_STATS_DEVICE,
+                mApiKey,
+                null,
+                result -> {
+                    /**
+                     * We got the last seen timestamp for ALL devices - including the local device -
+                     * instead of one.
+                     * It does not hurt storing all of them.
+                     */
+                    if (result == null) {
+                        Log.e(TAG, "getRemoteDeviceStatus: URI_STATS_DEVICE, result == null");
+                        return;
+                    }
+                    JsonObject jsonObject = new JsonParser().parse(result).getAsJsonObject();
+                    if (jsonObject == null) {
+                        Log.e(TAG, "getRemoteDeviceStatus: URI_STATS_DEVICE, jsonObject == null");
+                        return;
+                    }
+                    Set<Map.Entry<String, JsonElement>> entries = jsonObject.entrySet();
+                    for (Map.Entry<String, JsonElement> entry : entries) {
+                        final String resultDeviceId = entry.getKey();
+                        final DeviceStat deviceStat = mGson.fromJson(entry.getValue(),
+                            DeviceStat.class);
+                        PreferenceManager.getDefaultSharedPreferences(mContext)
+                            .edit()
+                            .putString(Constants.PREF_CACHE_DEVICE_LASTSEEN_PREFIX + resultDeviceId,
+                                deviceStat.lastSeen)
+                            .apply();
+                    }
+                },
+                error -> {
+                });
         }
         return cacheEntry;
     }
@@ -1018,7 +1091,7 @@ public class RestApi {
      * retried 5 times per call (see the "should not be retried" note in the server's getEvents).
      */
     public void getDiskEvents(int limit, OnResultListener1<List<DiskEvent>> listener) {
-        new GetRequest(mContext,
+        new GetRequest(mContext, mVolleyQueue,
             mUrl,
             GetRequest.URI_EVENTS_DISK,
             mApiKey,
@@ -1072,28 +1145,35 @@ public class RestApi {
             String.valueOf(sinceId),
             "limit",
             String.valueOf(limit));
-        new GetRequest(mContext, mUrl, GetRequest.URI_EVENTS, mApiKey, params, result -> {
-            JsonArray jsonEvents = new JsonParser().parse(result).getAsJsonArray();
-            long lastId = 0;
+        new GetRequest(mContext,
+            mVolleyQueue,
+            mUrl,
+            GetRequest.URI_EVENTS,
+            mApiKey,
+            params,
+            result -> {
+                JsonArray jsonEvents = new JsonParser().parse(result).getAsJsonArray();
+                long lastId = 0;
 
-            for (int i = 0; i < jsonEvents.size(); i++) {
-                JsonElement json = jsonEvents.get(i);
-                try {
-                    Event event = mGson.fromJson(json, Event.class);
-                    if (lastId < event.id) {
-                        lastId = event.id;
+                for (int i = 0; i < jsonEvents.size(); i++) {
+                    JsonElement json = jsonEvents.get(i);
+                    try {
+                        Event event = mGson.fromJson(json, Event.class);
+                        if (lastId < event.id) {
+                            lastId = event.id;
+                        }
+                        listener.onEvent(event, json);
+                    } catch (com.google.gson.JsonSyntaxException ex) {
+                        Log.e(TAG,
+                            "getEvents: Skipping event due to JsonSyntaxException, raw=[" + json.toString() + "]");
                     }
-                    listener.onEvent(event, json);
-                } catch (com.google.gson.JsonSyntaxException ex) {
-                    Log.e(TAG,
-                        "getEvents: Skipping event due to JsonSyntaxException, raw=[" + json.toString() + "]");
                 }
-            }
 
-            listener.onDone(lastId);
-        }, error -> {
-            listener.onError();
-        });
+                listener.onDone(lastId);
+            },
+            error -> {
+                listener.onError();
+            });
     }
 
     /**
@@ -1344,12 +1424,19 @@ public class RestApi {
      * Returns prettyfied usage report.
      */
     public void getUsageReport(final OnResultListener1<String> listener) {
-        new GetRequest(mContext, mUrl, GetRequest.URI_REPORT, mApiKey, null, result -> {
-            JsonElement json = new JsonParser().parse(result);
-            Gson gson = new GsonBuilder().setPrettyPrinting().create();
-            listener.onResult(gson.toJson(json));
-        }, error -> {
-        });
+        new GetRequest(mContext,
+            mVolleyQueue,
+            mUrl,
+            GetRequest.URI_REPORT,
+            mApiKey,
+            null,
+            result -> {
+                JsonElement json = new JsonParser().parse(result);
+                Gson gson = new GsonBuilder().setPrettyPrinting().create();
+                listener.onResult(gson.toJson(json));
+            },
+            error -> {
+            });
     }
 
     public String getApiKey() {
@@ -1382,40 +1469,48 @@ public class RestApi {
     }
 
     public void downloadSupportBundle(File targetFile, final OnResultListener1<Boolean> listener) {
-        new GetRequest(mContext, mUrl, GetRequest.URI_DEBUG_SUPPORT, mApiKey, null, result -> {
-            Boolean failSuccess = true;
-            LogV("downloadSupportBundle: Writing '" + targetFile.getPath() + "' ...");
-            FileOutputStream fileOutputStream = null;
-            try {
-                if (!targetFile.exists()) {
-                    targetFile.createNewFile();
-                }
-                fileOutputStream = new FileOutputStream(targetFile);
-                fileOutputStream.write(result.getBytes(StandardCharsets.ISO_8859_1));  // Do not
-                // use UTF-8 here because the ZIP would be corrupted.
-                fileOutputStream.flush();
-            } catch (IOException e) {
-                Log.w(TAG,
-                    "downloadSupportBundle: Failed to write '" + targetFile.getPath() + "' #1",
-                    e);
-                failSuccess = false;
-            } finally {
+        new GetRequest(mContext,
+            mVolleyQueue,
+            mUrl,
+            GetRequest.URI_DEBUG_SUPPORT,
+            mApiKey,
+            null,
+            result -> {
+                Boolean failSuccess = true;
+                LogV("downloadSupportBundle: Writing '" + targetFile.getPath() + "' ...");
+                FileOutputStream fileOutputStream = null;
                 try {
-                    if (fileOutputStream != null) {
-                        fileOutputStream.close();
+                    if (!targetFile.exists()) {
+                        targetFile.createNewFile();
                     }
+                    fileOutputStream = new FileOutputStream(targetFile);
+                    fileOutputStream.write(result.getBytes(StandardCharsets.ISO_8859_1));  // Do not
+                    // use UTF-8 here because the ZIP would be corrupted.
+                    fileOutputStream.flush();
                 } catch (IOException e) {
-                    Log.e(TAG,
-                        "downloadSupportBundle: Failed to write '" + targetFile.getPath() + "' #2",
+                    Log.w(TAG,
+                        "downloadSupportBundle: Failed to write '" + targetFile.getPath() + "' #1",
                         e);
                     failSuccess = false;
+                } finally {
+                    try {
+                        if (fileOutputStream != null) {
+                            fileOutputStream.close();
+                        }
+                    } catch (IOException e) {
+                        Log.e(TAG,
+                            "downloadSupportBundle: Failed to write '" + targetFile.getPath() +
+                                "' #2",
+                            e);
+                        failSuccess = false;
+                    }
                 }
-            }
-            if (listener != null) {
-                listener.onResult(failSuccess);
-            }
-        }, error -> {
-        });
+                if (listener != null) {
+                    listener.onResult(failSuccess);
+                }
+            },
+            error -> {
+            });
     }
 
     /**
