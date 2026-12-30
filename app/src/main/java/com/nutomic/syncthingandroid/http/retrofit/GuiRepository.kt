@@ -149,13 +149,7 @@ class GuiRepository(
                                 IllegalStateException("GUI config is not loaded"),
                             )
                     if (port == current.bindPort) return@withLock Result.success(Unit)
-                    val host =
-                        if (current.isRemoteAccess) {
-                            GuiConfigDto.BIND_ALL
-                        } else {
-                            GuiConfigDto.BIND_LOCALHOST
-                        }
-                    applyPatchLocked(PatchGuiConfigDto(address = "$host:$port"))
+                    applyPatchLocked(PatchGuiConfigDto(address = current.addressWithPort(port)))
                 }
             }
             .await()
@@ -170,8 +164,7 @@ class GuiRepository(
                                 IllegalStateException("GUI config is not loaded"),
                             )
                     if (enabled == current.isRemoteAccess) return@withLock Result.success(Unit)
-                    val host = if (enabled) GuiConfigDto.BIND_ALL else GuiConfigDto.BIND_LOCALHOST
-                    applyPatchLocked(PatchGuiConfigDto(address = "$host:${current.bindPort}"))
+                    applyPatchLocked(PatchGuiConfigDto(address = current.addressWithRemoteAccess(enabled)))
                 }
             }
             .await()
