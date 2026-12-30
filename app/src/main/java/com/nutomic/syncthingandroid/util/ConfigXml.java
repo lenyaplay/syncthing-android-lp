@@ -90,6 +90,8 @@ public class ConfigXml {
         return lhsLabel.compareTo(rhsLabel);
     };
 
+    public static final Object FILE_LOCK = new Object();
+
     private final Context mContext;
 
     private final File mConfigFile;
@@ -103,8 +105,19 @@ public class ConfigXml {
     }
 
     public void loadConfig() throws OpenConfigException {
-        parseConfig();
-        updateIfNeeded();
+        synchronized (FILE_LOCK) {
+            parseConfig();
+            updateIfNeeded();
+        }
+    }
+
+    /**
+     * Parses `config.xml` without running migrations or rewriting the file.
+     */
+    public void loadConfigReadOnly() throws OpenConfigException {
+        synchronized (FILE_LOCK) {
+            parseConfig();
+        }
     }
 
     /**
@@ -1674,55 +1687,65 @@ public class ConfigXml {
     }
 
     /**
-     * Writes updated mConfig back to file.
+     * Writes updated mConfig back to file, logging any failure.
      */
     public void saveChanges() {
-        if (!mConfigFile.canWrite()) {
-            Log.w(TAG,
-                "Failed to save updated config. Cannot change the owner of the config file.");
-            return;
-        }
-
-        Log.i(TAG, "Saving config file");
-        File mConfigTempFile = Constants.getConfigTempFile(mContext);
         try {
-            // Write XML header.
-            FileOutputStream fileOutputStream = new FileOutputStream(mConfigTempFile);
-            fileOutputStream.write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>".getBytes(
-                StandardCharsets.UTF_8));
-
-            // Prepare Object-to-XML transform.
-            TransformerFactory transformerFactory = TransformerFactory.newInstance();
-            Transformer transformer = transformerFactory.newTransformer();
-            transformer.setOutputProperty(OutputKeys.METHOD, "xml");
-            transformer.setOutputProperty(OutputKeys.ENCODING, "UTF-16");
-            transformer.setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, "yes");
-            transformer.setOutputProperty(OutputKeys.INDENT, "yes");
-            transformer.setOutputProperty("{http://xml.apache.org/xslt}indent-amount", "4");
-
-            // Output XML body.
-            ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
-            StreamResult streamResult = new StreamResult(new OutputStreamWriter(
-                byteArrayOutputStream,
-                StandardCharsets.UTF_8));
-            transformer.transform(new DOMSource(mConfig), streamResult);
-            byte[] outputBytes = byteArrayOutputStream.toByteArray();
-            fileOutputStream.write(outputBytes);
-            fileOutputStream.close();
-        } catch (TransformerException e) {
-            Log.w(TAG, "Failed to transform object to xml and save temporary config file", e);
-            return;
-        } catch (FileNotFoundException e) {
-            Log.w(TAG, "Failed to save temporary config file, FileNotFoundException", e);
-        } catch (UnsupportedEncodingException e) {
-            Log.w(TAG, "Failed to save temporary config file, UnsupportedEncodingException", e);
+            saveChangesOrThrow();
         } catch (IOException e) {
-            Log.w(TAG, "Failed to save temporary config file, IOException", e);
+            Log.w(TAG, "Failed to save updated config file", e);
         }
-        try {
-            mConfigTempFile.renameTo(mConfigFile);
-        } catch (Exception e) {
-            Log.w(TAG, "Failed to rename temporary config file to original file");
+    }
+
+    /**
+     * Atomically writes updated mConfig back to file, deleting the temp file and throwing
+     * {@link IOException} on any failure so callers never observe a silently lost write or a
+     * truncated config file.
+     */
+    public void saveChangesOrThrow() throws IOException {
+        synchronized (FILE_LOCK) {
+            if (!mConfigFile.canWrite()) {
+                throw new IOException("Cannot write config file: " + mConfigFile);
+            }
+
+            Log.i(TAG, "Saving config file");
+            File configTempFile = Constants.getConfigTempFile(mContext);
+            try {
+                // Prepare Object-to-XML transform in memory before touching disk.
+                TransformerFactory transformerFactory = TransformerFactory.newInstance();
+                Transformer transformer = transformerFactory.newTransformer();
+                transformer.setOutputProperty(OutputKeys.METHOD, "xml");
+                transformer.setOutputProperty(OutputKeys.ENCODING, "UTF-16");
+                transformer.setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, "yes");
+                transformer.setOutputProperty(OutputKeys.INDENT, "yes");
+                transformer.setOutputProperty("{http://xml.apache.org/xslt}indent-amount", "4");
+
+                ByteArrayOutputStream byteArrayOutputStream = new ByteArrayOutputStream();
+                StreamResult streamResult = new StreamResult(new OutputStreamWriter(
+                    byteArrayOutputStream,
+                    StandardCharsets.UTF_8));
+                transformer.transform(new DOMSource(mConfig), streamResult);
+                byte[] outputBytes = byteArrayOutputStream.toByteArray();
+
+                try (FileOutputStream fileOutputStream = new FileOutputStream(configTempFile)) {
+                    fileOutputStream.write("<?xml version=\"1.0\" encoding=\"UTF-8\"?>".getBytes(
+                        StandardCharsets.UTF_8));
+                    fileOutputStream.write(outputBytes);
+                    fileOutputStream.flush();
+                    fileOutputStream.getFD().sync();
+                }
+
+                if (!configTempFile.renameTo(mConfigFile)) {
+                    throw new IOException("Failed to rename temporary config file "
+                        + configTempFile + " to " + mConfigFile);
+                }
+            } catch (TransformerException e) {
+                configTempFile.delete();
+                throw new IOException("Failed to transform config XML", e);
+            } catch (IOException e) {
+                configTempFile.delete();
+                throw e;
+            }
         }
     }
 

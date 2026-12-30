@@ -12,11 +12,13 @@ data class FolderVmState(
     val availableDevices: List<DeviceConfigDto> = emptyList(),
     val isSaving: Boolean = false,
     val activeDialog: FolderDialog? = null,
+    val isIgnoreListLoadFailed: Boolean = false,
+    val hasPersistedChanges: Boolean = false,
 ) {
     val isFolderTypeContainerEnabled: Boolean
         get() = initialDraft?.folderType != FolderTypeUi.RECEIVE_ENCRYPTED
 
-    val hasUnsavedChanges: Boolean
+    val hasFolderConfigChanges: Boolean
         get() {
             val base = initialDraft ?: return false
             return base.id != draft.id ||
@@ -27,12 +29,26 @@ data class FolderVmState(
                 base.pullOrder != draft.pullOrder ||
                 base.ignoreDelete != draft.ignoreDelete ||
                 base.paused != draft.paused ||
-                base.customSyncConditionsEnabled != draft.customSyncConditionsEnabled ||
-                base.runScriptEnabled != draft.runScriptEnabled ||
-                base.ignoreListText != draft.ignoreListText ||
                 base.versioning != draft.versioning ||
                 base.sharedDevicesSnapshot() != draft.sharedDevicesSnapshot()
         }
+
+    val hasFolderPrefsChanges: Boolean
+        get() {
+            val base = initialDraft ?: return false
+            return base.runScriptEnabled != draft.runScriptEnabled ||
+                (!isCreateMode && base.customSyncConditionsEnabled != draft.customSyncConditionsEnabled)
+        }
+
+    val hasIgnoreListChanges: Boolean
+        get() {
+            if (isCreateMode || isIgnoreListLoadFailed) return false
+            val base = initialDraft ?: return false
+            return base.ignoreListText != draft.ignoreListText
+        }
+
+    val hasUnsavedChanges: Boolean
+        get() = hasFolderConfigChanges || hasFolderPrefsChanges || hasIgnoreListChanges
 
     fun toSavedState(): FolderSavedState? {
         val base = initialDraft ?: return null
@@ -40,6 +56,8 @@ data class FolderVmState(
             initialDraft = base,
             draft = draft,
             activeDialog = activeDialog,
+            hasPersistedChanges = hasPersistedChanges,
+            isIgnoreListLoadFailed = isIgnoreListLoadFailed,
         )
     }
 
@@ -65,6 +83,7 @@ data class FolderVmState(
             versioningUi = VersioningUi.fromDraft(draft.versioning),
             isSaving = isSaving,
             activeDialog = activeDialog,
+            isIgnoreListLoadFailed = isIgnoreListLoadFailed,
         )
     }
 }

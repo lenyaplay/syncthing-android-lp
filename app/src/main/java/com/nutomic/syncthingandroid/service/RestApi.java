@@ -241,6 +241,7 @@ public class RestApi {
                 }
             },
             error -> {
+                Log.w(TAG, "readConfigFromRestApi: failed to fetch version: " + error);
             });
         new GetRequest(mContext,
             mVolleyQueue,
@@ -256,6 +257,7 @@ public class RestApi {
                 }
             },
             error -> {
+                Log.w(TAG, "readConfigFromRestApi: failed to fetch config: " + error);
             });
         getSystemStatus(info -> {
             mLocalDeviceId = info.myID;
@@ -389,44 +391,7 @@ public class RestApi {
             });
 
 
-        final var api = syncthingClientHolder.getClusterApi();
-        if (api != null) {
-            apiBridge.getPendingFolders(null, api,
-                (pendingFoldersDto) -> {
-                    for (var folderEntry : pendingFoldersDto.entrySet()) {
-                        String folderId = folderEntry.getKey();
-                        var offeredBy = folderEntry.getValue().getOfferedBy();
-                        for (var offerEntry : offeredBy.entrySet()) {
-                            String deviceId = offerEntry.getKey();
-                            var offer = offerEntry.getValue();
-                            Log.d(TAG,
-                                "ORCC: folderId=" + folderId + ", label='" + offer.getLabel() +
-                                    "', " +
-                                    "deviceId=" + deviceId);
-                            // TODO - добавить проверку на null для deviceId, на случай гонок,
-                            //  избавить от Stream из не java либы
-                            Device matchingDevice = Stream.of(getDevices(false))
-                                .filter(d -> d.deviceID.equals(deviceId))
-                                .findFirst()
-                                .get();
-                            Boolean isNewFolder = Stream.of(getFolders())
-                                .noneMatch(f -> f.id.equals(folderId));
-                            mNotificationHandler.showFolderShareNotification(
-                                deviceId,
-                                matchingDevice.getDisplayName(),
-                                folderId,
-                                offer.getLabel(),
-                                offer.getReceiveEncrypted(),
-                                offer.getRemoteEncrypted(), isNewFolder);
-                        }
-                    }
-                    return Unit.INSTANCE;
-                },
-                error -> {
-                    Log.e(TAG, "onReloadConfigComplete", error);
-                    return Unit.INSTANCE;
-                });
-        }
+        refreshPendingFolders();
 
         // Update cached device and folder information.
         final List<Folder> tmpFolders = getFolders();
@@ -851,6 +816,53 @@ public class RestApi {
     }
 
     /**
+     * Fetches pending folder share offers via {@link SyncthingClientHolder#getClusterApi()} and
+     * shows notifications for each offer. Safe to call when offline or before config is loaded.
+     */
+    public void refreshPendingFolders() {
+        final var api = syncthingClientHolder.getClusterApi();
+        if (api == null || !isConfigLoaded()) {
+            return;
+        }
+        apiBridge.getPendingFolders(null, api,
+            (pendingFoldersDto) -> {
+                for (var folderEntry : pendingFoldersDto.entrySet()) {
+                    String folderId = folderEntry.getKey();
+                    var offeredBy = folderEntry.getValue().getOfferedBy();
+                    for (var offerEntry : offeredBy.entrySet()) {
+                        String deviceId = offerEntry.getKey();
+                        var offer = offerEntry.getValue();
+                        Log.d(TAG,
+                            "ORCC: folderId=" + folderId + ", label='" + offer.getLabel() +
+                                "', " +
+                                "deviceId=" + deviceId);
+                        Device matchingDevice = Stream.of(getDevices(false))
+                            .filter(d -> deviceId != null && deviceId.equals(d.deviceID))
+                            .findFirst()
+                            .orElse(null);
+                        if (matchingDevice == null) {
+                            continue;
+                        }
+                        boolean isNewFolder = Stream.of(getFolders())
+                            .noneMatch(f -> f.id.equals(folderId));
+                        mNotificationHandler.showFolderShareNotification(
+                            deviceId,
+                            matchingDevice.getDisplayName(),
+                            folderId,
+                            offer.getLabel(),
+                            offer.getReceiveEncrypted(),
+                            offer.getRemoteEncrypted(), isNewFolder);
+                    }
+                }
+                return Unit.INSTANCE;
+            },
+            error -> {
+                Log.e(TAG, "refreshPendingFolders", error);
+                return Unit.INSTANCE;
+            });
+    }
+
+    /**
      * Requests and parses information about current system status and resource usage.
      */
     public void getSystemStatus(OnResultListener1<SystemStatus> listener) {
@@ -870,6 +882,7 @@ public class RestApi {
                 }
             },
             error -> {
+                Log.w(TAG, "getSystemStatus: failed: " + error);
             });
     }
 

@@ -75,7 +75,13 @@ constructor(
 
     suspend fun reloadOptions(): Result<OptionsConfigDto> {
         val versionBefore = writeVersion.get()
-        val online = clientHolder.onlineOrNull
+        val online =
+            when (val state = clientHolder.connectionState.value) {
+                is SyncthingConnectionState.Online -> state
+                is SyncthingConnectionState.Offline -> null
+                is SyncthingConnectionState.Transitioning ->
+                    return Result.failure(SyncthingTransitioningException(state))
+            }
         if (online != null && _urVersionMax.value == null) {
             appScope.launch {
                 try {
@@ -98,13 +104,25 @@ constructor(
                 runRestWithFallback(
                     restCall = { Result.success(online.configApi.getOptions()) },
                     shouldFallbackOnHttp = { it.code() in 500..599 },
+                    canFallback = {
+                        val current = clientHolder.connectionState.value
+                        if (current is SyncthingConnectionState.Transitioning) {
+                            SyncthingTransitioningException(current)
+                        } else {
+                            null
+                        }
+                    },
                     fallback = { localConfig.getOptions() },
                 )
             }
         result.onSuccess { loaded ->
-            // Skip writing stale GET result if a patchOptions() ran concurrently.
+            // Skip writing stale GET result if a patchOptions() or cache invalidation ran concurrently.
             if (inFlightWrites.get() == 0 && writeVersion.get() == versionBefore) {
-                _options.value = loaded
+                writeMutex.withLock {
+                    if (inFlightWrites.get() == 0 && writeVersion.get() == versionBefore) {
+                        _options.value = loaded
+                    }
+                }
             }
         }
         return result

@@ -66,7 +66,16 @@ class FolderActivity : SyncthingActivity() {
         registerForActivityResult(StartActivityForResult()) { result ->
             if (result.resultCode != RESULT_OK) return@registerForActivityResult
             val uri = result.data?.data ?: return@registerForActivityResult
-            val targetPath = FileUtils.getAbsolutePathFromSAFUri(this, uri)?.let(Util::formatPath)
+            val targetPath =
+                try {
+                    FileUtils.getAbsolutePathFromSAFUri(this, uri)?.let(Util::formatPath)
+                } catch (e: IllegalArgumentException) {
+                    Log.w(TAG, "Invalid SAF URI returned: $uri", e)
+                    null
+                } catch (e: SecurityException) {
+                    Log.w(TAG, "No permission for SAF URI returned: $uri", e)
+                    null
+                }
             viewModel.onSafFolderSelected(uri, targetPath)
         }
 
@@ -213,10 +222,16 @@ class FolderActivity : SyncthingActivity() {
                 val internalFilesDirUri = FileUtils.getInternalStorageRootUri()
                 val initialUri =
                     when {
-                        FileUtils.directoryUriExists(this@FolderActivity, externalFilesDirUri) ->
-                            externalFilesDirUri
-                        FileUtils.directoryUriExists(this@FolderActivity, internalFilesDirUri) ->
-                            internalFilesDirUri
+                        externalFilesDirUri != null &&
+                            FileUtils.directoryUriExists(
+                                this@FolderActivity,
+                                externalFilesDirUri,
+                            ) -> externalFilesDirUri
+                        internalFilesDirUri != null &&
+                            FileUtils.directoryUriExists(
+                                this@FolderActivity,
+                                internalFilesDirUri,
+                            ) -> internalFilesDirUri
                         else -> null
                     }
                 if (initialUri != null) {

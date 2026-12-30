@@ -1,23 +1,30 @@
 package com.nutomic.syncthingandroid.settings
 
 import android.content.ComponentName
+import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.IBinder
 import android.util.Log
+import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.nutomic.syncthingandroid.SyncthingApp
+import com.nutomic.syncthingandroid.activities.LogActivity
 import com.nutomic.syncthingandroid.activities.SyncthingActivity
 import com.nutomic.syncthingandroid.http.retrofit.DeviceRepository
 import com.nutomic.syncthingandroid.http.retrofit.GuiRepository
@@ -127,6 +134,36 @@ class SettingsActivity : SyncthingActivity() {
                         }
                     }
                 }
+
+            LaunchedEffect(importExportViewModel) {
+                lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    importExportViewModel.effects.collect { effect ->
+                        when (effect) {
+                            is SettingsImportExportEffect.ShowToast -> {
+                                Toast.makeText(
+                                        this@SettingsActivity,
+                                        effect.messageRes,
+                                        Toast.LENGTH_LONG,
+                                    )
+                                    .show()
+                            }
+                            is SettingsImportExportEffect.ApplyNightMode -> {
+                                AppCompatDelegate.setDefaultNightMode(effect.nightMode)
+                            }
+                            SettingsImportExportEffect.NavigateUp -> {
+                                if (backStack.lastOrNull() == SettingsRoute.ImportExport) {
+                                    navigator.navigateUp()
+                                }
+                            }
+                            SettingsImportExportEffect.OpenLogs -> {
+                                if (backStack.lastOrNull() == SettingsRoute.ImportExport) {
+                                    startActivity(Intent(this@SettingsActivity, LogActivity::class.java))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             ApplicationTheme {
                 CompositionLocalProvider(

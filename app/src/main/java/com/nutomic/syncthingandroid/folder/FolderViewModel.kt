@@ -91,8 +91,10 @@ class FolderViewModel(
     private var initJob: Job? = null
     private var saveJob: Job? = null
     private var checkWriteJob: Job? = null
+    private var reloadDevicesJob: Job? = null
     private val writeCheckMutex = Mutex()
     private var baseFolder: FolderConfigDto? = null
+    private var knownRemoteDeviceIds: Set<String> = emptySet()
 
     init {
         val restored = FolderSavedState.restore(savedStateHandle)
@@ -102,6 +104,8 @@ class FolderViewModel(
                     initialDraft = restored.initialDraft,
                     draft = restored.draft,
                     activeDialog = restored.activeDialog,
+                    hasPersistedChanges = restored.hasPersistedChanges,
+                    isIgnoreListLoadFailed = restored.isIgnoreListLoadFailed,
                 )
             }
         }
@@ -134,20 +138,21 @@ class FolderViewModel(
             val foundFolder =
                 folderRepository.getFolder(targetId).getOrElse { e ->
                     Log.e(TAG, "Failed to load folder (folderId='$targetId')", e)
-                    emitEffect(FolderUiEffect.Finish(AppCompatActivity.RESULT_CANCELED))
+                    emitEffect(FolderUiEffect.Finish(exitResultCode()))
                     return@launch
                 }
 
             if (foundFolder == null) {
                 Log.w(TAG, "Folder not found (folderId='$targetId'), maybe it was deleted")
-                emitEffect(FolderUiEffect.Finish(AppCompatActivity.RESULT_CANCELED))
+                emitEffect(FolderUiEffect.Finish(exitResultCode()))
                 return@launch
             }
 
             baseFolder = foundFolder
 
             if (!isRestored) {
-                val ignoreListText = loadIgnoreListText(foundFolder.id, foundFolder.path)
+                val (ignoreListText, ignoreLoadFailed) =
+                    loadIgnoreListText(foundFolder.id, foundFolder.path)
                 val initialDraft =
                     buildInitialDraft(foundFolder).copy(ignoreListText = ignoreListText)
                 val draft =
@@ -158,7 +163,13 @@ class FolderViewModel(
                     } else {
                         initialDraft
                     }
-                _vmState.update { it.copy(initialDraft = initialDraft, draft = draft) }
+                _vmState.update {
+                    it.copy(
+                        initialDraft = initialDraft,
+                        draft = draft,
+                        isIgnoreListLoadFailed = ignoreLoadFailed,
+                    )
+                }
             }
         }
 
@@ -167,11 +178,12 @@ class FolderViewModel(
                 Log.e(TAG, "Failed to load remote devices", e)
                 // TODO: Change the general error to a more specific one
                 emitEffect(FolderUiEffect.ShowToast(R.string.generic_error))
-                emitEffect(FolderUiEffect.Finish(AppCompatActivity.RESULT_CANCELED))
+                emitEffect(FolderUiEffect.Finish(exitResultCode()))
                 return@launch
             }
 
         val path = _vmState.value.draft.path
+        knownRemoteDeviceIds = availableDevices.map { it.deviceID }.toSet()
         val writeAccess =
             when {
                 path.isBlank() -> PathWriteAccess.UNCHECKED
@@ -179,19 +191,95 @@ class FolderViewModel(
                 else -> PathWriteAccess.READ_ONLY
             }
         _vmState.update { current ->
-            val effectiveDraft =
-                if (writeAccess == PathWriteAccess.READ_ONLY) {
-                    current.draft.copy(folderType = FolderTypeUi.SEND_ONLY)
+            val reconciled =
+                if (isRestored && !isCreateMode && baseFolder != null) {
+                    reconcileRestoredDevices(current, baseFolder!!, availableDevices)
                 } else {
-                    current.draft
+                    current
                 }
-            current.copy(
+            val effectiveDraft =
+                if (
+                    writeAccess == PathWriteAccess.READ_ONLY &&
+                        reconciled.isFolderTypeContainerEnabled
+                ) {
+                    reconciled.draft.copy(folderType = FolderTypeUi.SEND_ONLY)
+                } else {
+                    reconciled.draft
+                }
+            reconciled.copy(
                 isLoading = false,
                 draft = effectiveDraft,
                 writeAccess = writeAccess,
                 availableDevices = availableDevices,
             )
         }
+    }
+
+    private fun reconcileRestoredDevices(
+        state: FolderVmState,
+        serverFolder: FolderConfigDto,
+        availableRemoteDevices: List<com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto>,
+    ): FolderVmState {
+        val initial = state.initialDraft ?: return state
+        val draft = state.draft
+        val remoteIds = availableRemoteDevices.map { it.deviceID }.toSet()
+        val serverById =
+            serverFolder.devices
+                .filter { it.deviceID.isNotEmpty() }
+                .associateBy { it.deviceID }
+        // Keep local device ID (present in serverFolder.devices but absent from remoteIds) so
+        // editing never drops the local device entry.
+        val validIds = remoteIds + serverById.keys
+
+        var updatedInitialIds = initial.sharedDeviceIds.intersect(validIds)
+        var updatedInitialPasswords = initial.devicePasswords.filterKeys { it in validIds }
+        var updatedDraftIds = draft.sharedDeviceIds.intersect(validIds)
+        var updatedDraftPasswords = draft.devicePasswords.filterKeys { it in validIds }
+
+        val remoteCandidateIds = (remoteIds + updatedInitialIds + updatedDraftIds)
+        for (deviceId in remoteCandidateIds) {
+            if (deviceId !in validIds) continue
+            val serverShared = serverById[deviceId]
+            val initialShared = deviceId in initial.sharedDeviceIds
+            val draftShared = deviceId in draft.sharedDeviceIds
+            val initialPassword = initial.devicePasswords[deviceId].orEmpty()
+            val draftPassword = draft.devicePasswords[deviceId].orEmpty()
+            val hasLocalEdit =
+                initialShared != draftShared || (draftShared && initialPassword != draftPassword)
+
+            if (serverShared != null) {
+                updatedInitialIds = updatedInitialIds + deviceId
+                updatedInitialPasswords =
+                    updatedInitialPasswords + (deviceId to serverShared.encryptionPassword)
+            } else {
+                updatedInitialIds = updatedInitialIds - deviceId
+                updatedInitialPasswords = updatedInitialPasswords - deviceId
+            }
+
+            if (!hasLocalEdit) {
+                if (serverShared != null) {
+                    updatedDraftIds = updatedDraftIds + deviceId
+                    updatedDraftPasswords =
+                        updatedDraftPasswords + (deviceId to serverShared.encryptionPassword)
+                } else {
+                    updatedDraftIds = updatedDraftIds - deviceId
+                    updatedDraftPasswords = updatedDraftPasswords - deviceId
+                }
+            }
+        }
+
+        return state.copy(
+            initialDraft =
+                initial.copy(
+                    sharedDeviceIds = updatedInitialIds,
+                    devicePasswords = updatedInitialPasswords,
+                ),
+            draft =
+                draft.copy(
+                    sharedDeviceIds = updatedDraftIds,
+                    devicePasswords = updatedDraftPasswords,
+                ),
+        )
     }
 
     private fun createInitialDraft(args: FolderLaunchArgs): FolderDraft {
@@ -232,28 +320,45 @@ class FolderViewModel(
                     ),
         )
 
-    private suspend fun loadIgnoreListText(folderId: String, folderPath: String): String {
-        return folderRepository
-            .getFolderIgnoreList(folderId, folderPath)
-            .onFailure { e ->
-                // TODO: disable ignore list field / show error state in UI
-                Log.e(
-                    TAG,
-                    "Failed to load ignore list (folderId='$folderId', path='$folderPath')",
-                    e,
-                )
-            }
-            .getOrNull()
-            ?.joinToString("\n")
-            .orEmpty()
+    private suspend fun loadIgnoreListText(
+        folderId: String,
+        folderPath: String,
+    ): Pair<String, Boolean> {
+        val result = folderRepository.getFolderIgnoreList(folderId, folderPath)
+        result.onFailure { e ->
+            Log.e(
+                TAG,
+                "Failed to load ignore list (folderId='$folderId', path='$folderPath')",
+                e,
+            )
+        }
+        return if (result.isFailure) {
+            "" to true
+        } else {
+            result.getOrNull()?.joinToString("\n").orEmpty() to false
+        }
     }
 
+    private inline fun updateDraftIfEditable(transform: (FolderVmState) -> FolderVmState) {
+        _vmState.update { state ->
+            if (state.isLoading || state.isSaving) state else transform(state)
+        }
+    }
+
+    private fun exitResultCode(
+        hasPersistedChanges: Boolean = _vmState.value.hasPersistedChanges,
+    ): Int =
+        if (hasPersistedChanges) AppCompatActivity.RESULT_OK
+        else AppCompatActivity.RESULT_CANCELED
+
     fun onIdChanged(rawId: String) {
-        _vmState.update { it.copy(draft = it.draft.copy(id = rawId)) }
+        updateDraftIfEditable { state ->
+            if (!state.isCreateMode) state else state.copy(draft = state.draft.copy(id = rawId))
+        }
     }
 
     fun onLabelChanged(rawLabel: String) {
-        _vmState.update { it.copy(draft = it.draft.copy(label = rawLabel)) }
+        updateDraftIfEditable { it.copy(draft = it.draft.copy(label = rawLabel)) }
     }
 
     fun onPathChanged(newPath: String, folderUri: Uri?) {
@@ -262,6 +367,10 @@ class FolderViewModel(
             // After process death while in the folder picker, the activity result can arrive
             // before loadInitialData() finishes.
             initJob?.join()
+            val currentBefore = _vmState.value
+            if (currentBefore.isLoading || currentBefore.isSaving || !currentBefore.isCreateMode) {
+                return@launch
+            }
             _vmState.update {
                 it.copy(
                     draft = it.draft.copy(path = newPath, folderUri = folderUri?.toString()),
@@ -276,9 +385,15 @@ class FolderViewModel(
             _vmState.update { current ->
                 if (current.draft.path != newPath) return@update current
                 if (!canWrite) {
+                    val nextDraft =
+                        if (current.isFolderTypeContainerEnabled) {
+                            current.draft.copy(folderType = FolderTypeUi.SEND_ONLY)
+                        } else {
+                            current.draft
+                        }
                     current.copy(
                         writeAccess = PathWriteAccess.READ_ONLY,
-                        draft = current.draft.copy(folderType = FolderTypeUi.SEND_ONLY),
+                        draft = nextDraft,
                     )
                 } else {
                     current.copy(writeAccess = PathWriteAccess.READ_WRITE)
@@ -297,19 +412,19 @@ class FolderViewModel(
     }
 
     fun onFsWatcherEnabledChanged(enabled: Boolean) {
-        _vmState.update { it.copy(draft = it.draft.copy(fsWatcherEnabled = enabled)) }
+        updateDraftIfEditable { it.copy(draft = it.draft.copy(fsWatcherEnabled = enabled)) }
     }
 
     fun onPausedChanged(paused: Boolean) {
-        _vmState.update { it.copy(draft = it.draft.copy(paused = paused)) }
+        updateDraftIfEditable { it.copy(draft = it.draft.copy(paused = paused)) }
     }
 
     fun onIgnoreDeleteChanged(ignoreDelete: Boolean) {
-        _vmState.update { it.copy(draft = it.draft.copy(ignoreDelete = ignoreDelete)) }
+        updateDraftIfEditable { it.copy(draft = it.draft.copy(ignoreDelete = ignoreDelete)) }
     }
 
     fun onCustomSyncConditionChanged(customSyncConditionsEnabled: Boolean) {
-        _vmState.update {
+        updateDraftIfEditable {
             it.copy(
                 draft = it.draft.copy(customSyncConditionsEnabled = customSyncConditionsEnabled),
             )
@@ -317,38 +432,47 @@ class FolderViewModel(
     }
 
     fun onRunScriptChanged(runScriptEnabled: Boolean) {
-        _vmState.update { it.copy(draft = it.draft.copy(runScriptEnabled = runScriptEnabled)) }
+        updateDraftIfEditable { it.copy(draft = it.draft.copy(runScriptEnabled = runScriptEnabled)) }
     }
 
     fun onVersioningChanged(type: String?, params: Map<String, String?>) {
-        _vmState.update { state ->
-            val current = state.draft.versioning
-            val updated =
-                if (type == "none" || type.isNullOrEmpty()) {
-                    current.copy(type = "", params = emptyMap())
-                } else {
-                    val cleanParams = buildMap {
-                        params.forEach { (key, value) ->
-                            if (value != null) put(key, value)
+        viewModelScope.launch {
+            initJob?.join()
+            updateDraftIfEditable { state ->
+                val current = state.draft.versioning
+                val updated =
+                    if (type == "none" || type.isNullOrEmpty()) {
+                        current.copy(type = "", params = emptyMap())
+                    } else {
+                        val cleanParams = buildMap {
+                            params.forEach { (key, value) ->
+                                if (value != null) put(key, value)
+                            }
                         }
+                        current.copy(type = type, params = cleanParams)
                     }
-                    current.copy(type = type, params = cleanParams)
-                }
-            state.copy(draft = state.draft.copy(versioning = updated))
+                state.copy(draft = state.draft.copy(versioning = updated))
+            }
         }
     }
 
     fun onPullOrderChanged(newOrder: String?) {
         val pullOrder = PullOrderUi.fromApiValueOrNull(newOrder) ?: return
-        _vmState.update { it.copy(draft = it.draft.copy(pullOrder = pullOrder)) }
+        viewModelScope.launch {
+            initJob?.join()
+            updateDraftIfEditable { it.copy(draft = it.draft.copy(pullOrder = pullOrder)) }
+        }
     }
 
     fun onIgnoreListChanged(newText: String) {
-        _vmState.update { it.copy(draft = it.draft.copy(ignoreListText = newText)) }
+        updateDraftIfEditable { state ->
+            if (state.isIgnoreListLoadFailed) state
+            else state.copy(draft = state.draft.copy(ignoreListText = newText))
+        }
     }
 
     fun onDeviceToggled(deviceId: String, isShared: Boolean) {
-        _vmState.update { state ->
+        updateDraftIfEditable { state ->
             val updatedIds =
                 if (isShared) state.draft.sharedDeviceIds + deviceId
                 else state.draft.sharedDeviceIds - deviceId
@@ -357,15 +481,19 @@ class FolderViewModel(
     }
 
     fun onDeviceEncryptionPasswordChanged(deviceId: String, newPassword: String) {
-        _vmState.update { state ->
+        updateDraftIfEditable { state ->
             val newDevicePasswords = state.draft.devicePasswords + (deviceId to newPassword)
             state.copy(draft = state.draft.copy(devicePasswords = newDevicePasswords))
         }
     }
 
     private fun deleteFolder() {
-        if (_vmState.value.isLoading || _vmState.value.isSaving || saveJob?.isActive == true) return
-        val folderId = _vmState.value.initialDraft?.id?.takeIf { it.isNotBlank() } ?: return
+        val state = _vmState.value
+        if (state.isCreateMode || state.isLoading || state.isSaving || saveJob?.isActive == true) {
+            return
+        }
+        val folderId = state.initialDraft?.id?.takeIf { it.isNotBlank() } ?: return
+        reloadDevicesJob?.cancel()
         setSavingState(true)
 
         saveJob = viewModelScope.launch {
@@ -383,7 +511,7 @@ class FolderViewModel(
                     return@launch
                 }
                 clearFolderPrefs(folderId)
-                emitEffect(FolderUiEffect.Finish())
+                emitEffect(FolderUiEffect.Finish(AppCompatActivity.RESULT_OK))
                 didFinish = true
             } catch (e: CancellationException) {
                 throw e
@@ -419,7 +547,8 @@ class FolderViewModel(
 
     fun onFolderTypeClicked() {
         val state = _vmState.value
-        if (state.isLoading || state.writeAccess == PathWriteAccess.CHECKING) return
+        if (state.isLoading || state.isSaving || state.writeAccess == PathWriteAccess.CHECKING) return
+        if (!state.isFolderTypeContainerEnabled) return
         if (state.draft.path.isBlank()) {
             emitEffect(FolderUiEffect.ShowToast(R.string.folder_path_required))
             return
@@ -433,19 +562,39 @@ class FolderViewModel(
 
     fun onFolderTypeSelected(newType: String?) {
         val newFolderType = FolderTypeUi.fromApiValueOrNull(newType) ?: return
-        if (_vmState.value.draft.folderType == newFolderType) return
+        viewModelScope.launch {
+            initJob?.join()
+            checkWriteJob?.join()
+            val state = _vmState.value
+            if (
+                state.isLoading ||
+                    state.isSaving ||
+                    state.writeAccess == PathWriteAccess.CHECKING ||
+                    !state.isFolderTypeContainerEnabled
+            ) {
+                return@launch
+            }
+            if (
+                state.writeAccess == PathWriteAccess.READ_ONLY &&
+                    newFolderType != FolderTypeUi.SEND_ONLY
+            ) {
+                emitEffect(FolderUiEffect.ShowToast(R.string.folder_path_readonly))
+                return@launch
+            }
+            if (state.draft.folderType == newFolderType) return@launch
 
-        // Disallow switching existing folder's type to receiveEncrypted.
-        // SyncthingNative also does this. Posting a wrong config will result in http code 500.
-        if (!_vmState.value.isCreateMode && newFolderType == FolderTypeUi.RECEIVE_ENCRYPTED) {
-            emitEffect(
-                FolderUiEffect.ShowToast(
-                    R.string.folder_type_switch_to_receive_encrypted_not_allowed,
-                ),
-            )
-            return
+            // Disallow switching existing folder's type to receiveEncrypted.
+            // SyncthingNative also does this. Posting a wrong config will result in http code 500.
+            if (!state.isCreateMode && newFolderType == FolderTypeUi.RECEIVE_ENCRYPTED) {
+                emitEffect(
+                    FolderUiEffect.ShowToast(
+                        R.string.folder_type_switch_to_receive_encrypted_not_allowed,
+                    ),
+                )
+                return@launch
+            }
+            updateDraftIfEditable { it.copy(draft = it.draft.copy(folderType = newFolderType)) }
         }
-        _vmState.update { it.copy(draft = it.draft.copy(folderType = newFolderType)) }
     }
 
     fun onSafFolderSelected(uri: Uri?, formattedPath: String?) {
@@ -461,18 +610,21 @@ class FolderViewModel(
     }
 
     fun onDeleteClicked() {
-        if (_vmState.value.isLoading || _vmState.value.isSaving) return
+        val state = _vmState.value
+        if (state.isCreateMode || state.isLoading || state.isSaving) return
         _vmState.update { it.copy(activeDialog = FolderDialog.DELETE) }
     }
 
     fun onDeleteConfirmed() {
+        if (_vmState.value.isSaving) return
         _vmState.update { it.copy(activeDialog = null) }
         deleteFolder()
     }
 
     fun onDiscardConfirmed() {
+        if (_vmState.value.isSaving) return
         _vmState.update { it.copy(activeDialog = null) }
-        emitEffect(FolderUiEffect.Finish(AppCompatActivity.RESULT_CANCELED))
+        emitEffect(FolderUiEffect.Finish(exitResultCode()))
     }
 
     fun onDialogDismissed() {
@@ -481,13 +633,20 @@ class FolderViewModel(
     }
 
     fun onBackPressed() {
-        if (_vmState.value.isSaving) return
-        if (_vmState.value.isLoading) {
-            emitEffect(FolderUiEffect.NavigateBack)
+        val state = _vmState.value
+        if (state.isSaving) return
+        if (state.isLoading) {
+            if (state.hasPersistedChanges) {
+                emitEffect(FolderUiEffect.Finish(AppCompatActivity.RESULT_OK))
+            } else {
+                emitEffect(FolderUiEffect.NavigateBack)
+            }
             return
         }
-        if (hasUnsavedChanges) {
+        if (state.hasUnsavedChanges) {
             _vmState.update { it.copy(activeDialog = FolderDialog.DISCARD) }
+        } else if (state.hasPersistedChanges) {
+            emitEffect(FolderUiEffect.Finish(AppCompatActivity.RESULT_OK))
         } else {
             emitEffect(FolderUiEffect.NavigateBack)
         }
@@ -511,7 +670,7 @@ class FolderViewModel(
         }
         val hasChangesToSave = current.isCreateMode || current.hasUnsavedChanges
         if (!hasChangesToSave) {
-            emitEffect(FolderUiEffect.Finish(AppCompatActivity.RESULT_CANCELED))
+            emitEffect(FolderUiEffect.Finish(exitResultCode()))
             return
         }
         if (checkWriteJob?.isActive != true && current.draft.path.isBlank()) {
@@ -519,18 +678,28 @@ class FolderViewModel(
             return
         }
 
+        reloadDevicesJob?.cancel()
         setSavingState(true)
         saveJob = viewModelScope.launch {
             var didFinish = false
             try {
                 checkWriteJob?.join()
-                val draft = _vmState.value.draft
+                val snapshot = _vmState.value
+                val draft = snapshot.draft
+                if (draft.id.isBlank()) {
+                    emitEffect(FolderUiEffect.ShowToast(R.string.folder_id_required))
+                    return@launch
+                }
+                if (draft.label.isBlank()) {
+                    emitEffect(FolderUiEffect.ShowToast(R.string.folder_label_required))
+                    return@launch
+                }
                 if (draft.path.isBlank()) {
                     emitEffect(FolderUiEffect.ShowToast(R.string.folder_path_required))
                     return@launch
                 }
 
-                if (_vmState.value.isCreateMode) {
+                if (snapshot.isCreateMode) {
                     preCreateFolderStruct(draft.folderUri?.toUri(), draft.path)
                     val addResult = folderRepository.addFolder(draft.toCreateFolderConfigDto())
                     if (addResult.isFailure) {
@@ -553,24 +722,32 @@ class FolderViewModel(
 
                 // Edit mode
                 val base = baseFolder ?: return@launch
-                val updatedDto = draft.applyTo(base)
-                val hasIgnoreListChanges =
-                    _vmState.value.initialDraft?.ignoreListText != draft.ignoreListText
+                val needConfigUpdate = snapshot.hasFolderConfigChanges
+                val needPrefsUpdate = snapshot.hasFolderPrefsChanges
+                val needIgnoreUpdate = snapshot.hasIgnoreListChanges
 
-                val updateResult = folderRepository.updateFolder(updatedDto)
-                if (updateResult.isFailure) {
-                    Log.e(
-                        TAG,
-                        "Failed to update folder (folderId='${draft.id}')",
-                        updateResult.exceptionOrNull(),
-                    )
-                    // TODO: Change the general error to a more specific one
-                    emitEffect(FolderUiEffect.ShowToast(R.string.generic_error))
-                    return@launch
+                if (needConfigUpdate) {
+                    val updatedDto = draft.applyTo(base)
+                    val updateResult = folderRepository.updateFolder(updatedDto)
+                    if (updateResult.isFailure) {
+                        Log.e(
+                            TAG,
+                            "Failed to update folder (folderId='${draft.id}')",
+                            updateResult.exceptionOrNull(),
+                        )
+                        // TODO: Change the general error to a more specific one
+                        emitEffect(FolderUiEffect.ShowToast(R.string.generic_error))
+                        return@launch
+                    }
+                    commitSavedFolderConfig(updatedDto, draft)
                 }
-                saveEditPrefs(draft)
 
-                if (!hasIgnoreListChanges) {
+                if (needPrefsUpdate) {
+                    saveEditPrefs(base.id, draft)
+                    commitSavedPrefs(draft)
+                }
+
+                if (!needIgnoreUpdate) {
                     emitEffect(FolderUiEffect.Finish(AppCompatActivity.RESULT_OK))
                     didFinish = true
                     return@launch
@@ -579,17 +756,16 @@ class FolderViewModel(
                 // We have changes in ignoreList
                 val ignoreResult =
                     folderRepository.saveFolderIgnoreList(
-                        draft.id,
+                        base.id,
                         draft.path,
                         draft.ignoreListText,
                     )
                 if (ignoreResult.isFailure) {
                     Log.e(
                         TAG,
-                        "Failed to save ignore list (folderId='${draft.id}', path='${draft.path}')",
+                        "Failed to save ignore list (folderId='${base.id}', path='${draft.path}')",
                         ignoreResult.exceptionOrNull(),
                     )
-                    commitSavedFolderConfig(updatedDto, draft)
                     // TODO: Change the general error to a more specific one (e.g.
                     // folder_ignore_list_save_failed)
                     emitEffect(FolderUiEffect.ShowToast(R.string.generic_error))
@@ -624,15 +800,15 @@ class FolderViewModel(
         }
     }
 
-    private fun saveEditPrefs(draft: FolderDraft) {
+    private fun saveEditPrefs(folderId: String, draft: FolderDraft) {
         sharedPreferences.edit {
             putBoolean(
-                Constants.DYN_PREF_OBJECT_FOLDER_RUN_SCRIPT(draft.id),
+                Constants.DYN_PREF_OBJECT_FOLDER_RUN_SCRIPT(folderId),
                 draft.runScriptEnabled,
             )
             putBoolean(
                 Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(
-                    Constants.PREF_OBJECT_PREFIX_FOLDER + draft.id,
+                    Constants.PREF_OBJECT_PREFIX_FOLDER + folderId,
                 ),
                 draft.customSyncConditionsEnabled,
             )
@@ -640,8 +816,8 @@ class FolderViewModel(
     }
 
     /**
-     * Moves [submittedDraft] into [FolderVmState.initialDraft] while keeping the previous
-     * `ignoreListText`, since the folder config was saved but `.stignore` was not.
+     * Moves [submittedDraft] config fields into [FolderVmState.initialDraft] while keeping the
+     * previous prefs and `ignoreListText` baseline, since only the folder config was saved so far.
      */
     private fun commitSavedFolderConfig(
         updatedFolder: FolderConfigDto,
@@ -649,9 +825,28 @@ class FolderViewModel(
     ) {
         baseFolder = updatedFolder
         _vmState.update { state ->
-            val persistedIgnoreList = state.initialDraft?.ignoreListText.orEmpty()
-            val newBaseline = submittedDraft.copy(ignoreListText = persistedIgnoreList)
-            state.copy(initialDraft = newBaseline)
+            val previousBaseline = state.initialDraft ?: submittedDraft
+            val newBaseline =
+                submittedDraft.copy(
+                    runScriptEnabled = previousBaseline.runScriptEnabled,
+                    customSyncConditionsEnabled = previousBaseline.customSyncConditionsEnabled,
+                    ignoreListText = previousBaseline.ignoreListText,
+                )
+            state.copy(initialDraft = newBaseline, hasPersistedChanges = true)
+        }
+    }
+
+    private fun commitSavedPrefs(submittedDraft: FolderDraft) {
+        _vmState.update { state ->
+            val previousBaseline = state.initialDraft ?: return@update state
+            state.copy(
+                initialDraft =
+                    previousBaseline.copy(
+                        runScriptEnabled = submittedDraft.runScriptEnabled,
+                        customSyncConditionsEnabled = submittedDraft.customSyncConditionsEnabled,
+                    ),
+                hasPersistedChanges = true,
+            )
         }
     }
 
@@ -685,57 +880,78 @@ class FolderViewModel(
             val strStVersionsPath = absolutePath + File.separator + Constants.FOLDER_NAME_STVERSIONS
             val strStVersionsNoMediaFile = strStVersionsPath + File.separator + ".nomedia"
 
-            // Fall back to classic API if uriFolderRoot is missing. E.g. in case
-            // FolderPickerActivity was used which only returns an absolute path.
-            if (uriFolderRoot == null) {
-                Log.w(TAG, "preCreateFolderStruct: uriFolderRoot == null. Using absolute path.")
+            if (uriFolderRoot != null) {
                 try {
-                    // ".stfolder"
-                    File(strFolderMarkerPath).mkdirs()
-                    if (File(strDoNotDeleteFile).createNewFile()) {
-                        val writer = FileWriter(strDoNotDeleteFile)
-                        writer.write(DO_NOT_DELETE_FILE_NAME)
-                        writer.close()
-                    }
+                    // Derive DocumentFile handle from SAF tree Uri where we have write access.
+                    val dfFolder = fromTreeUri(uriFolderRoot)
+                    if (dfFolder != null) {
+                        // Create ".stfolder" directory.
+                        val dfFolderMarkerDir =
+                            FileUtils.safCreateDirectory(dfFolder, FOLDER_MARKER_DIR_NAME)
+                        if (dfFolderMarkerDir != null) {
+                            // Create ".stfolder/DO_NOT_DELETE.txt" file.
+                            safCreateFile(
+                                dfFolderMarkerDir,
+                                "$DO_NOT_DELETE_FILE_NAME.txt",
+                                DO_NOT_DELETE_FILE_NAME,
+                            )
+                        }
 
-                    // ".stversions"
-                    File(strStVersionsPath).mkdirs()
-                    File(strStVersionsNoMediaFile).createNewFile()
+                        // Create ".stversions" directory.
+                        val dfStVersionsDir =
+                            FileUtils.safCreateDirectory(dfFolder, Constants.FOLDER_NAME_STVERSIONS)
+                        if (dfStVersionsDir != null) {
+                            // Create ".stversions/.nomedia" file.
+                            safCreateFile(dfStVersionsDir, ".nomedia", "")
+                        }
+                        return@withContext
+                    }
+                    Log.w(
+                        TAG,
+                        "preCreateFolderStruct: fromTreeUri returned null; falling back to absolute path.",
+                    )
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    Log.e(TAG, "preCreateFolderStruct: Failed to create using absolute path.", e)
+                    // Transient SAF grant can be lost after process death; fall back to File API.
+                    Log.e(
+                        TAG,
+                        "preCreateFolderStruct: SAF creation failed; falling back to absolute path.",
+                        e,
+                    )
                 }
-                return@withContext
+            } else {
+                Log.w(TAG, "preCreateFolderStruct: uriFolderRoot == null. Using absolute path.")
             }
 
-            // Derive DocumentFile handle from SAF tree Uri where we have write access.
-            val dfFolder = fromTreeUri(uriFolderRoot)
+            try {
+                // ".stfolder"
+                File(strFolderMarkerPath).mkdirs()
+                if (File(strDoNotDeleteFile).createNewFile()) {
+                    FileWriter(strDoNotDeleteFile).use { writer ->
+                        writer.write(DO_NOT_DELETE_FILE_NAME)
+                    }
+                }
 
-            // Create ".stfolder" directory.
-            val dfFolderMarkerDir = FileUtils.safCreateDirectory(dfFolder, FOLDER_MARKER_DIR_NAME)
-            if (dfFolderMarkerDir != null) {
-                // Create ".stfolder/DO_NOT_DELETE.txt" file.
-                safCreateFile(
-                    dfFolderMarkerDir,
-                    "$DO_NOT_DELETE_FILE_NAME.txt",
-                    DO_NOT_DELETE_FILE_NAME,
-                )
-            }
-
-            // Create ".stversions" directory.
-            val dfStVersionsDir =
-                FileUtils.safCreateDirectory(dfFolder, Constants.FOLDER_NAME_STVERSIONS)
-            if (dfStVersionsDir != null) {
-                // Create ".stversions/.nomedia" file.
-                safCreateFile(dfStVersionsDir, ".nomedia", "")
+                // ".stversions"
+                File(strStVersionsPath).mkdirs()
+                File(strStVersionsNoMediaFile).createNewFile()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "preCreateFolderStruct: Failed to create using absolute path.", e)
             }
         }
     }
 
     fun reloadDevices() {
-        viewModelScope.launch {
+        reloadDevicesJob?.cancel()
+        reloadDevicesJob = viewModelScope.launch {
             initJob?.join()
+            val state = _vmState.value
+            if (state.isLoading || state.isSaving || saveJob?.isActive == true) {
+                return@launch
+            }
             val devices =
                 deviceRepository.getRemoteDevices().getOrElse { e ->
                     // TODO: Change the general error to a more specific one
@@ -743,7 +959,44 @@ class FolderViewModel(
                     emitEffect(FolderUiEffect.ShowToast(R.string.generic_error))
                     return@launch
                 }
-            _vmState.update { it.copy(availableDevices = devices) }
+            val postState = _vmState.value
+            if (postState.isLoading || postState.isSaving || saveJob?.isActive == true) {
+                return@launch
+            }
+            val remoteIds = devices.map { it.deviceID }.toSet()
+            val deletedRemoteIds = knownRemoteDeviceIds - remoteIds
+            knownRemoteDeviceIds = remoteIds
+            _vmState.update { current ->
+                val keptIds =
+                    if (current.isCreateMode) {
+                        remoteIds
+                    } else {
+                        val localOrServerIds =
+                            baseFolder?.devices
+                                ?.map { it.deviceID }
+                                ?.filter { it.isNotEmpty() }
+                                ?.toSet()
+                                .orEmpty()
+                        (remoteIds + localOrServerIds) - deletedRemoteIds
+                    }
+                val updatedInitial =
+                    current.initialDraft?.let { initial ->
+                        initial.copy(
+                            sharedDeviceIds = initial.sharedDeviceIds.intersect(keptIds),
+                            devicePasswords = initial.devicePasswords.filterKeys { it in keptIds },
+                        )
+                    }
+                val updatedDraft =
+                    current.draft.copy(
+                        sharedDeviceIds = current.draft.sharedDeviceIds.intersect(keptIds),
+                        devicePasswords = current.draft.devicePasswords.filterKeys { it in keptIds },
+                    )
+                current.copy(
+                    availableDevices = devices,
+                    initialDraft = updatedInitial,
+                    draft = updatedDraft,
+                )
+            }
         }
     }
 

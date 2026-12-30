@@ -94,7 +94,7 @@ class SettingsUserInterfaceViewModel(
             initializer {
                 SettingsUserInterfaceViewModel(
                     readAppTheme = {
-                        sharedPreferences.getString(Constants.PREF_APP_THEME, DEFAULT_APP_THEME)
+                        sharedPreferences.all[Constants.PREF_APP_THEME]?.toString()
                             ?: DEFAULT_APP_THEME
                     },
                     writeAppTheme = { theme ->

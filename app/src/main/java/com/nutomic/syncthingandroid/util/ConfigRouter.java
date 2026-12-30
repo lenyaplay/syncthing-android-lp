@@ -75,9 +75,11 @@ public class ConfigRouter {
     public void updateFolder(RestApi restApi, final Folder folder) {
         if (restApi == null || !restApi.isConfigLoaded()) {
             // Syncthing is not running or REST API is not (yet) available.
-            configXml.loadConfig();
-            configXml.updateFolder(folder);
-            configXml.saveChanges();
+            synchronized (ConfigXml.FILE_LOCK) {
+                configXml.loadConfig();
+                configXml.updateFolder(folder);
+                configXml.saveChanges();
+            }
             return;
         }
 
@@ -103,9 +105,11 @@ public class ConfigRouter {
     public void updateDevice(RestApi restApi, final Device device) {
         if (restApi == null || !restApi.isConfigLoaded()) {
             // Syncthing is not running or REST API is not (yet) available.
-            configXml.loadConfig();
-            configXml.updateDevice(device);
-            configXml.saveChanges();
+            synchronized (ConfigXml.FILE_LOCK) {
+                configXml.loadConfig();
+                configXml.updateDevice(device);
+                configXml.saveChanges();
+            }
             return;
         }
 
@@ -116,9 +120,11 @@ public class ConfigRouter {
     public void removeDevice(RestApi restApi, final String deviceID) {
         if (restApi == null || !restApi.isConfigLoaded()) {
             // Syncthing is not running or REST API is not (yet) available.
-            configXml.loadConfig();
-            configXml.removeDevice(deviceID);
-            configXml.saveChanges();
+            synchronized (ConfigXml.FILE_LOCK) {
+                configXml.loadConfig();
+                configXml.removeDevice(deviceID);
+                configXml.saveChanges();
+            }
             return;
         }
 

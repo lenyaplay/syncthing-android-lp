@@ -1,8 +1,5 @@
 package com.nutomic.syncthingandroid.settings
 
-import android.content.Intent
-import android.widget.Toast
-import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,7 +25,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.isSensitiveData
 import androidx.compose.ui.semantics.password
@@ -39,7 +35,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.EntryProviderScope
 import com.nutomic.syncthingandroid.R
-import com.nutomic.syncthingandroid.activities.LogActivity
 import com.nutomic.syncthingandroid.service.Constants
 import com.nutomic.syncthingandroid.service.SyncthingService
 import me.zhanghai.compose.preference.LocalPreferenceTheme
@@ -62,8 +57,6 @@ fun EntryProviderScope<SettingsRoute>.settingsImportExportEntry(
 fun SettingsImportExportScreen(
     vm: SettingsImportExportViewModel,
 ) {
-    val context = LocalContext.current
-    val navigator = LocalSettingsNavigator.current
     val stService = LocalSyncthingService.current
     val stServiceTick = LocalServiceUpdateTick.current
     val isBusy by vm.isBusy.collectAsStateWithLifecycle()
@@ -74,25 +67,6 @@ fun SettingsImportExportScreen(
                 stService.currentState != SyncthingService.State.STARTING &&
                 !isBusy
         }
-
-    LaunchedEffect(vm) {
-        vm.effects.collect { effect ->
-            when (effect) {
-                is SettingsImportExportEffect.ShowToast -> {
-                    Toast.makeText(context, effect.messageRes, Toast.LENGTH_LONG).show()
-                }
-                is SettingsImportExportEffect.ApplyNightMode -> {
-                    AppCompatDelegate.setDefaultNightMode(effect.nightMode)
-                }
-                SettingsImportExportEffect.NavigateUp -> {
-                    navigator.navigateUp()
-                }
-                SettingsImportExportEffect.OpenLogs -> {
-                    context.startActivity(Intent(context, LogActivity::class.java))
-                }
-            }
-        }
-    }
 
     val defaultBackupPath = "backups/syncthing/config.zip"
     val backupPath =

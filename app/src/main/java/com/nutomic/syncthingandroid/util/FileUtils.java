@@ -68,10 +68,18 @@ public class FileUtils {
         return DocumentsContract.buildTreeDocumentUri(authority, documentId);
     }
     
-    public static boolean directoryUriExists(final Context context, Uri documentUri) {
-        Uri treeUri = convertFromDocumentUriToTreeUri(documentUri);
-        String absPath = getAbsolutePathFromSAFUri(context, treeUri);
-        return new File(absPath).exists();
+    public static boolean directoryUriExists(final Context context, @Nullable Uri documentUri) {
+        if (documentUri == null) {
+            return false;
+        }
+        try {
+            Uri treeUri = convertFromDocumentUriToTreeUri(documentUri);
+            String absPath = getAbsolutePathFromSAFUri(context, treeUri);
+            return absPath != null && new File(absPath).exists();
+        } catch (IllegalArgumentException e) {
+            Log.w(TAG, "directoryUriExists: invalid documentUri=" + documentUri, e);
+            return false;
+        }
     }
     
     @Nullable
@@ -996,7 +1004,7 @@ public class FileUtils {
         }
         DocumentFile dfNewFolder = null;
         for (DocumentFile file : parentFolder.listFiles()) {
-            if (file.isDirectory() && file.getName().equals(folderName)) {
+            if (file.isDirectory() && folderName.equals(file.getName())) {
                 Log.v(TAG, "safCreateDirectory: Directory already exists '" + folderName + "'");
                 return file;
             }
@@ -1015,7 +1023,7 @@ public class FileUtils {
                                                     final String fileNameAndExtension,
                                                     final String content) {
         for (DocumentFile file : parentFolder.listFiles()) {
-            if (file.isFile() && file.getName().equals(fileNameAndExtension)) {
+            if (file.isFile() && fileNameAndExtension.equals(file.getName())) {
                 Log.v(TAG, "safCreateFile: File already exists '" + fileNameAndExtension + "'");
                 return true;
             }

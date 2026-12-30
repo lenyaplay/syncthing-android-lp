@@ -29,6 +29,7 @@ internal inline fun <T> runRestWithFallback(
     restCall: () -> Result<T>,
     onHttpError: (HttpException) -> Result<T>? = { null },
     shouldFallbackOnHttp: (HttpException) -> Boolean,
+    canFallback: () -> Throwable? = { null },
     fallback: () -> Result<T>,
 ): Result<T> {
     try {
@@ -43,5 +44,6 @@ internal inline fun <T> runRestWithFallback(
     } catch (e: Exception) {
         return Result.failure(e)
     }
+    canFallback()?.let { return Result.failure(it) }
     return fallback()
 }

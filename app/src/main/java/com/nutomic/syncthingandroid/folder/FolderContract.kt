@@ -221,6 +221,8 @@ data class FolderSavedState(
     val initialDraft: FolderDraft,
     val draft: FolderDraft,
     val activeDialog: FolderDialog? = null,
+    val hasPersistedChanges: Boolean = false,
+    val isIgnoreListLoadFailed: Boolean = false,
 ) {
     fun toBundle(): Bundle =
         Bundle(1).apply {
@@ -277,6 +279,7 @@ sealed interface FolderUiState {
         val versioningUi: VersioningUi?,
         val isSaving: Boolean,
         val activeDialog: FolderDialog?,
+        val isIgnoreListLoadFailed: Boolean = false,
     ) : FolderUiState {
         val isIdEditable: Boolean
             get() = isCreateMode
@@ -312,7 +315,10 @@ sealed interface FolderUiState {
             get() = writeAccess != PathWriteAccess.READ_ONLY
 
         val isIgnoreListEnabled: Boolean
-            get() = !isCreateMode && writeAccess != PathWriteAccess.READ_ONLY
+            get() =
+                !isCreateMode &&
+                    writeAccess != PathWriteAccess.READ_ONLY &&
+                    !isIgnoreListLoadFailed
     }
 }
 

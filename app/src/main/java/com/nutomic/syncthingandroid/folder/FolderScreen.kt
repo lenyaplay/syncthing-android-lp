@@ -1,6 +1,7 @@
 package com.nutomic.syncthingandroid.folder
 
 import android.os.Build
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -15,6 +16,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import com.nutomic.syncthingandroid.folder.components.*
 import com.nutomic.syncthingandroid.theme.ApplicationTheme
@@ -96,7 +99,16 @@ fun FolderScreenContent(
 ) {
 
     Box(modifier = Modifier.fillMaxSize()) {
+        val scaffoldModifier =
+            Modifier.focusProperties {
+                    if (state.isSaving) {
+                        onEnter = { cancelFocusChange() }
+                    }
+                }
+                .focusGroup()
+                .let { mod -> if (state.isSaving) mod.clearAndSetSemantics {} else mod }
         Scaffold(
+            modifier = scaffoldModifier,
             topBar = {
                 FolderTopAppBar(
                     isCreateMode = state.isCreateMode,
@@ -129,8 +141,10 @@ fun FolderScreenContent(
                     enabled = state.isPathEditable,
                     showAdvancedPicker =
                         state.isPathEditable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R,
-                    onDirectoryClick = { onDirectoryClick(state.draft.path) },
-                    onAdvancedDirectoryClick = { onAdvancedDirectoryClick(state.draft.path) },
+                    onDirectoryClick = { if (!state.isSaving) onDirectoryClick(state.draft.path) },
+                    onAdvancedDirectoryClick = {
+                        if (!state.isSaving) onAdvancedDirectoryClick(state.draft.path)
+                    },
                 )
                 HorizontalDivider()
                 FolderDevicesHeader()
@@ -138,7 +152,7 @@ fun FolderScreenContent(
                     devices = state.devices,
                     onDeviceToggled = onDeviceToggled,
                     onPasswordChanged = onPasswordChanged,
-                    onAddDeviceClick = onAddDeviceClick,
+                    onAddDeviceClick = { if (!state.isSaving) onAddDeviceClick() },
                 )
                 HorizontalDivider()
                 FolderTypeRow(
@@ -165,10 +179,12 @@ fun FolderScreenContent(
                         detailsEnabled = state.isCustomSyncConditionsDetailsEnabled,
                         onCheckedChange = onCustomSyncConditionChanged,
                         onOpenDialogClick = {
-                            onCustomSyncConditionsDialogClick(
-                                state.draft.id,
-                                state.draft.label.trim(),
-                            )
+                            if (!state.isSaving) {
+                                onCustomSyncConditionsDialogClick(
+                                    state.draft.id,
+                                    state.draft.label.trim(),
+                                )
+                            }
                         },
                     )
                 }
@@ -176,13 +192,17 @@ fun FolderScreenContent(
                     HorizontalDivider()
                     FolderPullOrderRow(
                         pullOrder = state.draft.pullOrder,
-                        onClick = { onPullOrderClick(state.draft.pullOrder.apiValue) },
+                        onClick = {
+                            if (!state.isSaving) onPullOrderClick(state.draft.pullOrder.apiValue)
+                        },
                     )
                 }
                 HorizontalDivider()
                 FolderVersioningRow(
                     versioning = state.versioningUi,
-                    onClick = { onVersioningClick(state.draft.versioning.toExtras()) },
+                    onClick = {
+                        if (!state.isSaving) onVersioningClick(state.draft.versioning.toExtras())
+                    },
                 )
                 if (state.isExpertOptionsVisible) {
                     HorizontalDivider()

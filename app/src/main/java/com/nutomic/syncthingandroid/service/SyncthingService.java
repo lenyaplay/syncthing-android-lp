@@ -268,6 +268,7 @@ public class SyncthingService extends Service {
     private final Runnable mDeferredRestart = this::handleRestartAction;
     private final Runnable mDeferredResetDatabase = this::handleResetDatabaseAction;
     private final Runnable mDeferredResetDeltas = this::handleResetDeltasAction;
+    private @Nullable Runnable mDeferredShutdown = null;
 
     private final ExecutorService mMaintenanceExecutor = Executors.newSingleThreadExecutor();
     private boolean mMaintenanceInProgress = false;
@@ -568,77 +569,76 @@ public class SyncthingService extends Service {
         Boolean configChanged = false;
         ConfigXml configXml;
 
-        // Read and parse the config from disk.
-        configXml = new ConfigXml(this);
-        try {
-            configXml.loadConfig();
-        } catch (ConfigXml.OpenConfigException e) {
-            mNotificationHandler.showCrashedNotification(R.string.config_read_failed,
-                "applyCustomRunConditions:OpenConfigException");
-            synchronized (mStateLock) {
-                onServiceStateChange(State.ERROR);
+        // Read, modify, and save config under ConfigXml.FILE_LOCK so offline run conditions cannot
+        // race ConfigXmlDataSource read/modify/write on config.xml.tmp.
+        synchronized (ConfigXml.FILE_LOCK) {
+            configXml = new ConfigXml(this);
+            try {
+                configXml.loadConfig();
+            } catch (ConfigXml.OpenConfigException e) {
+                mNotificationHandler.showCrashedNotification(R.string.config_read_failed,
+                    "applyCustomRunConditions:OpenConfigException");
+                synchronized (mStateLock) {
+                    onServiceStateChange(State.ERROR);
+                }
+                stopSelf();
+                return;
             }
-            stopSelf();
-            return;
-        }
 
-        // Check if the folders are available from config.
-        List<Folder> folders = configXml.getFolders();
-        if (folders != null) {
-            for (Folder folder : folders) {
-                // LogV("applyCustomRunConditions: Processing config of folder(" + folder.label +
-                // ")");
-                Boolean folderCustomSyncConditionsEnabled =
-                    mPreferences.getBoolean(Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(
-                        Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id), false);
-                if (folderCustomSyncConditionsEnabled) {
-                    Boolean syncConditionsMet = runConditionMonitor.checkObjectSyncConditions(
-                        Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id);
-                    LogV("applyCustomRunConditions: f(" + folder.label + ")=" + (syncConditionsMet ? "1" : "0"));
-                    if (folder.paused != !syncConditionsMet) {
-                        configXml.setFolderPause(folder.id, !syncConditionsMet);
-                        Log.d(TAG,
-                            "applyCustomRunConditions: f(" + folder.label + ")=" + (syncConditionsMet ? ">1" : ">0"));
-                        configChanged = true;
+            // Check if the folders are available from config.
+            List<Folder> folders = configXml.getFolders();
+            if (folders != null) {
+                for (Folder folder : folders) {
+                    Boolean folderCustomSyncConditionsEnabled =
+                        mPreferences.getBoolean(Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(
+                            Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id), false);
+                    if (folderCustomSyncConditionsEnabled) {
+                        Boolean syncConditionsMet = runConditionMonitor.checkObjectSyncConditions(
+                            Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id);
+                        LogV("applyCustomRunConditions: f(" + folder.label + ")=" + (syncConditionsMet ? "1" : "0"));
+                        if (folder.paused != !syncConditionsMet) {
+                            configXml.setFolderPause(folder.id, !syncConditionsMet);
+                            Log.d(TAG,
+                                "applyCustomRunConditions: f(" + folder.label + ")=" + (syncConditionsMet ? ">1" : ">0"));
+                            configChanged = true;
+                        }
                     }
                 }
+            } else {
+                Log.d(TAG, "applyCustomRunConditions: folders == null");
+                return;
             }
-        } else {
-            Log.d(TAG, "applyCustomRunConditions: folders == null");
-            return;
-        }
 
-        // Check if the devices are available from config.
-        List<Device> devices = configXml.getDevices(false);
-        if (devices != null) {
-            for (Device device : devices) {
-                // LogV("applyCustomRunConditions: Processing config of device(" + device.name +
-                // ")");
-                Boolean deviceCustomSyncConditionsEnabled =
-                    mPreferences.getBoolean(Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(
-                        Constants.PREF_OBJECT_PREFIX_DEVICE + device.deviceID), false);
-                if (deviceCustomSyncConditionsEnabled) {
-                    Boolean syncConditionsMet = runConditionMonitor.checkObjectSyncConditions(
-                        Constants.PREF_OBJECT_PREFIX_DEVICE + device.deviceID);
-                    LogV("applyCustomRunConditions: d(" + device.name + ")=" + (syncConditionsMet ? "1" : "0"));
-                    if (device.paused != !syncConditionsMet) {
-                        configXml.setDevicePause(device.deviceID, !syncConditionsMet);
-                        Log.d(TAG,
-                            "applyCustomRunConditions: d(" + device.name + ")=" + (syncConditionsMet ? ">1" : ">0"));
-                        configChanged = true;
+            // Check if the devices are available from config.
+            List<Device> devices = configXml.getDevices(false);
+            if (devices != null) {
+                for (Device device : devices) {
+                    Boolean deviceCustomSyncConditionsEnabled =
+                        mPreferences.getBoolean(Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(
+                            Constants.PREF_OBJECT_PREFIX_DEVICE + device.deviceID), false);
+                    if (deviceCustomSyncConditionsEnabled) {
+                        Boolean syncConditionsMet = runConditionMonitor.checkObjectSyncConditions(
+                            Constants.PREF_OBJECT_PREFIX_DEVICE + device.deviceID);
+                        LogV("applyCustomRunConditions: d(" + device.name + ")=" + (syncConditionsMet ? "1" : "0"));
+                        if (device.paused != !syncConditionsMet) {
+                            configXml.setDevicePause(device.deviceID, !syncConditionsMet);
+                            Log.d(TAG,
+                                "applyCustomRunConditions: d(" + device.name + ")=" + (syncConditionsMet ? ">1" : ">0"));
+                            configChanged = true;
+                        }
                     }
                 }
+            } else {
+                Log.d(TAG, "applyCustomRunConditions: devices == null");
+                return;
             }
-        } else {
-            Log.d(TAG, "applyCustomRunConditions: devices == null");
-            return;
-        }
 
-        if (configChanged) {
-            LogV("applyCustomRunConditions: Saving changed config ...");
-            configXml.saveChanges();
-        } else {
-            LogV("applyCustomRunConditions: No action was necessary.");
+            if (configChanged) {
+                LogV("applyCustomRunConditions: Saving changed config ...");
+                configXml.saveChanges();
+            } else {
+                LogV("applyCustomRunConditions: No action was necessary.");
+            }
         }
     }
 
@@ -659,6 +659,10 @@ public class SyncthingService extends Service {
             }
             return;
         }
+
+        // Transition out of Offline before loading config.xml so repositories cannot race startup
+        // writes or observe a stale GUI port between loadConfig() and PollWebGuiAvailableTask.
+        mSyncthingClientHolder.markStarting();
 
         mConfig = new ConfigXml(this);
         try {
@@ -709,7 +713,6 @@ public class SyncthingService extends Service {
             return;
         }
 
-        mSyncthingClientHolder.markStarting();
         synchronized (mStateLock) {
             onServiceStateChange(State.STARTING);
         }
@@ -761,7 +764,10 @@ public class SyncthingService extends Service {
                 result -> {
                     Log.i(TAG, "Web GUI has come online at " + mConfig.getWebGuiUrl());
                     if (mRestApi != null) {
-                        configureClientHolder(this, mConfig.getWebGuiUrl(), mConfig.getApiKey());
+                        // Do not mark SyncthingClientHolder Online yet: mCurrentState is still
+                        // STARTING until readConfigFromRestApi() completes and invokes
+                        // onApiAvailable(). Exposing Online early lets GUI patches kill the old
+                        // listener port mid-init and strand the service in STARTING.
                         mRestApi.readConfigFromRestApi();
                     }
                 });
@@ -809,8 +815,13 @@ public class SyncthingService extends Service {
                         "callback.");
                 return;
             }
+            if (mConfig != null) {
+                configureClientHolder(this, mConfig.getWebGuiUrl(), mConfig.getApiKey());
+            }
             onServiceStateChange(State.ACTIVE);
         }
+
+        mRestApi.refreshPendingFolders();
 
         if (mEventProcessor == null) {
             mEventProcessor = new EventProcessor(SyncthingService.this, mRestApi);
@@ -851,7 +862,15 @@ public class SyncthingService extends Service {
         mHandler.removeCallbacks(mDeferredRestart);
         mHandler.removeCallbacks(mDeferredResetDatabase);
         mHandler.removeCallbacks(mDeferredResetDeltas);
-        shutdown(State.DISABLED);
+        if (mDeferredShutdown != null) {
+            mHandler.removeCallbacks(mDeferredShutdown);
+            mDeferredShutdown = null;
+        }
+        mMulticastLockController.setSyncthingRunning(false);
+        // If maintenance (e.g. importConfig) is still extracting on mMaintenanceExecutor, keep
+        // connectionState Transitioning so repositories cannot read/write config.xml underneath
+        // it; runWithSyncthingStopped's finally block will call markOffline().
+        shutdownInternal(State.DISABLED, true, !mMaintenanceInProgress);
         super.onDestroy();
     }
 
@@ -861,12 +880,26 @@ public class SyncthingService extends Service {
      * Performs a synchronous shutdown of the native binary.
      */
     private void shutdown(State newState) {
-        if (mCurrentState == State.STARTING) {
+        shutdownInternal(newState, false, true);
+    }
+
+    private void shutdownInternal(State newState, boolean force, boolean markOffline) {
+        if (!force && mCurrentState == State.STARTING) {
             Log.w(TAG, "Deferring shutdown until State.STARTING was left");
-            mHandler.postDelayed(() -> {
-                shutdown(newState);
-            }, 1000);
+            if (mDeferredShutdown != null) {
+                mHandler.removeCallbacks(mDeferredShutdown);
+            }
+            mDeferredShutdown = () -> {
+                mDeferredShutdown = null;
+                shutdownInternal(newState, false, markOffline);
+            };
+            mHandler.postDelayed(mDeferredShutdown, 1000);
             return;
+        }
+
+        if (mDeferredShutdown != null) {
+            mHandler.removeCallbacks(mDeferredShutdown);
+            mDeferredShutdown = null;
         }
 
         if (newState == State.INIT) {
@@ -916,7 +949,7 @@ public class SyncthingService extends Service {
             mSyncthingRunnable = null;
         }
 
-        if (newState == State.DISABLED || newState == State.ERROR) {
+        if (markOffline && (newState == State.DISABLED || newState == State.ERROR)) {
             mSyncthingClientHolder.markOffline();
         }
     }
@@ -1032,7 +1065,7 @@ public class SyncthingService extends Service {
             }
             mMaintenanceInProgress = true;
             if (mCurrentState != State.DISABLED) {
-                shutdown(mLastDeterminedShouldRun ? State.INIT : State.DISABLED);
+                shutdownInternal(mLastDeterminedShouldRun ? State.INIT : State.DISABLED, false, false);
             }
             if (mLastDeterminedShouldRun) {
                 mSyncthingClientHolder.markRestarting();
@@ -1066,6 +1099,10 @@ public class SyncthingService extends Service {
                                     }
                                     mSyncthingClientHolder.markOffline();
                                 }
+                            } else {
+                                // Service was destroyed while maintenance was running; safe now
+                                // to exit Transitioning.
+                                mSyncthingClientHolder.markOffline();
                             }
                             listener.onResult(result);
                         });
@@ -1464,7 +1501,8 @@ public class SyncthingService extends Service {
             // the one
             // being served, so any request in that window fails.
             if (mCurrentState != State.DISABLED && mCurrentState != State.INIT) {
-                shutdown(State.INIT);
+                // Force stop even if hung in State.STARTING before restoring cert backups.
+                shutdownInternal(State.INIT, true, false);
             }
             restoreFile(certBak, certFile);
             restoreFile(keyBak, keyFile);
@@ -1698,6 +1736,18 @@ public class SyncthingService extends Service {
                         default:
                             Log.i(TAG,
                                 "importConfig: Adding pref \"" + prefKey + "\" to commit ...");
+
+                            if (e.getValue() == null) {
+                                Log.w(TAG,
+                                    "importConfig: Ignoring null value for SharedPref \"" + prefKey + "\"");
+                                break;
+                            }
+
+                            // Legacy backups may store PREF_APP_THEME as Integer; normalize to String.
+                            if (Constants.PREF_APP_THEME.equals(prefKey)) {
+                                editor.putString(prefKey, String.valueOf(e.getValue()));
+                                break;
+                            }
 
                             // The editor only provides typed setters.
                             if (e.getValue() instanceof Boolean) {

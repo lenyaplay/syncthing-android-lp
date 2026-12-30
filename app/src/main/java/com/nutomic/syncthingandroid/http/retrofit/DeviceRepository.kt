@@ -323,15 +323,28 @@ class DeviceRepository(
         }
 
         val configApi =
-            clientHolder.onlineOrNull?.configApi
-                ?: return localConfig.getDevices().map { devices ->
-                    devices.firstOrNull { it.deviceID == deviceId }
-                }
+            when (val state = clientHolder.connectionState.value) {
+                is SyncthingConnectionState.Online -> state.configApi
+                is SyncthingConnectionState.Offline ->
+                    return localConfig.getDevices().map { devices ->
+                        devices.firstOrNull { it.deviceID == deviceId }
+                    }
+                is SyncthingConnectionState.Transitioning ->
+                    return Result.failure(SyncthingTransitioningException(state))
+            }
 
         return runRestWithFallback(
             restCall = { Result.success(configApi.getDevice(deviceId)) },
             onHttpError = { if (it.code() == 404) Result.success(null) else null },
             shouldFallbackOnHttp = { it.code() in 500..599 },
+            canFallback = {
+                val current = clientHolder.connectionState.value
+                if (current is SyncthingConnectionState.Transitioning) {
+                    SyncthingTransitioningException(current)
+                } else {
+                    null
+                }
+            },
             fallback = {
                 localConfig.getDevices().map { devices ->
                     devices.firstOrNull { it.deviceID == deviceId }
@@ -590,10 +603,24 @@ class DeviceRepository(
         }
 
     private suspend fun fetchAllDevices(): Result<List<DeviceConfigDto>> {
-        val configApi = clientHolder.onlineOrNull?.configApi ?: return localConfig.getDevices()
+        val configApi =
+            when (val state = clientHolder.connectionState.value) {
+                is SyncthingConnectionState.Online -> state.configApi
+                is SyncthingConnectionState.Offline -> return localConfig.getDevices()
+                is SyncthingConnectionState.Transitioning ->
+                    return Result.failure(SyncthingTransitioningException(state))
+            }
         return runRestWithFallback(
             restCall = { Result.success(configApi.getDevices()) },
             shouldFallbackOnHttp = { it.code() in 500..599 },
+            canFallback = {
+                val current = clientHolder.connectionState.value
+                if (current is SyncthingConnectionState.Transitioning) {
+                    SyncthingTransitioningException(current)
+                } else {
+                    null
+                }
+            },
             fallback = { localConfig.getDevices() },
         )
     }

@@ -119,12 +119,11 @@ class SettingsImportExportViewModel(
                 SettingsImportExportViewModel(
                     connectionState = connectionState,
                     readAppThemeNightMode = {
-                        // Old backups could save PREF_APP_THEME as Int or String.
-                        when (val raw: Any? = sharedPreferences.all[Constants.PREF_APP_THEME]) {
-                            is Int -> raw
-                            is String -> raw.toIntOrNull()
-                            else -> null
-                        } ?: AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+                        // Old backups could save PREF_APP_THEME as Int, Long, or String.
+                        sharedPreferences.all[Constants.PREF_APP_THEME]
+                            ?.toString()
+                            ?.toIntOrNull()
+                            ?: AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
                     },
                 )
             }

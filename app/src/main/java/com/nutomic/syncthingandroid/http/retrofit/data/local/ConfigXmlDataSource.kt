@@ -75,6 +75,7 @@ interface LocalConfigDataSource {
 class ConfigXmlDataSource(
     private val openConfig: () -> ConfigXml,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val openReadOnlyConfig: () -> ConfigXml = openConfig,
 ) : LocalConfigDataSource {
 
     private val mutex = Mutex()
@@ -90,6 +91,7 @@ class ConfigXmlDataSource(
     ) : this(
         openConfig = { ConfigXml(context).apply { loadConfig() } },
         ioDispatcher = Dispatchers.IO,
+        openReadOnlyConfig = { ConfigXml(context).apply { loadConfigReadOnly() } },
     )
 
     override fun notifyConfigReplaced() {
@@ -170,7 +172,7 @@ class ConfigXmlDataSource(
     private suspend fun <T> read(block: (ConfigXml) -> T): Result<T> = mutex.withLock {
         withContext(ioDispatcher) {
             try {
-                Result.success(block(openConfig()))
+                Result.success(block(openReadOnlyConfig()))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -188,9 +190,11 @@ class ConfigXmlDataSource(
     private suspend fun mutate(block: (ConfigXml) -> Boolean): Result<Unit> = mutex.withLock {
         withContext(ioDispatcher) {
             try {
-                val configXml = openConfig()
-                if (block(configXml)) {
-                    configXml.saveChanges()
+                synchronized(ConfigXml.FILE_LOCK) {
+                    val configXml = openConfig()
+                    if (block(configXml)) {
+                        configXml.saveChangesOrThrow()
+                    }
                 }
                 Result.success(Unit)
             } catch (e: CancellationException) {

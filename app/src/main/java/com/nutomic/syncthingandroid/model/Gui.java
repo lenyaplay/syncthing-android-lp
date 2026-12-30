@@ -39,15 +39,48 @@ public class Gui {
         if (address == null) {
             return "";
         }
-        String[] split = address.split(":");
-        return split.length < 1 ? "" : split[0];
+        String trimmed = address.trim();
+        if (trimmed.isEmpty()) {
+            return "";
+        }
+        if (trimmed.startsWith("unix://")) {
+            return trimmed;
+        }
+        if (trimmed.startsWith("[")) {
+            int closingBracket = trimmed.indexOf(']');
+            return closingBracket >= 0 ? trimmed.substring(0, closingBracket + 1) : trimmed;
+        }
+        int firstColon = trimmed.indexOf(':');
+        int lastColon = trimmed.lastIndexOf(':');
+        // Unbracketed IPv6 literal without port has multiple colons.
+        if (firstColon < 0 || firstColon != lastColon) {
+            return trimmed;
+        }
+        return trimmed.substring(0, lastColon);
     }
 
     public String getBindPort() {
         if (address == null) {
             return "";
         }
-        String[] split = address.split(":");
-        return split.length < 2 ? "" : split[1];
+        String trimmed = address.trim();
+        if (trimmed.isEmpty() || trimmed.startsWith("unix://")) {
+            return "";
+        }
+        if (trimmed.startsWith("[")) {
+            int closingBracket = trimmed.indexOf(']');
+            if (closingBracket < 0 || closingBracket + 1 >= trimmed.length()
+                    || trimmed.charAt(closingBracket + 1) != ':') {
+                return "";
+            }
+            return trimmed.substring(closingBracket + 2);
+        }
+        int firstColon = trimmed.indexOf(':');
+        int lastColon = trimmed.lastIndexOf(':');
+        // Unbracketed IPv6 literal without port has multiple colons.
+        if (firstColon < 0 || firstColon != lastColon) {
+            return "";
+        }
+        return trimmed.substring(lastColon + 1);
     }
 }

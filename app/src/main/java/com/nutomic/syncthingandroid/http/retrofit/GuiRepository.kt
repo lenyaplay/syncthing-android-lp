@@ -121,7 +121,13 @@ class GuiRepository(
 
     suspend fun reloadGui(): Result<GuiConfigDto> {
         val versionBefore = writeVersion.get()
-        val configApi = clientHolder.onlineOrNull?.configApi
+        val configApi =
+            when (val state = clientHolder.connectionState.value) {
+                is SyncthingConnectionState.Online -> state.configApi
+                is SyncthingConnectionState.Offline -> null
+                is SyncthingConnectionState.Transitioning ->
+                    return Result.failure(SyncthingTransitioningException(state))
+            }
         val result =
             if (configApi == null) {
                 localConfig.getGui()
@@ -129,15 +135,27 @@ class GuiRepository(
                 runRestWithFallback(
                     restCall = { Result.success(configApi.getGui()) },
                     shouldFallbackOnHttp = { it.code() in 500..599 },
+                    canFallback = {
+                        val current = clientHolder.connectionState.value
+                        if (current is SyncthingConnectionState.Transitioning) {
+                            SyncthingTransitioningException(current)
+                        } else {
+                            null
+                        }
+                    },
                     fallback = { localConfig.getGui() },
                 )
             }
 
         result.onSuccess { loaded ->
-            // Skip writing stale GET result if a patchGui() ran concurrently.
+            // Skip writing stale GET result if a patchGui() or cache invalidation ran concurrently.
             if (inFlightWrites.get() == 0 && writeVersion.get() == versionBefore) {
-                _gui.value = loaded
-                _webGuiPassword.value = readLocalPassword()
+                writeMutex.withLock {
+                    if (inFlightWrites.get() == 0 && writeVersion.get() == versionBefore) {
+                        _gui.value = loaded
+                        _webGuiPassword.value = readLocalPassword()
+                    }
+                }
             }
         }
         return result
@@ -237,6 +255,16 @@ class GuiRepository(
         }
 
         return try {
+            val priorAddress =
+                if (previous != null) {
+                    previous.address
+                } else if (state is SyncthingConnectionState.Online && patch.address != null) {
+                    localConfig.getGui().getOrNull()?.address
+                } else {
+                    null
+                }
+            val addressWasChanged =
+                patch.address != null && priorAddress != null && patch.address != priorAddress
             val result =
                 when (state) {
                     is SyncthingConnectionState.Online ->
@@ -245,12 +273,25 @@ class GuiRepository(
                             Result.success(Unit)
                         } catch (e: CancellationException) {
                             throw e
+                        } catch (e: java.io.IOException) {
+                            // Syncthing may commit the new GUI address and close the old listener
+                            // before replying; check config.xml so we restart onto the new port
+                            // instead of leaving the client stranded on the dead one.
+                            val committed =
+                                addressWasChanged &&
+                                    localConfig.getGui().getOrNull()?.address == patch.address
+                            if (committed) {
+                                Result.success(Unit)
+                            } else {
+                                Result.failure(e)
+                            }
                         } catch (e: Exception) {
                             Result.failure(e)
                         }
                     is SyncthingConnectionState.Offline -> localConfig.patchGui(patch)
+                    is SyncthingConnectionState.Transitioning ->
+                        Result.failure(SyncthingTransitioningException(state))
                 }
-            val addressWasChanged = patch.address != null && patch.address != previous?.address
             if (result.isFailure) {
                 _gui.value = previous
             } else if (state is SyncthingConnectionState.Online && addressWasChanged) {

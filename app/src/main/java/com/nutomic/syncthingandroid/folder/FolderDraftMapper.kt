@@ -17,7 +17,7 @@ fun FolderDraft.applyTo(base: FolderConfigDto): FolderConfigDto {
         )
     }
     return base.copy(
-        id = id,
+        id = base.id,
         label = label.trim(),
         type = folderType.apiValue,
         path = path,

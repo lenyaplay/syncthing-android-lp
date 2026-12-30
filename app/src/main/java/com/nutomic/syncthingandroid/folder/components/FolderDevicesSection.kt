@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -26,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.dimensionResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -116,7 +118,12 @@ private fun DeviceRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { onToggled(!device.isShared) },
+                .defaultMinSize(minHeight = 48.dp)
+                .toggleable(
+                    value = device.isShared,
+                    role = Role.Switch,
+                    onValueChange = onToggled,
+                ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -129,7 +136,7 @@ private fun DeviceRow(
             )
             Switch(
                 checked = device.isShared,
-                onCheckedChange = onToggled,
+                onCheckedChange = null,
             )
         }
 

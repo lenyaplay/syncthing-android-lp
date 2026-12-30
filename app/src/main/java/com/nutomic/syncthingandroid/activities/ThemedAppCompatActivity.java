@@ -20,12 +20,17 @@ public abstract class ThemedAppCompatActivity extends AppCompatActivity {
         // Opt-in to edge-to-edge
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
 
-        // Load theme.
+        // Load theme (defensive against legacy backups that stored PREF_APP_THEME as Integer).
         SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(this);
-        Integer prefAppTheme = Integer.parseInt(sharedPreferences.getString(
-                Constants.PREF_APP_THEME, 
-                Integer.toString(AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM))
-        );
+        Object rawTheme = sharedPreferences.getAll().get(Constants.PREF_APP_THEME);
+        int prefAppTheme = AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM;
+        if (rawTheme != null) {
+            try {
+                prefAppTheme = Integer.parseInt(rawTheme.toString());
+            } catch (NumberFormatException ignored) {
+                prefAppTheme = AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM;
+            }
+        }
         AppCompatDelegate.setDefaultNightMode(prefAppTheme);
         super.onCreate(savedInstanceState);
     }

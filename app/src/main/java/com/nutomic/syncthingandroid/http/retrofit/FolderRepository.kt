@@ -1,5 +1,6 @@
 package com.nutomic.syncthingandroid.http.retrofit
 
+import com.nutomic.syncthingandroid.ApplicationScope
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.CreateFolderConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.SetFolderIgnoresDto
@@ -8,8 +9,13 @@ import com.nutomic.syncthingandroid.service.Constants
 import com.nutomic.syncthingandroid.util.FileUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import retrofit2.HttpException
 import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -17,26 +23,32 @@ import javax.inject.Singleton
 /**
  * Reads and updates Syncthing folder configs and `.stignore` files.
  *
- * - Config reads use REST when [SyncthingConnectionState.Online] and fall back to local
- *   `config.xml` otherwise (or on I/O / HTTP 5xx).
- * - Config writes (`addFolder`, `updateFolder`, `deleteFolder`) go via REST when `Online`, directly
- *   to `config.xml` when `Offline`, and fail with [SyncthingTransitioningException] while
- *   `Transitioning`.
+ * - Config reads use REST when [SyncthingConnectionState.Online], fall back to local `config.xml`
+ *   when `Offline` (or on I/O / HTTP 5xx while still not `Transitioning`), and fail with
+ *   [SyncthingTransitioningException] while `Transitioning`.
+ * - Config writes (`addFolder`, `updateFolder`, `deleteFolder`) are serialized via [writeMutex] on
+ *   [appScope]: they go via REST when `Online`, directly to `config.xml` when `Offline`, and fail
+ *   with [SyncthingTransitioningException] while `Transitioning`.
  */
 @Singleton
 class FolderRepository(
     private val clientHolder: SyncthingClientHolder,
     private val localConfig: LocalConfigDataSource,
+    private val appScope: CoroutineScope,
     private val tildeAbsolutePath: String,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    private val writeMutex = Mutex()
+
     @Inject
     constructor(
         clientHolder: SyncthingClientHolder,
         localConfig: LocalConfigDataSource,
+        @ApplicationScope appScope: CoroutineScope,
     ) : this(
         clientHolder = clientHolder,
         localConfig = localConfig,
+        appScope = appScope,
         tildeAbsolutePath = FileUtils.getSyncthingTildeAbsolutePath(),
         ioDispatcher = Dispatchers.IO,
     )
@@ -49,13 +61,50 @@ class FolderRepository(
             return Result.failure(IllegalArgumentException("Folder path is blank"))
         }
 
-        return when (val state = clientHolder.connectionState.value) {
-            is SyncthingConnectionState.Online ->
-                executeRestWrite { state.configApi.addFolder(folder) }
-            is SyncthingConnectionState.Offline -> localConfig.addFolder(folder)
-            is SyncthingConnectionState.Transitioning ->
-                Result.failure(SyncthingTransitioningException(state))
+        return appScope
+            .async {
+                writeMutex.withLock {
+                    when (val state = clientHolder.connectionState.value) {
+                        is SyncthingConnectionState.Online -> addFolderOnlineLocked(state, folder)
+                        is SyncthingConnectionState.Offline -> localConfig.addFolder(folder)
+                        is SyncthingConnectionState.Transitioning ->
+                            Result.failure(SyncthingTransitioningException(state))
+                    }
+                }
+            }
+            .await()
+    }
+
+    private suspend fun addFolderOnlineLocked(
+        state: SyncthingConnectionState.Online,
+        folder: CreateFolderConfigDto,
+    ): Result<Unit> {
+        // Syncthing's POST /rest/config/folders is an upsert (cfg.SetFolder). Check existence first
+        // to match offline ConfigXmlDataSource.addFolder() duplicate-ID rejection.
+        try {
+            state.configApi.getFolder(folder.id)
+            return Result.failure(
+                IllegalStateException("Folder '${folder.id}' already exists"),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: HttpException) {
+            if (e.code() != 404) {
+                return Result.failure(e)
+            }
+        } catch (e: Exception) {
+            return Result.failure(e)
         }
+
+        val currentState = clientHolder.connectionState.value
+        if (currentState is SyncthingConnectionState.Transitioning) {
+            return Result.failure(SyncthingTransitioningException(currentState))
+        }
+        if (currentState !== state) {
+            return Result.failure(IllegalStateException("Syncthing connection state changed"))
+        }
+
+        return executeRestWrite { state.configApi.addFolder(folder) }
     }
 
     suspend fun updateFolder(folder: FolderConfigDto): Result<Unit> {
@@ -66,13 +115,19 @@ class FolderRepository(
             return Result.failure(IllegalArgumentException("Folder path is blank"))
         }
 
-        return when (val state = clientHolder.connectionState.value) {
-            is SyncthingConnectionState.Online ->
-                executeRestWrite { state.configApi.replaceFolder(folder.id, folder) }
-            is SyncthingConnectionState.Offline -> localConfig.updateFolder(folder)
-            is SyncthingConnectionState.Transitioning ->
-                Result.failure(SyncthingTransitioningException(state))
-        }
+        return appScope
+            .async {
+                writeMutex.withLock {
+                    when (val state = clientHolder.connectionState.value) {
+                        is SyncthingConnectionState.Online ->
+                            executeRestWrite { state.configApi.replaceFolder(folder.id, folder) }
+                        is SyncthingConnectionState.Offline -> localConfig.updateFolder(folder)
+                        is SyncthingConnectionState.Transitioning ->
+                            Result.failure(SyncthingTransitioningException(state))
+                    }
+                }
+            }
+            .await()
     }
 
     suspend fun deleteFolder(folderId: String): Result<Unit> {
@@ -80,13 +135,19 @@ class FolderRepository(
             return Result.failure(IllegalArgumentException("Folder ID is blank"))
         }
 
-        return when (val state = clientHolder.connectionState.value) {
-            is SyncthingConnectionState.Online ->
-                executeRestWrite { state.configApi.deleteFolder(folderId) }
-            is SyncthingConnectionState.Offline -> localConfig.deleteFolder(folderId)
-            is SyncthingConnectionState.Transitioning ->
-                Result.failure(SyncthingTransitioningException(state))
-        }
+        return appScope
+            .async {
+                writeMutex.withLock {
+                    when (val state = clientHolder.connectionState.value) {
+                        is SyncthingConnectionState.Online ->
+                            executeRestWrite { state.configApi.deleteFolder(folderId) }
+                        is SyncthingConnectionState.Offline -> localConfig.deleteFolder(folderId)
+                        is SyncthingConnectionState.Transitioning ->
+                            Result.failure(SyncthingTransitioningException(state))
+                    }
+                }
+            }
+            .await()
     }
 
     private suspend fun executeRestWrite(call: suspend () -> Unit): Result<Unit> =
@@ -100,13 +161,27 @@ class FolderRepository(
         }
 
     suspend fun getFolders(): Result<List<FolderConfigDto>> {
-        val configApi = clientHolder.onlineOrNull?.configApi ?: return readFoldersFromXml()
+        val configApi =
+            when (val state = clientHolder.connectionState.value) {
+                is SyncthingConnectionState.Online -> state.configApi
+                is SyncthingConnectionState.Offline -> return readFoldersFromXml()
+                is SyncthingConnectionState.Transitioning ->
+                    return Result.failure(SyncthingTransitioningException(state))
+            }
         return runRestWithFallback(
             restCall = {
                 val folders = configApi.getFolders().map { it.normalizePath() }
                 Result.success(folders.sortedWith(FOLDERS_COMPARATOR))
             },
             shouldFallbackOnHttp = { it.code() in 500..599 },
+            canFallback = {
+                val current = clientHolder.connectionState.value
+                if (current is SyncthingConnectionState.Transitioning) {
+                    SyncthingTransitioningException(current)
+                } else {
+                    null
+                }
+            },
             fallback = { readFoldersFromXml() },
         )
     }
@@ -121,15 +196,28 @@ class FolderRepository(
         }
 
         val configApi =
-            clientHolder.onlineOrNull?.configApi
-                ?: return readFoldersFromXml().map { folders ->
-                    folders.firstOrNull { it.id == folderId }
-                }
+            when (val state = clientHolder.connectionState.value) {
+                is SyncthingConnectionState.Online -> state.configApi
+                is SyncthingConnectionState.Offline ->
+                    return readFoldersFromXml().map { folders ->
+                        folders.firstOrNull { it.id == folderId }
+                    }
+                is SyncthingConnectionState.Transitioning ->
+                    return Result.failure(SyncthingTransitioningException(state))
+            }
 
         return runRestWithFallback(
             restCall = { Result.success(configApi.getFolder(folderId).normalizePath()) },
             onHttpError = { if (it.code() == 404) Result.success(null) else null },
             shouldFallbackOnHttp = { it.code() in 500..599 },
+            canFallback = {
+                val current = clientHolder.connectionState.value
+                if (current is SyncthingConnectionState.Transitioning) {
+                    SyncthingTransitioningException(current)
+                } else {
+                    null
+                }
+            },
             fallback = {
                 readFoldersFromXml().map { folders -> folders.firstOrNull { it.id == folderId } }
             },

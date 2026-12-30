@@ -71,13 +71,14 @@ class SyncthingClientHolder @Inject constructor(private val json: Json) {
         sslSocketFactory: SSLSocketFactory? = null,
         trustManager: X509TrustManager? = null,
     ) {
+        val normalizedBaseUrl = normalizeWildcardHost(baseUrl)
         val oldClient = client
         val newClient = buildClient(apiKey, sslSocketFactory, trustManager)
         client = newClient
 
         val retrofit =
             Retrofit.Builder()
-                .baseUrl(baseUrl)
+                .baseUrl(normalizedBaseUrl)
                 .client(newClient)
                 .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
                 .build()
@@ -154,5 +155,28 @@ class SyncthingClientHolder @Inject constructor(private val json: Json) {
             oldClient.connectionPool.evictAll()
         }
         oldClient.dispatcher.executorService.shutdown()
+    }
+
+    companion object {
+        /**
+         * Normalizes wildcard bind hosts so OkHttp receives a valid loopback URL:
+         * - `""` (from Go `:port`) and `"0.0.0.0"` -> `"127.0.0.1"`
+         * - `"::"` and `"[::]"` -> `"[::1]"`
+         * Explicit hosts (including `[::1]`) are preserved.
+         */
+        @JvmStatic
+        fun normalizeWildcardHost(url: URL): URL {
+            val normalizedHost =
+                when (url.host) {
+                    "",
+                    "0.0.0.0" -> "127.0.0.1"
+                    "::",
+                    "[::]" -> "[::1]"
+                    else -> return url
+                }
+            val portSuffix = if (url.port != -1) ":${url.port}" else ""
+            val file = url.file.orEmpty()
+            return URL("${url.protocol}://$normalizedHost$portSuffix$file")
+        }
     }
 }
