@@ -3,6 +3,8 @@ package com.nutomic.syncthingandroid.http.retrofit
 import android.content.Context
 import com.android.volley.RequestQueue
 import com.nutomic.syncthingandroid.http.ApiRequest
+import com.nutomic.syncthingandroid.http.retrofit.data.local.ConfigXmlDataSource
+import com.nutomic.syncthingandroid.http.retrofit.data.local.LocalConfigDataSource
 import dagger.Module
 import dagger.Provides
 import kotlinx.serialization.json.Json
@@ -26,4 +28,9 @@ class NetworkModule {
     @Provides
     @Singleton
     fun provideVolleyQueue(context: Context): RequestQueue = ApiRequest.createVolleyQueue(context)
+
+    @Provides
+    @Singleton
+    fun provideLocalConfigDataSource(context: Context): LocalConfigDataSource =
+        ConfigXmlDataSource(context)
 }

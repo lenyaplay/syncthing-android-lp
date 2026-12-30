@@ -1,19 +1,11 @@
 package com.nutomic.syncthingandroid.http.retrofit
 
-import android.content.Context
 import com.nutomic.syncthingandroid.ApplicationScope
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.OptionsConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchOptionsConfigDto
-import com.nutomic.syncthingandroid.http.retrofit.data.mapper.toOptionsConfigDto
-import com.nutomic.syncthingandroid.util.ConfigXml
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
-import javax.inject.Inject
-import javax.inject.Singleton
+import com.nutomic.syncthingandroid.http.retrofit.data.local.LocalConfigDataSource
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,49 +14,28 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import javax.inject.Inject
+import javax.inject.Singleton
 
 @Singleton
-class OptionsRepository(
+class OptionsRepository
+@Inject
+constructor(
     private val clientHolder: SyncthingClientHolder,
-    private val readLocalOptions: () -> OptionsConfigDto,
-    private val writeLocalOptions: (PatchOptionsConfigDto) -> Unit,
-    private val appScope: CoroutineScope,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val configXmlLock: ConfigXmlLock = ConfigXmlLock(),
+    private val localConfig: LocalConfigDataSource,
+    @ApplicationScope private val appScope: CoroutineScope,
 ) {
     private val _options = MutableStateFlow<OptionsConfigDto?>(null)
     val options: StateFlow<OptionsConfigDto?> = _options.asStateFlow()
+
     private val _urVersionMax = MutableStateFlow<Int?>(null)
     val urVersionMax: StateFlow<Int?> = _urVersionMax.asStateFlow()
+
     private val writeMutex = Mutex()
     private val writeVersion = AtomicLong(0L)
     private val inFlightWrites = AtomicInteger(0)
-
-    @Inject
-    constructor(
-        clientHolder: SyncthingClientHolder,
-        context: Context,
-        @ApplicationScope appScope: CoroutineScope,
-        configXmlLock: ConfigXmlLock,
-    ) : this(
-        clientHolder = clientHolder,
-        readLocalOptions = {
-            val configXml = ConfigXml(context)
-            configXml.loadConfig()
-            configXml.options.toOptionsConfigDto()
-        },
-        writeLocalOptions = { patch ->
-            val configXml = ConfigXml(context)
-            configXml.loadConfig()
-            if (configXml.patchOptions(patch)) {
-                configXml.saveChanges()
-            }
-        },
-        appScope = appScope,
-        ioDispatcher = Dispatchers.IO,
-        configXmlLock = configXmlLock,
-    )
 
     init {
         appScope.launch {
@@ -99,12 +70,12 @@ class OptionsRepository(
 
         val result =
             if (configApi == null) {
-                readOptionsFromXml()
+                localConfig.getOptions()
             } else {
                 runRestWithFallback(
                     restCall = { Result.success(configApi.getOptions()) },
                     shouldFallbackOnHttp = { it.code() in 500..599 },
-                    fallback = { readOptionsFromXml() },
+                    fallback = { localConfig.getOptions() },
                 )
             }
         result.onSuccess { loaded ->
@@ -168,7 +139,7 @@ class OptionsRepository(
             val configApi = clientHolder.configApiFlow.value
             val result =
                 if (configApi == null) {
-                    mutateConfigXml { writeLocalOptions(patch) }
+                    localConfig.patchOptions(patch)
                 } else {
                     try {
                         configApi.patchOptions(patch)
@@ -187,30 +158,6 @@ class OptionsRepository(
         } finally {
             writeVersion.incrementAndGet()
             inFlightWrites.decrementAndGet()
-        }
-    }
-
-    private suspend fun readOptionsFromXml(): Result<OptionsConfigDto> =
-        withContext(ioDispatcher) {
-            try {
-                Result.success(readLocalOptions())
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Result.failure(e)
-            }
-        }
-
-    private suspend fun mutateConfigXml(action: () -> Unit): Result<Unit> = configXmlLock.withLock {
-        withContext(ioDispatcher) {
-            try {
-                action()
-                Result.success(Unit)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Result.failure(e)
-            }
         }
     }
 

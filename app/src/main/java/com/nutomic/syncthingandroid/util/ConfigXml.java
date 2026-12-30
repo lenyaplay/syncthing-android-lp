@@ -1199,36 +1199,6 @@ public class ConfigXml {
         return gui;
     }
 
-    public void updateGui(final Gui gui) {
-        Element elementGui = (Element) mConfig.getDocumentElement()
-            .getElementsByTagName("gui")
-            .item(0);
-        if (elementGui == null) {
-            Log.e(TAG, "updateGui: elementGui == null");
-            return;
-        }
-
-        elementGui.setAttribute("enabled", Boolean.toString(gui.enabled));
-        elementGui.setAttribute("tls", Boolean.toString(gui.useTLS));
-        elementGui.setAttribute("sendBasicAuthPrompt", Boolean.toString(gui.sendBasicAuthPrompt));
-
-        setConfigElement(elementGui, "address", gui.address);
-        setConfigElement(elementGui, "unixSocketPermissions", gui.unixSocketPermissions);
-        setConfigElement(elementGui, "user", gui.user);
-        setConfigElement(elementGui, "password", gui.password);
-        setConfigElement(elementGui, "authMode", gui.authMode);
-        setConfigElement(elementGui, "metricsWithoutAuth", gui.metricsWithoutAuth);
-        setConfigElement(elementGui, "apikey", gui.apiKey);
-        setConfigElement(elementGui, "theme", gui.theme);
-        setConfigElement(elementGui, "insecureAdminAccess", gui.insecureAdminAccess);
-        setConfigElement(elementGui, "insecureAllowFrameLoading", gui.insecureAllowFrameLoading);
-        setConfigElement(elementGui, "insecureSkipHostcheck", gui.insecureSkipHostcheck);
-        setConfigElement(elementGui,
-            "sessionCookieDurationS",
-            Integer.toString(gui.sessionCookieDurationS));
-        setConfigElement(elementGui, "sessionCookiePath", gui.sessionCookiePath);
-    }
-
     public Options getOptions() {
         Element elementOptions = (Element) mConfig.getDocumentElement()
             .getElementsByTagName("options")

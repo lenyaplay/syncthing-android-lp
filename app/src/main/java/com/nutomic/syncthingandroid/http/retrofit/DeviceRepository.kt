@@ -7,11 +7,10 @@ import androidx.core.content.edit
 import com.nutomic.syncthingandroid.ApplicationScope
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchDeviceConfigDto
-import com.nutomic.syncthingandroid.http.retrofit.data.mapper.toDeviceConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.local.LocalConfigDataSource
 import com.nutomic.syncthingandroid.model.Device
 import com.nutomic.syncthingandroid.service.Constants
 import com.nutomic.syncthingandroid.service.SyncthingRunnable
-import com.nutomic.syncthingandroid.util.ConfigXml
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -33,14 +32,12 @@ import javax.inject.Singleton
 @Singleton
 class DeviceRepository(
     private val clientHolder: SyncthingClientHolder,
-    private val readLocalDevices: () -> List<DeviceConfigDto>,
-    private val writeLocalDevice: (String, PatchDeviceConfigDto) -> Unit = { _, _ -> },
+    private val localConfig: LocalConfigDataSource,
     private val getCachedLocalDeviceId: () -> String?,
     private val cacheLocalDeviceId: (String) -> Unit = {},
     private val resolveOfflineLocalDeviceId: () -> String? = { null },
     private val appScope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val configXmlLock: ConfigXmlLock = ConfigXmlLock(),
 ) {
     private val _localDevice = MutableStateFlow<DeviceConfigDto?>(null)
     val localDevice: StateFlow<DeviceConfigDto?> = _localDevice.asStateFlow()
@@ -52,24 +49,13 @@ class DeviceRepository(
     @Inject
     constructor(
         clientHolder: SyncthingClientHolder,
+        localConfig: LocalConfigDataSource,
         context: Context,
         sharedPreferences: SharedPreferences,
         @ApplicationScope appScope: CoroutineScope,
-        configXmlLock: ConfigXmlLock,
     ) : this(
         clientHolder = clientHolder,
-        readLocalDevices = {
-            val configXml = ConfigXml(context)
-            configXml.loadConfig()
-            configXml.getDevices(true).map { it.toDeviceConfigDto() }
-        },
-        writeLocalDevice = { deviceId, patch ->
-            val configXml = ConfigXml(context)
-            configXml.loadConfig()
-            if (configXml.patchDevice(deviceId, patch)) {
-                configXml.saveChanges()
-            }
-        },
+        localConfig = localConfig,
         getCachedLocalDeviceId = {
             sharedPreferences.getString(Constants.PREF_LOCAL_DEVICE_ID, null)
         },
@@ -99,7 +85,6 @@ class DeviceRepository(
         },
         appScope = appScope,
         ioDispatcher = Dispatchers.IO,
-        configXmlLock = configXmlLock,
     )
 
     init {
@@ -222,7 +207,7 @@ class DeviceRepository(
 
         val configApi =
             clientHolder.configApiFlow.value
-                ?: return readDevicesFromXml().map { devices ->
+                ?: return localConfig.getDevices().map { devices ->
                     devices.firstOrNull { it.deviceID == deviceId }
                 }
 
@@ -231,7 +216,7 @@ class DeviceRepository(
             onHttpError = { if (it.code() == 404) Result.success(null) else null },
             shouldFallbackOnHttp = { it.code() in 500..599 },
             fallback = {
-                readDevicesFromXml().map { devices ->
+                localConfig.getDevices().map { devices ->
                     devices.firstOrNull { it.deviceID == deviceId }
                 }
             },
@@ -289,7 +274,7 @@ class DeviceRepository(
             val configApi = clientHolder.configApiFlow.value
             val result =
                 if (configApi == null) {
-                    mutateConfigXml { writeLocalDevice(deviceId, patch) }
+                    localConfig.patchDevice(deviceId, patch)
                 } else {
                     try {
                         configApi.patchDevice(deviceId, patch)
@@ -331,38 +316,12 @@ class DeviceRepository(
         }
 
     private suspend fun fetchAllDevices(): Result<List<DeviceConfigDto>> {
-        val configApi = clientHolder.configApiFlow.value ?: return readDevicesFromXml()
+        val configApi = clientHolder.configApiFlow.value ?: return localConfig.getDevices()
         return runRestWithFallback(
             restCall = { Result.success(configApi.getDevices()) },
             shouldFallbackOnHttp = { it.code() in 500..599 },
-            fallback = { readDevicesFromXml() },
+            fallback = { localConfig.getDevices() },
         )
-    }
-
-    private suspend fun readDevicesFromXml(): Result<List<DeviceConfigDto>> =
-        withContext(ioDispatcher) {
-            try {
-                Result.success(readLocalDevices())
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: ConfigXml.OpenConfigException) {
-                Result.failure(e)
-            } catch (e: Exception) {
-                Result.failure(e)
-            }
-        }
-
-    private suspend fun mutateConfigXml(action: () -> Unit): Result<Unit> = configXmlLock.withLock {
-        withContext(ioDispatcher) {
-            try {
-                action()
-                Result.success(Unit)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Result.failure(e)
-            }
-        }
     }
 
     companion object {

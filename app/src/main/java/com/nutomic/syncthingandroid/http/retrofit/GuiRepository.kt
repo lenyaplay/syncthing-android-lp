@@ -7,14 +7,9 @@ import androidx.core.content.edit
 import com.nutomic.syncthingandroid.ApplicationScope
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.GuiConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchGuiConfigDto
-import com.nutomic.syncthingandroid.http.retrofit.data.mapper.toGuiConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.local.LocalConfigDataSource
 import com.nutomic.syncthingandroid.service.Constants
 import com.nutomic.syncthingandroid.service.SyncthingService
-import com.nutomic.syncthingandroid.util.ConfigXml
-import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicLong
-import javax.inject.Inject
-import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -29,25 +24,27 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.mindrot.jbcrypt.BCrypt
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import javax.inject.Inject
+import javax.inject.Singleton
 
 @Singleton
 class GuiRepository(
     private val clientHolder: SyncthingClientHolder,
-    private val readLocalGui: () -> GuiConfigDto,
-    private val writeLocalGui: (PatchGuiConfigDto) -> Unit,
+    private val localConfig: LocalConfigDataSource,
     private val readLocalPassword: () -> String,
     private val writeLocalPassword: (String) -> Unit,
     private val restartService: () -> Unit,
     private val appScope: CoroutineScope,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val hashPassword: (String) -> String = { BCrypt.hashpw(it, BCrypt.gensalt(4)) },
-    private val configXmlLock: ConfigXmlLock = ConfigXmlLock(),
 ) {
     private val _gui = MutableStateFlow<GuiConfigDto?>(null)
     val gui: StateFlow<GuiConfigDto?> = _gui.asStateFlow()
 
     private val _webGuiPassword = MutableStateFlow(readLocalPassword())
+
     /**
      * Plaintext copy of the Web GUI password stored in SharedPreferences so `WebGuiActivity` can
      * send Basic Auth headers (`gui.password` in Syncthing only stores the bcrypt hash).
@@ -61,24 +58,13 @@ class GuiRepository(
     @Inject
     constructor(
         clientHolder: SyncthingClientHolder,
+        localConfig: LocalConfigDataSource,
         context: Context,
         sharedPreferences: SharedPreferences,
         @ApplicationScope appScope: CoroutineScope,
-        configXmlLock: ConfigXmlLock,
     ) : this(
         clientHolder = clientHolder,
-        readLocalGui = {
-            val configXml = ConfigXml(context)
-            configXml.loadConfig()
-            configXml.gui.toGuiConfigDto()
-        },
-        writeLocalGui = { patch ->
-            val configXml = ConfigXml(context)
-            configXml.loadConfig()
-            if (configXml.patchGui(patch)) {
-                configXml.saveChanges()
-            }
-        },
+        localConfig = localConfig,
         readLocalPassword = {
             sharedPreferences.getString(Constants.PREF_WEBUI_PASSWORD, "") ?: ""
         },
@@ -93,9 +79,7 @@ class GuiRepository(
             context.startService(intent)
         },
         appScope = appScope,
-        ioDispatcher = Dispatchers.IO,
         defaultDispatcher = Dispatchers.Default,
-        configXmlLock = configXmlLock,
     )
 
     init {
@@ -111,12 +95,12 @@ class GuiRepository(
         val configApi = clientHolder.configApiFlow.value
         val result =
             if (configApi == null) {
-                readGuiFromXml()
+                localConfig.getGui()
             } else {
                 runRestWithFallback(
                     restCall = { Result.success(configApi.getGui()) },
                     shouldFallbackOnHttp = { it.code() in 500..599 },
-                    fallback = { readGuiFromXml() },
+                    fallback = { localConfig.getGui() },
                 )
             }
 
@@ -217,7 +201,7 @@ class GuiRepository(
             val configApi = clientHolder.configApiFlow.value
             val result =
                 if (configApi == null) {
-                    mutateConfigXml { writeLocalGui(patch) }
+                    localConfig.patchGui(patch)
                 } else {
                     try {
                         configApi.patchGui(patch)
@@ -240,30 +224,6 @@ class GuiRepository(
         } finally {
             writeVersion.incrementAndGet()
             inFlightWrites.decrementAndGet()
-        }
-    }
-
-    private suspend fun readGuiFromXml(): Result<GuiConfigDto> =
-        withContext(ioDispatcher) {
-            try {
-                Result.success(readLocalGui())
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Result.failure(e)
-            }
-        }
-
-    private suspend fun mutateConfigXml(action: () -> Unit): Result<Unit> = configXmlLock.withLock {
-        withContext(ioDispatcher) {
-            try {
-                action()
-                Result.success(Unit)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Result.failure(e)
-            }
         }
     }
 

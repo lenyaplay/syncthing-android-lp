@@ -1,0 +1,147 @@
+package com.nutomic.syncthingandroid.http.retrofit.data.local
+
+import android.content.Context
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.CreateFolderConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.GuiConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.OptionsConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchDeviceConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchGuiConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchOptionsConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.mapper.toDeviceConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.mapper.toFolderConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.mapper.toGuiConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.mapper.toLegacyFolder
+import com.nutomic.syncthingandroid.http.retrofit.data.mapper.toOptionsConfigDto
+import com.nutomic.syncthingandroid.util.ConfigXml
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import javax.inject.Inject
+import javax.inject.Singleton
+
+interface LocalConfigDataSource {
+    suspend fun getOptions(): Result<OptionsConfigDto>
+
+    suspend fun patchOptions(patch: PatchOptionsConfigDto): Result<Unit>
+
+    suspend fun getGui(): Result<GuiConfigDto>
+
+    suspend fun patchGui(patch: PatchGuiConfigDto): Result<Unit>
+
+    suspend fun getDevices(): Result<List<DeviceConfigDto>>
+
+    suspend fun patchDevice(deviceId: String, patch: PatchDeviceConfigDto): Result<Unit>
+
+    suspend fun getFolders(): Result<List<FolderConfigDto>>
+
+    suspend fun addFolder(folder: CreateFolderConfigDto): Result<Unit>
+
+    suspend fun updateFolder(folder: FolderConfigDto): Result<Unit>
+
+    suspend fun deleteFolder(folderId: String): Result<Unit>
+}
+
+@Singleton
+class ConfigXmlDataSource(
+    private val openConfig: () -> ConfigXml,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+) : LocalConfigDataSource {
+
+    private val mutex = Mutex()
+
+    @Inject
+    constructor(
+        context: Context,
+    ) : this(
+        openConfig = { ConfigXml(context).apply { loadConfig() } },
+        ioDispatcher = Dispatchers.IO,
+    )
+
+    override suspend fun getOptions(): Result<OptionsConfigDto> = read {
+        it.options.toOptionsConfigDto()
+    }
+
+    override suspend fun patchOptions(patch: PatchOptionsConfigDto): Result<Unit> = mutate {
+        it.patchOptions(patch)
+    }
+
+    override suspend fun getGui(): Result<GuiConfigDto> = read { it.gui.toGuiConfigDto() }
+
+    override suspend fun patchGui(patch: PatchGuiConfigDto): Result<Unit> = mutate {
+        it.patchGui(patch)
+    }
+
+    override suspend fun getDevices(): Result<List<DeviceConfigDto>> = read {
+        it.getDevices(true).map { d -> d.toDeviceConfigDto() }
+    }
+
+    override suspend fun patchDevice(deviceId: String, patch: PatchDeviceConfigDto): Result<Unit> =
+        mutate {
+            it.patchDevice(deviceId, patch)
+        }
+
+    override suspend fun getFolders(): Result<List<FolderConfigDto>> = read {
+        it.folders.map { f -> f.toFolderConfigDto() }
+    }
+
+    override suspend fun addFolder(folder: CreateFolderConfigDto): Result<Unit> =
+        mutate { configXml ->
+            if (configXml.folders.any { it.id == folder.id }) {
+                throw IllegalStateException("Folder '${folder.id}' already exists")
+            }
+            configXml.addFolder(folder.toLegacyFolder())
+            true
+        }
+
+    override suspend fun updateFolder(folder: FolderConfigDto): Result<Unit> = mutate { configXml ->
+        if (configXml.folders.none { it.id == folder.id }) {
+            throw NoSuchElementException("Folder '${folder.id}' not found")
+        }
+        configXml.updateFolder(folder.toLegacyFolder())
+        true
+    }
+
+    override suspend fun deleteFolder(folderId: String): Result<Unit> = mutate { configXml ->
+        configXml.removeFolder(folderId)
+        true
+    }
+
+    private suspend fun <T> read(block: (ConfigXml) -> T): Result<T> = mutex.withLock {
+        withContext(ioDispatcher) {
+            try {
+                Result.success(block(openConfig()))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+    }
+
+    /**
+     * Loads `config.xml`, applies [block] under [mutex], and persists changes to disk if [block]
+     * returns `true`. Returning `false` means the file already matches the requested state (no-op),
+     * so disk write is skipped and [Result.success] is returned. Any exception is caught and
+     * wrapped in [Result.failure] (except [CancellationException]).
+     */
+    private suspend fun mutate(block: (ConfigXml) -> Boolean): Result<Unit> = mutex.withLock {
+        withContext(ioDispatcher) {
+            try {
+                val configXml = openConfig()
+                if (block(configXml)) {
+                    configXml.saveChanges()
+                }
+                Result.success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+    }
+}

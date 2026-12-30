@@ -43,7 +43,6 @@ import com.nutomic.syncthingandroid.model.DiskEvent;
 import com.nutomic.syncthingandroid.model.Event;
 import com.nutomic.syncthingandroid.model.Folder;
 import com.nutomic.syncthingandroid.model.FolderStatus;
-import com.nutomic.syncthingandroid.model.Gui;
 import com.nutomic.syncthingandroid.model.IgnoredFolder;
 import com.nutomic.syncthingandroid.model.LocalCompletion;
 import com.nutomic.syncthingandroid.model.Options;
@@ -838,19 +837,6 @@ public class RestApi {
     public Options getOptions() {
         synchronized (mConfigLock) {
             return deepCopy(mConfig.options, Options.class);
-        }
-    }
-
-    public Gui getGui() {
-        synchronized (mConfigLock) {
-            return deepCopy(mConfig.gui, Gui.class);
-        }
-    }
-
-    public void updateGui(Gui newGui) {
-        synchronized (mConfigLock) {
-            mConfig.gui = newGui;
-            sendConfig();
         }
     }
 

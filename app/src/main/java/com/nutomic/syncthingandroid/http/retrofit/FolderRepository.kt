@@ -1,13 +1,10 @@
 package com.nutomic.syncthingandroid.http.retrofit
 
-import android.content.Context
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.CreateFolderConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.SetFolderIgnoresDto
-import com.nutomic.syncthingandroid.http.retrofit.data.mapper.toFolderConfigDto
-import com.nutomic.syncthingandroid.http.retrofit.data.mapper.toLegacyFolder
+import com.nutomic.syncthingandroid.http.retrofit.data.local.LocalConfigDataSource
 import com.nutomic.syncthingandroid.service.Constants
-import com.nutomic.syncthingandroid.util.ConfigXml
 import com.nutomic.syncthingandroid.util.FileUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -20,58 +17,26 @@ import javax.inject.Singleton
 @Singleton
 class FolderRepository(
     private val clientHolder: SyncthingClientHolder,
-    private val readLocalFolders: () -> List<FolderConfigDto>,
-    private val writeLocalAddFolder: (CreateFolderConfigDto) -> Unit,
-    private val writeLocalUpdateFolder: (FolderConfigDto) -> Unit,
-    private val writeLocalDeleteFolder: (String) -> Unit,
+    private val localConfig: LocalConfigDataSource,
     private val tildeAbsolutePath: String,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-    private val configXmlLock: ConfigXmlLock = ConfigXmlLock(),
 ) {
     @Inject
     constructor(
         clientHolder: SyncthingClientHolder,
-        context: Context,
-        configXmlLock: ConfigXmlLock,
+        localConfig: LocalConfigDataSource,
     ) : this(
         clientHolder = clientHolder,
-        readLocalFolders = {
-            val configXml = ConfigXml(context)
-            configXml.loadConfig()
-            configXml.folders.map { it.toFolderConfigDto() }
-        },
-        writeLocalAddFolder = { folder ->
-            val configXml = ConfigXml(context)
-            configXml.loadConfig()
-            if (configXml.folders.any { it.id == folder.id }) {
-                throw IllegalStateException("Folder '${folder.id}' already exists")
-            }
-            configXml.addFolder(folder.toLegacyFolder())
-            configXml.saveChanges()
-        },
-        writeLocalUpdateFolder = { folder ->
-            val configXml = ConfigXml(context)
-            configXml.loadConfig()
-            if (configXml.folders.none { it.id == folder.id }) {
-                throw NoSuchElementException("Folder '${folder.id}' not found")
-            }
-            configXml.updateFolder(folder.toLegacyFolder())
-            configXml.saveChanges()
-        },
-        writeLocalDeleteFolder = { folderId ->
-            val configXml = ConfigXml(context)
-            configXml.loadConfig()
-            configXml.removeFolder(folderId)
-            configXml.saveChanges()
-        },
+        localConfig = localConfig,
         tildeAbsolutePath = FileUtils.getSyncthingTildeAbsolutePath(),
         ioDispatcher = Dispatchers.IO,
-        configXmlLock = configXmlLock,
     )
 
     /**
-     * Adds a new folder via Syncthing REST API (`POST /rest/config/folders`) when available,
-     * falling back to local `config.xml` if offline, on I/O failure, or on HTTP 503.
+     * Adds a new folder via Syncthing REST API (`POST /rest/config/folders`) when available.
+     *
+     * Falls back to local `config.xml` only when offline (`configApi == null`), avoiding racing
+     * against a live Syncthing Core process on transient I/O or 503 errors.
      */
     suspend fun addFolder(folder: CreateFolderConfigDto): Result<Unit> {
         if (folder.id.isBlank()) {
@@ -81,24 +46,17 @@ class FolderRepository(
             return Result.failure(IllegalArgumentException("Folder path is blank"))
         }
 
-        val configApi =
-            clientHolder.configApiFlow.value
-                ?: return mutateConfigXml { writeLocalAddFolder(folder) }
+        val configApi = clientHolder.configApiFlow.value ?: return localConfig.addFolder(folder)
 
-        return runRestWithFallback(
-            restCall = {
-                configApi.addFolder(folder)
-                Result.success(Unit)
-            },
-            shouldFallbackOnHttp = { it.code() == 503 },
-            fallback = { mutateConfigXml { writeLocalAddFolder(folder) } },
-        )
+        return executeRestWrite { configApi.addFolder(folder) }
     }
 
     /**
      * Replaces an existing folder config via Syncthing REST API (`PUT /rest/config/folders/{id}`)
-     * when available, falling back to local `config.xml` if offline, on I/O failure, or on
-     * HTTP 503.
+     * when available.
+     *
+     * Falls back to local `config.xml` only when offline (`configApi == null`), avoiding racing
+     * against a live Syncthing Core process on transient I/O or 503 errors.
      */
     suspend fun updateFolder(folder: FolderConfigDto): Result<Unit> {
         if (folder.id.isBlank()) {
@@ -108,36 +66,16 @@ class FolderRepository(
             return Result.failure(IllegalArgumentException("Folder path is blank"))
         }
 
-        val configApi =
-            clientHolder.configApiFlow.value
-                ?: return mutateConfigXml { writeLocalUpdateFolder(folder) }
+        val configApi = clientHolder.configApiFlow.value ?: return localConfig.updateFolder(folder)
 
-        return runRestWithFallback(
-            restCall = {
-                configApi.replaceFolder(folder.id, folder)
-                Result.success(Unit)
-            },
-            shouldFallbackOnHttp = { it.code() == 503 },
-            fallback = { mutateConfigXml { writeLocalUpdateFolder(folder) } },
-        )
-    }
-
-    private suspend fun mutateConfigXml(action: () -> Unit): Result<Unit> = configXmlLock.withLock {
-        withContext(ioDispatcher) {
-            try {
-                action()
-                Result.success(Unit)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Result.failure(e)
-            }
-        }
+        return executeRestWrite { configApi.replaceFolder(folder.id, folder) }
     }
 
     /**
-     * Removes a folder via Syncthing REST API (`DELETE /rest/config/folders/{id}`) when available,
-     * falling back to local `config.xml` if offline, on I/O failure, or on HTTP 503.
+     * Removes a folder via Syncthing REST API (`DELETE /rest/config/folders/{id}`) when available.
+     *
+     * Falls back to local `config.xml` only when offline (`configApi == null`), avoiding racing
+     * against a live Syncthing Core process on transient I/O or 503 errors.
      */
     suspend fun deleteFolder(folderId: String): Result<Unit> {
         if (folderId.isBlank()) {
@@ -145,18 +83,20 @@ class FolderRepository(
         }
 
         val configApi =
-            clientHolder.configApiFlow.value
-                ?: return mutateConfigXml { writeLocalDeleteFolder(folderId) }
+            clientHolder.configApiFlow.value ?: return localConfig.deleteFolder(folderId)
 
-        return runRestWithFallback(
-            restCall = {
-                configApi.deleteFolder(folderId)
-                Result.success(Unit)
-            },
-            shouldFallbackOnHttp = { it.code() == 503 },
-            fallback = { mutateConfigXml { writeLocalDeleteFolder(folderId) } },
-        )
+        return executeRestWrite { configApi.deleteFolder(folderId) }
     }
+
+    private suspend fun executeRestWrite(call: suspend () -> Unit): Result<Unit> =
+        try {
+            call()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
 
     /**
      * Loads all folders via Syncthing REST API when available, falling back to local `config.xml`
@@ -209,15 +149,8 @@ class FolderRepository(
         }
 
     private suspend fun readFoldersFromXml(): Result<List<FolderConfigDto>> =
-        withContext(ioDispatcher) {
-            try {
-                val folders = readLocalFolders().map { it.normalizePath() }
-                Result.success(folders.sortedWith(FOLDERS_COMPARATOR))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Result.failure(e)
-            }
+        localConfig.getFolders().map { folders ->
+            folders.map { it.normalizePath() }.sortedWith(FOLDERS_COMPARATOR)
         }
 
     /**
