@@ -18,6 +18,7 @@ import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingConfigApi
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingDbApi
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingSystemApi
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
@@ -33,9 +34,12 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
+import retrofit2.HttpException
+import retrofit2.Response
 import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -215,6 +219,59 @@ class DeviceRepositoryTest {
         slowOlder.await()
 
         assertThat(repo.discoveredDevices.value).isEqualTo(secondResult)
+    }
+
+    @Test
+    fun addDevice_onlineRejectsExistingDeviceAndAllows404() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        var localGetCalls = 0
+        coEvery { configApi.getDevice("LOCAL-ID") } coAnswers {
+            localGetCalls++
+            DeviceConfigDto(deviceID = "LOCAL-ID")
+        }
+        coEvery { configApi.getDevice("REMOTE-EXIST") } returns
+            DeviceConfigDto(deviceID = "REMOTE-EXIST")
+        coEvery { configApi.getDevice("REMOTE-ERR") } throws IOException("timeout")
+        coEvery { configApi.getDevice("REMOTE-NEW") } throws
+            HttpException(Response.error<DeviceConfigDto>(404, "".toResponseBody(null)))
+        coEvery { systemApi.getDiscoveredDevices() } returns emptyMap()
+
+        val repo =
+            DeviceRepository(
+                clientHolder = clientHolder,
+                localConfig = localConfig,
+                getCachedLocalDeviceId = { "LOCAL-ID" },
+                appScope = backgroundScope,
+                ioDispatcher = dispatcher,
+            )
+        connectionState.value = onlineState()
+        runCurrent()
+
+        // 1. Existing remote device (HTTP 200) -> rejected without POST
+        val existingResult = repo.addDevice(CreateDeviceConfigDto(deviceID = "REMOTE-EXIST"))
+        assertThat(existingResult.isFailure).isTrue()
+        assertThat(existingResult.exceptionOrNull()).isInstanceOf(IllegalStateException::class.java)
+        coVerify(exactly = 0) { configApi.addDevice(match { it.deviceID == "REMOTE-EXIST" }) }
+
+        // 2. Cached local device ID -> rejected immediately without GET or POST
+        localGetCalls = 0
+        val localResult = repo.addDevice(CreateDeviceConfigDto(deviceID = "LOCAL-ID"))
+        assertThat(localResult.isFailure).isTrue()
+        assertThat(localResult.exceptionOrNull()).isInstanceOf(IllegalStateException::class.java)
+        assertThat(localGetCalls).isEqualTo(0)
+        coVerify(exactly = 0) { configApi.addDevice(match { it.deviceID == "LOCAL-ID" }) }
+
+        // 3. Transient GET error -> failed without POST (no fallback to config.xml)
+        val errResult = repo.addDevice(CreateDeviceConfigDto(deviceID = "REMOTE-ERR"))
+        assertThat(errResult.isFailure).isTrue()
+        assertThat(errResult.exceptionOrNull()).isInstanceOf(IOException::class.java)
+        coVerify(exactly = 0) { configApi.addDevice(match { it.deviceID == "REMOTE-ERR" }) }
+
+        // 4. HTTP 404 -> allowed and POSTed once
+        val newDevice = CreateDeviceConfigDto(deviceID = "REMOTE-NEW")
+        val newResult = repo.addDevice(newDevice)
+        assertThat(newResult.isSuccess).isTrue()
+        coVerify(exactly = 1) { configApi.addDevice(newDevice) }
     }
 
     private class FakeLocalConfigDataSource : LocalConfigDataSource {

@@ -13,11 +13,13 @@ class DeviceValidatorTest {
         val lowercaseDashless = "a".repeat(56)
         val fiftyTwoChar = "a".repeat(52)
         val paddedSpaces = "  ${"aaaaaaa ".repeat(8)}  "
+        val lineWrapped = "${"AAAAAAA-".repeat(4)}\n${"AAAAAAA-".repeat(3)}AAAAAAA"
 
         assertThat(DeviceValidator.normalizeDeviceId(canonical)).isEqualTo(canonical)
         assertThat(DeviceValidator.normalizeDeviceId(lowercaseDashless)).isEqualTo(canonical)
         assertThat(DeviceValidator.normalizeDeviceId(fiftyTwoChar)).isEqualTo(canonical)
         assertThat(DeviceValidator.normalizeDeviceId(paddedSpaces)).isEqualTo(canonical)
+        assertThat(DeviceValidator.normalizeDeviceId(lineWrapped)).isEqualTo(canonical)
 
         // Verify 0->O, 1->I, 8->B untypeoify on a valid 52-char base32 payload (32 bytes of 0xFF -> '7'*51 + '4').
         // Use a real 52-char payload with O, I, B: encode 32 bytes whose base32 contains O, I, B.

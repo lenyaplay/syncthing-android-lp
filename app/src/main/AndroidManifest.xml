@@ -170,8 +170,9 @@
                 android:name="android.support.UI_OPTIONS"
                 android:value="splitActionBarWhenNarrow" />
         </activity>
-        <activity android:name=".activities.DeviceActivity"
-            android:parentActivityName=".activities.MainActivity">
+        <activity android:name=".device.DeviceActivity"
+            android:parentActivityName=".activities.MainActivity"
+            android:windowSoftInputMode="stateHidden|adjustResize">
             <meta-data
                 android:name="android.support.PARENT_ACTIVITY"
                 android:value=".activities.MainActivity" />
@@ -245,10 +246,10 @@
         </activity>
         <activity android:name=".activities.QRScannerActivity"
             android:label="QR Code Scanner"
-            android:parentActivityName=".activities.DeviceActivity">
+            android:parentActivityName=".device.DeviceActivity">
             <meta-data
                 android:name="android.support.PARENT_ACTIVITY"
-                android:value="com.nutomic.syncthingandroid.activities.DeviceActivity" />
+                android:value="com.nutomic.syncthingandroid.device.DeviceActivity" />
         </activity>
         <property
             android:name="android.content.MEDIA_CAPABILITIES"

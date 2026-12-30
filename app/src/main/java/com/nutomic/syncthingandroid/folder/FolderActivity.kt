@@ -19,7 +19,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import com.nutomic.syncthingandroid.SyncthingApp
-import com.nutomic.syncthingandroid.activities.DeviceActivity
+import com.nutomic.syncthingandroid.device.DeviceActivity
 import com.nutomic.syncthingandroid.activities.FolderPickerActivity
 import com.nutomic.syncthingandroid.activities.FolderTypeDialogActivity
 import com.nutomic.syncthingandroid.activities.PullOrderDialogActivity

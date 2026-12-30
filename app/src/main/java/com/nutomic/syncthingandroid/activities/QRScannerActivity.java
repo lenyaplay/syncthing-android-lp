@@ -23,8 +23,8 @@ import java.util.List;
 
 public class QRScannerActivity extends ThemedAppCompatActivity implements BarcodeCallback {
 
-    static final String QR_RESULT_ARG = "QR_CODE";
-    static Intent intent(Context context) {
+    public static final String QR_RESULT_ARG = "QR_CODE";
+    public static Intent intent(Context context) {
         return new Intent(context, QRScannerActivity.class);
     }
 

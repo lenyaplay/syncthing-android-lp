@@ -2,7 +2,7 @@ package com.nutomic.syncthingandroid;
 
 import android.content.Context;
 
-import com.nutomic.syncthingandroid.activities.DeviceActivity;
+import com.nutomic.syncthingandroid.device.DeviceActivity;
 import com.nutomic.syncthingandroid.folder.FolderActivity;
 import com.nutomic.syncthingandroid.activities.MainActivity;
 import com.nutomic.syncthingandroid.activities.PhotoShootActivity;

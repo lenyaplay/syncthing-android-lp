@@ -38,6 +38,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import retrofit2.HttpException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
@@ -346,9 +347,17 @@ class DeviceRepository(
         return appScope
             .async {
                 writeMutex.withLock {
+                    val cachedLocalId =
+                        _localDevice.value?.deviceID
+                            ?: getCachedLocalDeviceId()?.takeIf { it.isNotBlank() }
+                    if (cachedLocalId != null && device.deviceID == cachedLocalId) {
+                        return@withLock Result.failure(
+                            IllegalStateException("Device '${device.deviceID}' already exists"),
+                        )
+                    }
                     when (val state = clientHolder.connectionState.value) {
                         is SyncthingConnectionState.Online ->
-                            executeRestWrite { state.configApi.addDevice(device) }
+                            addDeviceOnlineLocked(state, device)
                         is SyncthingConnectionState.Offline -> localConfig.addDevice(device)
                         is SyncthingConnectionState.Transitioning ->
                             Result.failure(SyncthingTransitioningException(state))
@@ -356,6 +365,36 @@ class DeviceRepository(
                 }
             }
             .await()
+    }
+
+    private suspend fun addDeviceOnlineLocked(
+        state: SyncthingConnectionState.Online,
+        device: CreateDeviceConfigDto,
+    ): Result<Unit> {
+        try {
+            state.configApi.getDevice(device.deviceID)
+            return Result.failure(
+                IllegalStateException("Device '${device.deviceID}' already exists"),
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: HttpException) {
+            if (e.code() != 404) {
+                return Result.failure(e)
+            }
+        } catch (e: Exception) {
+            return Result.failure(e)
+        }
+
+        val currentState = clientHolder.connectionState.value
+        if (currentState is SyncthingConnectionState.Transitioning) {
+            return Result.failure(SyncthingTransitioningException(currentState))
+        }
+        if (currentState !== state) {
+            return Result.failure(IllegalStateException("Syncthing connection state changed"))
+        }
+
+        return executeRestWrite { state.configApi.addDevice(device) }
     }
 
     suspend fun updateDevice(device: DeviceConfigDto): Result<Unit> {

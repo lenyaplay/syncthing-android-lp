@@ -32,6 +32,9 @@ object DeviceValidator {
                 .replace('8', 'B')
                 .replace("-", "")
                 .replace(" ", "")
+                .replace("\n", "")
+                .replace("\r", "")
+                .replace("\t", "")
 
         val base32Payload =
             when (cleaned.length) {
