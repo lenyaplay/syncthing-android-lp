@@ -88,6 +88,20 @@ class GuiRepository(
                 reloadGui()
             }
         }
+        appScope.launch {
+            localConfig.configReplaced.collectLatest {
+                invalidateCache()
+                reloadGui()
+            }
+        }
+    }
+
+    private suspend fun invalidateCache() {
+        writeMutex.withLock {
+            writeVersion.incrementAndGet()
+            _gui.value = null
+            _webGuiPassword.value = readLocalPassword()
+        }
     }
 
     suspend fun reloadGui(): Result<GuiConfigDto> {

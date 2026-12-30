@@ -43,8 +43,21 @@ constructor(
                 reloadOptions()
             }
         }
+        appScope.launch {
+            localConfig.configReplaced.collectLatest {
+                invalidateCache()
+                reloadOptions()
+            }
+        }
     }
 
+    private suspend fun invalidateCache() {
+        writeMutex.withLock {
+            writeVersion.incrementAndGet()
+            _options.value = null
+            _urVersionMax.value = null
+        }
+    }
     /**
      * Loads options via Syncthing REST API (`GET /rest/config/options`) when available, falling
      * back to local `config.xml` if offline, on I/O failure, or on HTTP 5xx.

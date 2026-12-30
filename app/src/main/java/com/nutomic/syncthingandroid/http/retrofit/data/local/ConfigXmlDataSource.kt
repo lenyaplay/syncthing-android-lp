@@ -18,11 +18,22 @@ import com.nutomic.syncthingandroid.util.ConfigXml
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 interface LocalConfigDataSource {
+    /** Emits whenever `config.xml` / app config was replaced externally (e.g. `importConfig`). */
+    val configReplaced: Flow<Unit>
+        get() = emptyFlow()
+
+    fun notifyConfigReplaced() {}
+
     suspend fun getOptions(): Result<OptionsConfigDto>
 
     suspend fun patchOptions(patch: PatchOptionsConfigDto): Result<Unit>
@@ -59,6 +70,12 @@ class ConfigXmlDataSource(
 ) : LocalConfigDataSource {
 
     private val mutex = Mutex()
+    private val _configReplaced =
+        MutableSharedFlow<Unit>(
+            extraBufferCapacity = 1,
+            onBufferOverflow = BufferOverflow.DROP_OLDEST,
+        )
+    override val configReplaced: Flow<Unit> = _configReplaced.asSharedFlow()
 
     constructor(
         context: Context,
@@ -66,6 +83,10 @@ class ConfigXmlDataSource(
         openConfig = { ConfigXml(context).apply { loadConfig() } },
         ioDispatcher = Dispatchers.IO,
     )
+
+    override fun notifyConfigReplaced() {
+        _configReplaced.tryEmit(Unit)
+    }
 
     override suspend fun getOptions(): Result<OptionsConfigDto> = read {
         it.options.toOptionsConfigDto()

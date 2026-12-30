@@ -19,6 +19,7 @@ import com.nutomic.syncthingandroid.SyncthingApp;
 import com.nutomic.syncthingandroid.http.PollWebGuiAvailableTask;
 import com.nutomic.syncthingandroid.http.SyncthingTrustManager;
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder;
+import com.nutomic.syncthingandroid.http.retrofit.data.local.LocalConfigDataSource;
 import com.nutomic.syncthingandroid.model.Device;
 import com.nutomic.syncthingandroid.model.Folder;
 import com.nutomic.syncthingandroid.util.CertificateValidator;
@@ -268,6 +269,8 @@ public class SyncthingService extends Service {
     SyncthingClientHolder mSyncthingClientHolder;
     @Inject
     MulticastLockController mMulticastLockController;
+    @Inject
+    LocalConfigDataSource mLocalConfigDataSource;
     /**
      * Object that must be locked upon accessing mCurrentState
      */
@@ -1095,7 +1098,6 @@ public class SyncthingService extends Service {
             // Check if ZIP archive contains required files.
             List<String> checkFiles = Arrays.asList(
                 Constants.CONFIG_FILE,
-
                 Constants.PRIVATE_KEY_FILE,
                 Constants.PUBLIC_KEY_FILE
             );
@@ -1179,6 +1181,8 @@ public class SyncthingService extends Service {
         } catch (Exception e) {
             Log.e(TAG, "importConfig: Failed to cleanup invalid folder databases", e);
         }
+
+        mLocalConfigDataSource.notifyConfigReplaced();
 
         // Start syncthing after import if run conditions apply.
         if (mLastDeterminedShouldRun) {

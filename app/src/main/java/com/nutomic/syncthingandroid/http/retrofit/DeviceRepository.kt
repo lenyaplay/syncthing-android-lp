@@ -93,6 +93,19 @@ class DeviceRepository(
                 reloadLocalDevice()
             }
         }
+        appScope.launch {
+            localConfig.configReplaced.collectLatest {
+                invalidateCache()
+                reloadLocalDevice()
+            }
+        }
+    }
+
+    private suspend fun invalidateCache() {
+        writeMutex.withLock {
+            writeVersion.incrementAndGet()
+            _localDevice.value = null
+        }
     }
 
     /**
