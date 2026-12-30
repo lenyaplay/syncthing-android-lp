@@ -920,7 +920,7 @@ public class ConfigXml {
     }
 
     public List<Device> getDevices(Boolean includeLocal) {
-        String localDeviceID = getLocalDeviceIDfromPref();
+        String localDeviceID = Boolean.TRUE.equals(includeLocal) ? "" : getLocalDeviceIDfromPref();
         List<Device> devices = new ArrayList<>();
 
         // Prevent enumerating "<device>" tags below "<defaults>", "<folder>" nodes by
@@ -939,8 +939,10 @@ public class ConfigXml {
             device.deviceID = getAttributeOrDefault(r, "id", "");
             device.introducedBy = getAttributeOrDefault(r, "introducedBy", device.introducedBy);
             device.introducer = getAttributeOrDefault(r, "introducer", device.introducer);
-            device.skipIntroductionRemovals = getContentOrDefault(r.getElementsByTagName(
-                "skipIntroductionRemovals").item(0), device.skipIntroductionRemovals);
+            device.skipIntroductionRemovals = r.hasAttribute("skipIntroductionRemovals")
+                ? getAttributeOrDefault(r, "skipIntroductionRemovals", device.skipIntroductionRemovals)
+                : getContentOrDefault(r.getElementsByTagName(
+                    "skipIntroductionRemovals").item(0), device.skipIntroductionRemovals);
             device.name = getAttributeOrDefault(r, "name", device.name);
             device.autoAcceptFolders = getContentOrDefault(r.getElementsByTagName(
                 "autoAcceptFolders").item(0), device.autoAcceptFolders);
@@ -1072,12 +1074,18 @@ public class ConfigXml {
                     r.setAttribute("group", device.group);
                     r.setAttribute("introducedBy", device.introducedBy);
                     r.setAttribute("introducer", Boolean.toString(device.introducer));
+                    r.setAttribute("skipIntroductionRemovals",
+                        Boolean.toString(device.skipIntroductionRemovals));
                     r.setAttribute("name", device.name);
 
+                    // Clean up legacy <skipIntroductionRemovals> child element if present.
+                    NodeList legacySkipNodes = r.getElementsByTagName("skipIntroductionRemovals");
+                    for (int j = legacySkipNodes.getLength() - 1; j >= 0; j--) {
+                        Element legacyNode = (Element) legacySkipNodes.item(j);
+                        removeChildElementFromTextNode((Element) legacyNode.getParentNode(), legacyNode);
+                    }
+
                     setConfigElement(r, "autoAcceptFolders", device.autoAcceptFolders);
-                    setConfigElement(r,
-                        "skipIntroductionRemovals",
-                        device.skipIntroductionRemovals);
                     setConfigElement(r, "paused", device.paused);
                     setConfigElement(r, "untrusted", device.untrusted);
                     setConfigElement(r, "numConnections", Integer.toString(device.numConnections));
@@ -1133,6 +1141,33 @@ public class ConfigXml {
                         }
                     }
 
+                    // Ignored Folders
+                    // Pass 1: Remove all ignoredFolder elements in XML.
+                    NodeList nodeIgnoredFolders = r.getElementsByTagName("ignoredFolder");
+                    for (int j = nodeIgnoredFolders.getLength() - 1; j >= 0; j--) {
+                        Element elementIgnoredFolder = (Element) nodeIgnoredFolders.item(j);
+                        removeChildElementFromTextNode(
+                            (Element) elementIgnoredFolder.getParentNode(),
+                            elementIgnoredFolder);
+                    }
+
+                    // Pass 2: Add ignoredFolder elements from the POJO model.
+                    if (device.ignoredFolders != null) {
+                        for (IgnoredFolder ignoredFolder : device.ignoredFolders) {
+                            if (ignoredFolder == null) {
+                                continue;
+                            }
+                            Element elementIgnoredFolder = mConfig.createElement("ignoredFolder");
+                            elementIgnoredFolder.setAttribute("id",
+                                ignoredFolder.id != null ? ignoredFolder.id : "");
+                            elementIgnoredFolder.setAttribute("label",
+                                ignoredFolder.label != null ? ignoredFolder.label : "");
+                            elementIgnoredFolder.setAttribute("time",
+                                ignoredFolder.time != null ? ignoredFolder.time : "");
+                            r.appendChild(elementIgnoredFolder);
+                        }
+                    }
+
                     break;
                 }
             }
@@ -1142,16 +1177,29 @@ public class ConfigXml {
     public void removeDevice(String deviceID) {
         // Prevent enumerating "<device>" tags below "<folder>" nodes by enumerating child nodes
         // manually.
+        // 1. Delete root <device id="...">
         NodeList childNodes = mConfig.getDocumentElement().getChildNodes();
-        for (int i = 0; i < childNodes.getLength(); i++) {
+        for (int i = childNodes.getLength() - 1; i >= 0; i--) {
             Node node = childNodes.item(i);
             if (node.getNodeName().equals("device")) {
                 Element r = (Element) node;
                 if (deviceID.equals(getAttributeOrDefault(r, "id", ""))) {
-                    // Found device to remove.
                     Log.d(TAG, "removeDevice: Removing device node, deviceID=" + deviceID);
                     removeChildElementFromTextNode((Element) r.getParentNode(), r);
                     break;
+                }
+            }
+        }
+
+        // 2. Remove <device id="..."> links inside all <folder>
+        NodeList folders = mConfig.getDocumentElement().getElementsByTagName("folder");
+        for (int i = 0; i < folders.getLength(); i++) {
+            Element folderElement = (Element) folders.item(i);
+            NodeList folderDevices = folderElement.getElementsByTagName("device");
+            for (int j = folderDevices.getLength() - 1; j >= 0; j--) {
+                Element deviceNode = (Element) folderDevices.item(j);
+                if (deviceID.equals(getAttributeOrDefault(deviceNode, "id", ""))) {
+                    removeChildElementFromTextNode((Element) deviceNode.getParentNode(), deviceNode);
                 }
             }
         }

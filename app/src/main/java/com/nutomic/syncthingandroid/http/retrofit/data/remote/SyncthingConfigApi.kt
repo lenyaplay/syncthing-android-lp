@@ -1,5 +1,6 @@
 package com.nutomic.syncthingandroid.http.retrofit.data.remote
 
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.CreateDeviceConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.CreateFolderConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto
@@ -78,4 +79,16 @@ interface SyncthingConfigApi {
         @Path("id") deviceId: String,
         @Body changes: PatchDeviceConfigDto,
     )
+
+    @POST("rest/config/devices")
+    suspend fun addDevice(@Body device: CreateDeviceConfigDto)
+
+    @PUT("rest/config/devices/{id}")
+    suspend fun replaceDevice(
+        @Path("id") deviceId: String,
+        @Body device: DeviceConfigDto,
+    )
+
+    @DELETE("rest/config/devices/{id}")
+    suspend fun deleteDevice(@Path("id") deviceId: String)
 }

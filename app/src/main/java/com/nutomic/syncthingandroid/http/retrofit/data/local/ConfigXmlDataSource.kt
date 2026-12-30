@@ -1,6 +1,7 @@
 package com.nutomic.syncthingandroid.http.retrofit.data.local
 
 import android.content.Context
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.CreateDeviceConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.CreateFolderConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto
@@ -12,6 +13,7 @@ import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchOptionsConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.mapper.toDeviceConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.mapper.toFolderConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.mapper.toGuiConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.mapper.toLegacyDevice
 import com.nutomic.syncthingandroid.http.retrofit.data.mapper.toLegacyFolder
 import com.nutomic.syncthingandroid.http.retrofit.data.mapper.toOptionsConfigDto
 import com.nutomic.syncthingandroid.util.ConfigXml
@@ -53,6 +55,12 @@ interface LocalConfigDataSource {
     suspend fun updateFolder(folder: FolderConfigDto): Result<Unit>
 
     suspend fun deleteFolder(folderId: String): Result<Unit>
+
+    suspend fun addDevice(device: CreateDeviceConfigDto): Result<Unit>
+
+    suspend fun updateDevice(device: DeviceConfigDto): Result<Unit>
+
+    suspend fun deleteDevice(deviceId: String): Result<Unit>
 }
 
 /**
@@ -134,6 +142,28 @@ class ConfigXmlDataSource(
 
     override suspend fun deleteFolder(folderId: String): Result<Unit> = mutate { configXml ->
         configXml.removeFolder(folderId)
+        true
+    }
+
+    override suspend fun addDevice(device: CreateDeviceConfigDto): Result<Unit> =
+        mutate { configXml ->
+            if (configXml.getDevices(true).any { it.deviceID == device.deviceID }) {
+                throw IllegalStateException("Device '${device.deviceID}' already exists")
+            }
+            configXml.updateDevice(device.toLegacyDevice())
+            true
+        }
+
+    override suspend fun updateDevice(device: DeviceConfigDto): Result<Unit> = mutate { configXml ->
+        if (configXml.getDevices(true).none { it.deviceID == device.deviceID }) {
+            throw NoSuchElementException("Device '${device.deviceID}' not found")
+        }
+        configXml.updateDevice(device.toLegacyDevice())
+        true
+    }
+
+    override suspend fun deleteDevice(deviceId: String): Result<Unit> = mutate { configXml ->
+        configXml.removeDevice(deviceId)
         true
     }
 
