@@ -104,6 +104,7 @@ fun SettingsNavDisplay(
     aboutViewModel: () -> SettingsAboutViewModel,
     settingsSyncthingOptionsViewModel: () -> SettingsSyncthingOptionsViewModel,
     userInterfaceViewModel: () -> SettingsUserInterfaceViewModel,
+    importExportViewModel: () -> SettingsImportExportViewModel,
     backStack: NavBackStack<SettingsRoute>
 ) {
     val navigator = LocalSettingsNavigator.current
@@ -118,7 +119,7 @@ fun SettingsNavDisplay(
             settingsBehaviorEntry()
             settingsSyncthingOptionsEntry(settingsSyncthingOptionsViewModel)
             settingsCustomCertificateEntry()
-            settingsImportExportEntry()
+            settingsImportExportEntry(importExportViewModel)
             settingsTroubleshootingEntry()
             settingsExperimentalEntry()
             settingsAboutEntry(aboutViewModel)

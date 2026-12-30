@@ -423,6 +423,9 @@ public class SyncthingService extends Service {
      * 3. Relaunch syncthing native if it was previously running.
      */
     private void handleResetDatabaseAction() {
+        if (mMaintenanceInProgress) {
+            return;
+        }
         if (mCurrentState == State.STARTING) {
             Log.w(TAG, "Deferring ACTION_RESET_DATABASE until State.STARTING is left");
             mHandler.removeCallbacks(mDeferredResetDatabase);
@@ -1050,6 +1053,9 @@ public class SyncthingService extends Service {
                             }
                             mMaintenanceInProgress = false;
                             if (!mDestroyed) {
+                                if (reevaluateRunConditions && mLastDeterminedShouldRun && mRunConditionMonitor != null) {
+                                    applyCustomRunConditions(mRunConditionMonitor);
+                                }
                                 if (mLastDeterminedShouldRun) {
                                     launchStartupTask(SyncthingRunnable.Command.main);
                                 } else {
@@ -1334,7 +1340,7 @@ public class SyncthingService extends Service {
                                            byte[] keyPem,
                                            OnHttpsCertReplaceResultListener listener) {
         // shutdown() defers while STARTING; wait it out so our file writes don't race the binary.
-        if (mCurrentState == State.STARTING) {
+        if (mCurrentState == State.STARTING || mMaintenanceInProgress) {
             mHandler.postDelayed(() -> doReplaceHttpsCertificate(certPem, keyPem, listener), 1000);
             return;
         }
@@ -1378,7 +1384,7 @@ public class SyncthingService extends Service {
     }
 
     private void doResetHttpsCertificate(OnHttpsCertReplaceResultListener listener) {
-        if (mCurrentState == State.STARTING) {
+        if (mCurrentState == State.STARTING || mMaintenanceInProgress) {
             mHandler.postDelayed(() -> doResetHttpsCertificate(listener), 1000);
             return;
         }

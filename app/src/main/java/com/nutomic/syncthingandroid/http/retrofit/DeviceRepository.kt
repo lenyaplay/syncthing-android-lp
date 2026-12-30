@@ -108,7 +108,9 @@ class DeviceRepository(
         appScope.launch {
             localConfig.configReplaced.collectLatest {
                 invalidateCache()
-                reloadLocalDevice()
+                if (clientHolder.connectionState.value !is SyncthingConnectionState.Transitioning) {
+                    reloadLocalDevice()
+                }
             }
         }
     }

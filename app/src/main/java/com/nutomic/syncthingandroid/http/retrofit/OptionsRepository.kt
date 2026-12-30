@@ -58,7 +58,9 @@ constructor(
         appScope.launch {
             localConfig.configReplaced.collectLatest {
                 invalidateCache()
-                reloadOptions()
+                if (clientHolder.connectionState.value !is SyncthingConnectionState.Transitioning) {
+                    reloadOptions()
+                }
             }
         }
     }

@@ -11,6 +11,7 @@ import com.nutomic.syncthingandroid.service.Constants
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -102,7 +103,9 @@ class GuiRepository(
         appScope.launch {
             localConfig.configReplaced.collectLatest {
                 invalidateCache()
-                reloadGui()
+                if (clientHolder.connectionState.value !is SyncthingConnectionState.Transitioning) {
+                    reloadGui()
+                }
             }
         }
     }
@@ -141,7 +144,7 @@ class GuiRepository(
     }
 
     fun setThemeWhenReady(theme: String) {
-        val job = appScope.launch {
+        val job = appScope.launch(start = CoroutineStart.LAZY) {
             while (true) {
                 clientHolder.connectionState.first {
                     it !is SyncthingConnectionState.Transitioning
@@ -154,8 +157,8 @@ class GuiRepository(
             }
         }
         pendingThemeJob.getAndSet(job)?.cancel()
+        job.start()
     }
-
     suspend fun patchGui(patch: PatchGuiConfigDto): Result<Unit> {
         if (patch.isEmpty()) return Result.success(Unit)
         return appScope.async { writeMutex.withLock { applyPatchLocked(patch) } }.await()

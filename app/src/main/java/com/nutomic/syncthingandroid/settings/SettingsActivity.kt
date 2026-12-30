@@ -70,6 +70,13 @@ class SettingsActivity : SyncthingActivity() {
             guiRepository = guiRepository,
         )
     }
+
+    private val importExportViewModel: SettingsImportExportViewModel by viewModels {
+        SettingsImportExportViewModel.factory(
+            connectionState = syncthingClientHolder.connectionState,
+            sharedPreferences = sharedPreferences,
+        )
+    }
     @Inject lateinit var syncthingClientHolder: SyncthingClientHolder
     @Inject lateinit var sharedPreferences: SharedPreferences
     @Inject lateinit var optionsRepository: OptionsRepository
@@ -135,6 +142,7 @@ class SettingsActivity : SyncthingActivity() {
                                 settingsSyncthingOptionsViewModel
                             },
                             userInterfaceViewModel = { userInterfaceViewModel },
+                            importExportViewModel = { importExportViewModel },
                             backStack = backStack,
                         )
                     }
