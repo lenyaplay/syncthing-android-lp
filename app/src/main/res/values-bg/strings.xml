@@ -18,6 +18,7 @@
     <string name="send_device_id_to">Изпращане на идентификатора чрез</string>
     <string name="usage_reporting_dialog_title">Разрешавате ли анонимно отчитане на употребата?</string>
     <string name="usage_reporting_dialog_description">Шифрованият доклад се изпраща ежедневно. Използва се, за отчитане на ползваните платформи, размер на папки и издания на приложението. Ако вида на събираните данни се промени, ще бъдете информирани с подобено известие.\n\nОбобщената статистика ще намерите на https://data.syncthing.net.</string>
+    <string name="usage_reporting_save_failed">Неуспешно запазване на настройката за докладване на употребата. Ще бъдете попитани отново при следващото стартиране.</string>
     <string name="yes">Да</string>
     <string name="no">Не</string>
     <string name="open_website">Отваряне сайта</string>

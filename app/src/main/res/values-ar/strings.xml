@@ -413,6 +413,7 @@
     <string name="dialog_exit_while_running_as_service_message">تنبيه: لقد قمت بتهيئة التطبيق ليعمل تلقائيًا عند الإقلاع. لذلك، فإنه يراقب شروط التشغيل ويزامن في أي وقت في الخلفية عند تطابق الشروط. يجب عليك الخروج يدويًا فقط إذا واجهت مشاكل خطيرة. وإلا، قم بتعطيل البدء تلقائيًا عند الإقلاع في الإعدادات. هل ترغب في الخروج الآن حتى إعادة تشغيل الجهاز؟</string>
     <string name="usage_reporting_dialog_title">سماح بالإبلاغ المجهول عن الاستخدام؟</string>
     <string name="usage_reporting_dialog_description">يتم إرسال تقرير الاستخدام المشفر يوميًا. يُستخدم لتتبع المنصات الشائعة، وأحجام المجلدات، وإصدارات التطبيق. إذا تم تغيير مجموعة البيانات المبلغ عنها، فسيُطلب منك هذا الحوار مرة أخرى. \n \nالإحصاءات المجمعة متاحة للعامة على https://data.syncthing.net.</string>
+    <string name="usage_reporting_save_failed">فشل حفظ إعداد الإبلاغ عن الاستخدام. سيُطلب منك ذلك مجددًا عند التشغيل التالي.</string>
     <string name="toast_write_storage_permission_required">إذن الكتابة على التخزين ضروري لهذا التطبيق</string>
     <string name="web_gui_creating_key">إنشاء مفاتيح آمنة جارٍ. قد يستغرق هذا بضع دقائق…</string>
     <string name="folders_fragment_title">مجلدات</string>

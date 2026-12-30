@@ -263,6 +263,7 @@
     <string name="devices_list_empty">Нема конфигурисаних уређаја. Додирните да додате нови уређај.</string>
     <string name="upload_title">Пошаљи</string>
     <string name="usage_reporting_dialog_description">Енкриптовани извештај о употреби се шаље дневно. Користи се за праћење уобичајених платформи, величина фасцикли и верзија апликације. Ако се пријављени скуп података промени, бићете поново упитани овим дијалогом.\n\nАгрегирана статистика је јавно доступна на https://data.syncthing.net.</string>
+    <string name="usage_reporting_save_failed">Чување подешавања извештавања о коришћењу није успело. Бићете поново питани при следећем покретању.</string>
     <string name="download_support_bundle_failed">Неуспешно преузимање пакета подршке. Проверите записе.</string>
     <string name="open_in_browser">Отвори у прегледачу</string>
     <string name="enable_relaying">Омогући релеј</string>

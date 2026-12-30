@@ -4,6 +4,7 @@ import com.nutomic.syncthingandroid.http.retrofit.data.dto.DiscoveredDeviceDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.SystemConnectionsDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.SystemStatusDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.SystemVersionDto
+import kotlinx.serialization.json.JsonElement
 import retrofit2.http.GET
 
 interface SyncthingSystemApi {
@@ -15,4 +16,6 @@ interface SyncthingSystemApi {
     suspend fun getDiscoveredDevices(): Map<String, DiscoveredDeviceDto>
 
     @GET("rest/system/connections") suspend fun getConnections(): SystemConnectionsDto
+
+    @GET("rest/svc/report") suspend fun getUsageReport(): JsonElement
 }

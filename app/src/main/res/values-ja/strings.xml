@@ -65,6 +65,7 @@
     <string name="send_device_id_to">デバイス ID を送信…</string>
     <string name="usage_reporting_dialog_title">匿名での使用状況レポートを許可しますか?</string>
     <string name="usage_reporting_dialog_description">使用状況レポートは暗号化されて毎日送信されます。この情報はプラットフォーム、フォルダーのサイズ、アプリケーションのバージョンを調査するために使われます。送信するデータセットが変更された場合、このダイアログで再度確認が求められます。 \n \n集計結果は https://data.syncthing.net で公開されています。</string>
+    <string name="usage_reporting_save_failed">使用状況レポート設定の保存に失敗しました。次回の起動時に再度確認します。</string>
     <string name="yes">はい</string>
     <string name="no">いいえ</string>
     <string name="open_website">Web サイトを開く</string>

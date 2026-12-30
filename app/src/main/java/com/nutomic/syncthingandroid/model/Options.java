@@ -92,15 +92,4 @@ public class Options {
         public float value = 1;
         public String unit = "%";
     }
-
-    public static final int USAGE_REPORTING_UNDECIDED = 0;
-    public static final int USAGE_REPORTING_DENIED    = -1;
-
-    public boolean isUsageReportingAccepted(int urVersionMax) {
-        return urAccepted == urVersionMax;
-    }
-
-    public boolean isUsageReportingDecided(int urVersionMax) {
-        return isUsageReportingAccepted(urVersionMax) || urAccepted == USAGE_REPORTING_DENIED;
-    }
 }

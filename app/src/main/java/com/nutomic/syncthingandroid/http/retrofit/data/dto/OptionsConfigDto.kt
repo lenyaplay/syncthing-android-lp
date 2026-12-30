@@ -69,5 +69,8 @@ data class OptionsConfigDto(
         urVersionMax ?: urSeen.takeIf { it > 0 } ?: DEFAULT_UR_VERSION_MAX
 
     fun isUsageReportingAccepted(urVersionMax: Int?): Boolean =
-        urAccepted == resolveUrVersionMax(urVersionMax)
+        urAccepted >= resolveUrVersionMax(urVersionMax)
+
+    fun isUsageReportingDecided(urVersionMax: Int?): Boolean =
+        isUsageReportingAccepted(urVersionMax) || urAccepted == USAGE_REPORTING_DENIED
 }

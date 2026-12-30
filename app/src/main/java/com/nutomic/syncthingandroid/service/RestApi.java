@@ -126,7 +126,6 @@ public class RestApi {
      * Results cached from systemInfo
      */
     private String mLocalDeviceId;
-    private Integer mUrVersionMax;
 
     /**
      * Stores the result of the last successful request to {@link GetRequest#URI_CONNECTIONS},
@@ -261,7 +260,6 @@ public class RestApi {
             });
         getSystemStatus(info -> {
             mLocalDeviceId = info.myID;
-            mUrVersionMax = info.urVersionMax;
             synchronized (mAsyncQueryCompleteLock) {
                 asyncQuerySystemStatusComplete = true;
                 checkReadConfigFromRestApiCompleted();
@@ -1419,52 +1417,12 @@ public class RestApi {
         onTotalSyncCompletionChange();
     }
 
-    /**
-     * Returns prettyfied usage report.
-     */
-    public void getUsageReport(final OnResultListener1<String> listener) {
-        new GetRequest(mContext,
-            mVolleyQueue,
-            mUrl,
-            GetRequest.URI_REPORT,
-            mApiKey,
-            null,
-            result -> {
-                JsonElement json = new JsonParser().parse(result);
-                Gson gson = new GsonBuilder().setPrettyPrinting().create();
-                listener.onResult(gson.toJson(json));
-            },
-            error -> {
-            });
-    }
-
     public String getApiKey() {
         return mApiKey;
     }
 
     public URL getUrl() {
         return mUrl;
-    }
-
-    public Boolean isUsageReportingDecided() {
-        Options options = getOptions();
-        if (options == null) {
-            Log.e(TAG, "isUsageReportingDecided called while options == null");
-            return true;
-        }
-        return options.isUsageReportingDecided(mUrVersionMax);
-    }
-
-    public void setUsageReporting(Boolean acceptUsageReporting) {
-        Options options = getOptions();
-        if (options == null) {
-            Log.e(TAG, "setUsageReporting called while options == null");
-            return;
-        }
-        options.urAccepted = acceptUsageReporting ? mUrVersionMax : Options.USAGE_REPORTING_DENIED;
-        synchronized (mConfigLock) {
-            mConfig.options = options;
-        }
     }
 
     public void downloadSupportBundle(File targetFile, final OnResultListener1<Boolean> listener) {

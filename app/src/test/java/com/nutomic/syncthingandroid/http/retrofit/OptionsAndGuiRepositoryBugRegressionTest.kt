@@ -5,6 +5,7 @@ import com.nutomic.syncthingandroid.http.retrofit.data.dto.GuiConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.OptionsConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchGuiConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchOptionsConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.SystemStatusDto
 import com.nutomic.syncthingandroid.http.retrofit.data.local.LocalConfigDataSource
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingClusterApi
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingConfigApi
@@ -25,6 +26,10 @@ import org.junit.Before
 import org.junit.Test
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicInteger
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
+import retrofit2.HttpException
+import retrofit2.Response
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class OptionsAndGuiRepositoryBugRegressionTest {
@@ -321,5 +326,76 @@ class OptionsAndGuiRepositoryBugRegressionTest {
         assertThat(result.isSuccess).isTrue()
         assertThat(restarts.get()).isEqualTo(1)
         coVerify(exactly = 2) { configApi.getGui() }
+    }
+
+    /**
+     * Guards Review Bug #3: a stale reloadOptions() started under Online(A) must not overwrite
+     * newer options loaded under Online(B).
+     */
+    @Test
+    fun optionsReload_fromStaleOnlineState_doesNotOverwriteNewerState() = runTest {
+        val configApiA = mockk<SyncthingConfigApi>(relaxed = true)
+        val configApiB = mockk<SyncthingConfigApi>(relaxed = true)
+        val systemApiA = mockk<SyncthingSystemApi>(relaxed = true)
+        val systemApiB = mockk<SyncthingSystemApi>(relaxed = true)
+        val onlineA = SyncthingConnectionState.Online(configApiA, dbApi, systemApiA, clusterApi)
+        val onlineB = SyncthingConnectionState.Online(configApiB, dbApi, systemApiB, clusterApi)
+        val local = mockk<LocalConfigDataSource>(relaxed = true)
+        every { local.configReplaced } returns kotlinx.coroutines.flow.emptyFlow()
+
+        val staleStarted = CompletableDeferred<Unit>()
+        val staleGate = CompletableDeferred<Unit>()
+        coEvery { configApiA.getOptions() } coAnswers {
+            staleStarted.complete(Unit)
+            staleGate.await()
+            OptionsConfigDto(localAnnounceEnabled = true)
+        }
+        coEvery { configApiB.getOptions() } returns OptionsConfigDto(localAnnounceEnabled = false)
+
+        connectionState.value = onlineA
+        val repo = OptionsRepository(clientHolder, local, backgroundScope)
+        val externalReload = async { repo.reloadOptions() }
+        runCurrent()
+        staleStarted.await()
+
+        connectionState.value = SyncthingConnectionState.Transitioning.Restarting
+        runCurrent()
+        connectionState.value = onlineB
+        runCurrent()
+        assertThat(repo.options.value?.localAnnounceEnabled).isFalse()
+
+        staleGate.complete(Unit)
+        externalReload.await()
+        runCurrent()
+
+        assertThat(repo.options.value?.localAnnounceEnabled).isFalse()
+        assertThat(repo.syncedConnectionState.value).isSameInstanceAs(onlineB)
+    }
+
+    /**
+     * Guards Review Bug #7: a successful getStatus().urVersionMax must not be discarded just
+     * because getOptions() failed.
+     */
+    @Test
+    fun optionsReload_whenGetOptionsFails_preservesSuccessfulUrVersionMax() = runTest {
+        val local = mockk<LocalConfigDataSource>(relaxed = true)
+        every { local.configReplaced } returns kotlinx.coroutines.flow.emptyFlow()
+        val statusStarted = CompletableDeferred<Unit>()
+        val errorBody = "forbidden".toResponseBody("text/plain".toMediaType())
+        coEvery { systemApi.getStatus() } coAnswers {
+            statusStarted.complete(Unit)
+            SystemStatusDto(urVersionMax = 4)
+        }
+        coEvery { configApi.getOptions() } coAnswers {
+            statusStarted.await()
+            throw HttpException(Response.error<Any>(403, errorBody))
+        }
+
+        connectionState.value = onlineState()
+        val repo = OptionsRepository(clientHolder, local, backgroundScope)
+        runCurrent()
+
+        assertThat(repo.urVersionMax.value).isEqualTo(4)
+        assertThat(repo.syncedConnectionState.value).isNull()
     }
 }

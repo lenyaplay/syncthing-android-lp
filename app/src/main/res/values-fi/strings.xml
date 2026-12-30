@@ -72,6 +72,7 @@
     <string name="send_device_id_to">Jaa laitetunnus</string>
     <string name="usage_reporting_dialog_title">Salli anonyymi käytön seuranta?</string>
     <string name="usage_reporting_dialog_description">Salatut käyttötiedot lähetetään päivittäin. Niitä käytetään seuraamaan yleisiä alustoja, kansioiden kokoja ja sovellusten versioita. Jos ilmoitettu tietosisältö muuttuu, sinulta kysytään lupa uudelleen. \n \nKoostetut tilastot ovat julkisesti saatavilla osoitteessa https://data.syncthing.net.</string>
+    <string name="usage_reporting_save_failed">Käyttöraportointiasetuksen tallentaminen epäonnistui. Sinulta kysytään uudelleen seuraavalla käynnistyksellä.</string>
     <string name="yes">Kyllä</string>
     <string name="no">Ei</string>
     <string name="open_website">Avaa verkkosivu</string>

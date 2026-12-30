@@ -17,6 +17,7 @@
     <string name="send_device_id_to">Kirim ID Perangkat ke</string>
     <string name="usage_reporting_dialog_title">Perbolehkan Pelaporan Penggunaan Anonim?</string>
     <string name="usage_reporting_dialog_description">Laporan penggunaan terenkripsi dikirim secara harian. Pelaporan ini digunakan untuk melacak jenis platform, ukuran folder dan versi aplikasi. Jika data yang terkirim berubah, jendela dialog ini akan terbuka kembali. \n \nStatistika teragregat secara terbuka tersedia di https://data.syncthing.net</string>
+    <string name="usage_reporting_save_failed">Gagal menyimpan pengaturan pelaporan penggunaan. Anda akan ditanya lagi saat memulai berikutnya.</string>
     <string name="yes">Ya</string>
     <string name="no">Tidak</string>
     <string name="open_website">Buka Situs Web</string>

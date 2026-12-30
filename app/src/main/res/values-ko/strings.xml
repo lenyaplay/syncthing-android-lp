@@ -19,6 +19,7 @@
     <string name="send_device_id_to">다음으로 기기 ID 보내기</string>
     <string name="usage_reporting_dialog_title">익명 사용 보고서 전송을 허용하시겠습니까?</string>
     <string name="usage_reporting_dialog_description">암호화된 사용량 보고서가 매일 전송됩니다. 이 보고서는 일반적인 플랫폼, 폴더 크기 및 응용 프로그램 버전을 추적하는 데 사용됩니다. 보고된 데이터 셋이 변경되면 이 대화 상자가 다시 표시됩니다. \n \n수집된 통계는 https://data.syncthing.net에서 공개적으로 이용할 수 있습니다.</string>
+    <string name="usage_reporting_save_failed">사용 현황 보고 설정을 저장하지 못했습니다. 다음에 시작할 때 다시 묻겠습니다.</string>
     <string name="yes">예</string>
     <string name="no">아니오</string>
     <string name="open_website">웹사이트 열기</string>

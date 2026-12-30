@@ -74,6 +74,7 @@
     <string name="send_device_id_to">Geräte-ID senden an</string>
     <string name="usage_reporting_dialog_title">Anonymen Nutzungsbericht erlauben?</string>
     <string name="usage_reporting_dialog_description">Der verschlüsselte Nutzungsbericht wird täglich versendet. Er dient der Statistik über genutzte Plattformen, Verzeichnisgrößen und Syncthing-Versionen. Wenn sich der übermittelte Datenumfang ändert, wird erneut um Erlaubnis gefragt. \n \nDie zusammengeführten Statistiken sind unter https://data.syncthing.net zu finden.</string>
+    <string name="usage_reporting_save_failed">Einstellung für die Nutzungsberichterstattung konnte nicht gespeichert werden. Beim nächsten Start wirst du erneut gefragt.</string>
     <string name="yes">Ja</string>
     <string name="no">Nein</string>
     <string name="open_website">Webseite öffnen</string>

@@ -7,14 +7,16 @@ import com.nutomic.syncthingandroid.http.retrofit.data.local.LocalConfigDataSour
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
@@ -37,23 +39,33 @@ constructor(
     private val localConfig: LocalConfigDataSource,
     @ApplicationScope private val appScope: CoroutineScope,
 ) {
+    private val prettyJson = Json { prettyPrint = true }
+
     private val _options = MutableStateFlow<OptionsConfigDto?>(null)
     val options: StateFlow<OptionsConfigDto?> = _options.asStateFlow()
 
     private val _urVersionMax = MutableStateFlow<Int?>(null)
     val urVersionMax: StateFlow<Int?> = _urVersionMax.asStateFlow()
 
+    private val _syncedConnectionState = MutableStateFlow<SyncthingConnectionState?>(null)
+    val syncedConnectionState: StateFlow<SyncthingConnectionState?> =
+        _syncedConnectionState.asStateFlow()
+
     private val writeMutex = Mutex()
     private val writeVersion = AtomicLong(0L)
+    private val cacheGeneration = AtomicLong(0L)
     private val inFlightWrites = AtomicInteger(0)
 
     init {
         appScope.launch {
-            clientHolder.connectionState
-                .filter { it !is SyncthingConnectionState.Transitioning }
-                .collectLatest {
-                    reloadOptions()
+            clientHolder.connectionState.collectLatest { state ->
+                cacheGeneration.incrementAndGet()
+                if (state is SyncthingConnectionState.Transitioning) {
+                    _syncedConnectionState.value = null
+                    return@collectLatest
                 }
+                reloadOptions()
+            }
         }
         appScope.launch {
             localConfig.configReplaced.collectLatest {
@@ -68,64 +80,128 @@ constructor(
     private suspend fun invalidateCache() {
         writeMutex.withLock {
             writeVersion.incrementAndGet()
+            cacheGeneration.incrementAndGet()
             _options.value = null
             _urVersionMax.value = null
+            _syncedConnectionState.value = null
         }
     }
 
     suspend fun reloadOptions(): Result<OptionsConfigDto> {
+        val stateAtStart = clientHolder.connectionState.value
         val versionBefore = writeVersion.get()
+        val genBefore = cacheGeneration.get()
         val online =
-            when (val state = clientHolder.connectionState.value) {
-                is SyncthingConnectionState.Online -> state
+            when (stateAtStart) {
+                is SyncthingConnectionState.Online -> stateAtStart
                 is SyncthingConnectionState.Offline -> null
                 is SyncthingConnectionState.Transitioning ->
-                    return Result.failure(SyncthingTransitioningException(state))
+                    return Result.failure(SyncthingTransitioningException(stateAtStart))
             }
-        if (online != null && _urVersionMax.value == null) {
-            appScope.launch {
-                try {
-                    val maxVer = online.systemApi.getStatus().urVersionMax
-                    if (maxVer > 0) {
-                        _urVersionMax.value = maxVer
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    // Fallback to options.urSeen / DEFAULT_UR_VERSION_MAX
-                }
-            }
-        }
 
+        var usedFallback = false
         val result =
             if (online == null) {
                 localConfig.getOptions()
             } else {
-                runRestWithFallback(
-                    restCall = { Result.success(online.configApi.getOptions()) },
-                    shouldFallbackOnHttp = { it.code() in 500..599 },
-                    canFallback = {
-                        val current = clientHolder.connectionState.value
-                        if (current is SyncthingConnectionState.Transitioning) {
-                            SyncthingTransitioningException(current)
+                val shouldFetchUrVersionMax = _urVersionMax.value == null
+                coroutineScope {
+                    val urVersionDeferred =
+                        if (shouldFetchUrVersionMax) {
+                            async {
+                                try {
+                                    val maxVer =
+                                        online.systemApi.getStatus().urVersionMax.takeIf { it > 0 }
+                                    if (maxVer != null) {
+                                        writeMutex.withLock {
+                                            if (
+                                                clientHolder.connectionState.value === online &&
+                                                    cacheGeneration.get() == genBefore
+                                            ) {
+                                                _urVersionMax.value = maxVer
+                                            }
+                                        }
+                                    }
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    // Fallback to options.urSeen / DEFAULT_UR_VERSION_MAX
+                                }
+                            }
                         } else {
                             null
                         }
-                    },
-                    fallback = { localConfig.getOptions() },
-                )
+                    val optionsResult =
+                        runRestWithFallback(
+                            restCall = { Result.success(online.configApi.getOptions()) },
+                            shouldFallbackOnHttp = { it.code() in 500..599 },
+                            canFallback = {
+                                val current = clientHolder.connectionState.value
+                                when {
+                                    current is SyncthingConnectionState.Transitioning ->
+                                        SyncthingTransitioningException(current)
+                                    current !== stateAtStart ->
+                                        IllegalStateException("Connection state changed")
+                                    else -> null
+                                }
+                            },
+                            fallback = {
+                                usedFallback = true
+                                localConfig.getOptions()
+                            },
+                        )
+                    if (optionsResult.isSuccess) {
+                        urVersionDeferred?.await()
+                    } else {
+                        urVersionDeferred?.cancel()
+                    }
+                    optionsResult
+                }
             }
         result.onSuccess { loaded ->
-            // Skip writing stale GET result if a patchOptions() or cache invalidation ran concurrently.
-            if (inFlightWrites.get() == 0 && writeVersion.get() == versionBefore) {
+            // Skip writing stale GET result if state, generation, or writes changed concurrently.
+            if (
+                clientHolder.connectionState.value === stateAtStart &&
+                    cacheGeneration.get() == genBefore &&
+                    inFlightWrites.get() == 0 &&
+                    writeVersion.get() == versionBefore
+            ) {
                 writeMutex.withLock {
-                    if (inFlightWrites.get() == 0 && writeVersion.get() == versionBefore) {
+                    if (
+                        clientHolder.connectionState.value === stateAtStart &&
+                            cacheGeneration.get() == genBefore &&
+                            inFlightWrites.get() == 0 &&
+                            writeVersion.get() == versionBefore
+                    ) {
                         _options.value = loaded
+                        if (!usedFallback) {
+                            _syncedConnectionState.value = stateAtStart
+                        }
                     }
                 }
             }
         }
         return result
+    }
+
+    suspend fun getUsageReport(): Result<String> {
+        val state = clientHolder.connectionState.value
+        val online =
+            when (state) {
+                is SyncthingConnectionState.Online -> state
+                is SyncthingConnectionState.Offline ->
+                    return Result.failure(IllegalStateException("Syncthing is offline"))
+                is SyncthingConnectionState.Transitioning ->
+                    return Result.failure(SyncthingTransitioningException(state))
+            }
+        return try {
+            val report = online.systemApi.getUsageReport()
+            Result.success(prettyJson.encodeToString(JsonElement.serializer(), report))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
     }
 
     suspend fun patchOptions(patch: PatchOptionsConfigDto): Result<Unit> {

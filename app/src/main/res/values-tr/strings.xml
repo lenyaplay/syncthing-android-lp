@@ -17,6 +17,7 @@
     <string name="send_device_id_to">Cihaz kimliğini şuna gönder</string>
     <string name="usage_reporting_dialog_title">İsimsiz Kullanım Bildirmeye İzin Verilsin Mi?</string>
     <string name="usage_reporting_dialog_description">Şifreli kullanım raporu günlük olarak yollanır. Yaygın platformları, klasör boyutlarını ve uygulama sürümlerini izlemek için kullanılır. Eğer bildirilen veri kümesi değişirse, bu ileti öğesi aracılığıyla tekrar sorulacaktır. \n \nToplanan istatistikler https://data.syncthing.net adresinde herkese açıktır.</string>
+    <string name="usage_reporting_save_failed">Kullanım raporu ayarı kaydedilemedi. Bir sonraki açılışta tekrar sorulacak.</string>
     <string name="yes">Evet</string>
     <string name="no">Hayır</string>
     <string name="open_website">Web sitesini aç</string>

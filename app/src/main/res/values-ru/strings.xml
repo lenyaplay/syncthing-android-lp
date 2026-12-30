@@ -71,6 +71,7 @@
     <string name="send_device_id_to">Отправить ID устройства</string>
     <string name="usage_reporting_dialog_title">Разрешить отправлять анонимную статистику?</string>
     <string name="usage_reporting_dialog_description">Зашифрованный отчет об использовании отправляется ежедневно. Используется для отслеживания используемых платформ, размеров папок и версий программы. Если набор собираемых данных изменится, этот диалог появится вновь. \n \nОбобщенная статистика доступна всем на https://data.syncthing.net.</string>
+    <string name="usage_reporting_save_failed">Не удалось сохранить настройку отправки статистики использования. Запрос появится снова при следующем запуске.</string>
     <string name="yes">Да</string>
     <string name="no">Нет</string>
     <string name="open_website">Открыть сайт</string>

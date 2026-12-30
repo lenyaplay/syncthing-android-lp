@@ -74,6 +74,7 @@
     <string name="send_device_id_to">Eszközazonosító megosztása</string>
     <string name="usage_reporting_dialog_title">Engedélyezed a névtelen használati statisztikák küldését?</string>
     <string name="usage_reporting_dialog_description">A titkosított használati statisztikákat naponta küldjük el. Ennek segítségével követjük a platformokat, mappaméreteket és az alkalmazás verzióját. Ha a megosztott adat tartalma megváltozik, újra engedélyt fogunk kérni a megosztás előtt. Az összesített statisztika nyilvánosan elérhető a https://data.syncthing.net linken.</string>
+    <string name="usage_reporting_save_failed">Nem sikerült menteni a használati jelentés beállítását. A következő indításkor újra megkérdezzük.</string>
     <string name="yes">Igen</string>
     <string name="no">Nem</string>
     <string name="open_website">Weblap megnyitása</string>

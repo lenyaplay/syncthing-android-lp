@@ -115,6 +115,7 @@
     <string name="usage_reporting_dialog_description">The encrypted usage report is sent daily. It is used to track common platforms, folder sizes and app versions. If the reported data set is changed you will be prompted with this dialog again.
 \n
 \nThe aggregated statistics are publicly available at https://data.syncthing.net.</string>
+    <string name="usage_reporting_save_failed">Failed to save usage reporting setting. You will be asked again on next start.</string>
 
     <string name="yes">Yes</string>
 

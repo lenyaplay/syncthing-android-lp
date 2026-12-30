@@ -40,6 +40,7 @@
     <string name="send_device_id_to">Apparaat-ID versturen naar</string>
     <string name="usage_reporting_dialog_title">Anonieme gebruiksrapportage toestaan?</string>
     <string name="usage_reporting_dialog_description">Het versleutelde gebruiksrapport wordt dagelijks verzonden. Het wordt gebruikt om veelgebruikte platformen, mapgroottes en applicatieversies te volgen. Indien de gerapporteerde gegevensset wordt veranderd zul je deze dialoog opnieuw te zien krijgen. \n\nDe geaggregeerde statistieken zijn publiek beschikbaar op https://data.syncthing.net.</string>
+    <string name="usage_reporting_save_failed">Opslaan van instelling voor gebruiksrapportage mislukt. Bij de volgende start wordt dit opnieuw gevraagd.</string>
     <string name="yes">Ja</string>
     <string name="no">Nee</string>
     <string name="open_website">Website openen</string>

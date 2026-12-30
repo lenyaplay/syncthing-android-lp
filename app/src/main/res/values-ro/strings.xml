@@ -74,6 +74,7 @@
     <string name="send_device_id_to">Trimite ID-ul dispozitivul prin</string>
     <string name="usage_reporting_dialog_title">Permiți trimiterea unui raport de utilizare anonim?</string>
     <string name="usage_reporting_dialog_description">Raportul de utilizare este trimis zilnic în mod criptat. Este folosit pentru a urmări platformele comune, mărimile directoarelor și versiunile aplicației. Dacă datele raportate se schimbă vei fi întrebat din nou. \n \nStatisticile cumulate sunt disponibile public la https://data.syncthing.net.</string>
+    <string name="usage_reporting_save_failed">Nu s-a putut salva setarea de raportare a utilizării. Vei fi întrebat din nou la următoarea pornire.</string>
     <string name="yes">Da</string>
     <string name="no">Nu</string>
     <string name="open_website">Deschide pagina web</string>

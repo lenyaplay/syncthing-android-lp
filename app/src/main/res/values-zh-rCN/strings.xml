@@ -74,6 +74,7 @@
     <string name="send_device_id_to">将设备 ID 发送至</string>
     <string name="usage_reporting_dialog_title">允许发送匿名使用报告吗？</string>
     <string name="usage_reporting_dialog_description">加密的使用情况报告每天发送一次。它用于跟踪常见平台、文件夹大小和应用版本。如果报告的数据集发生更改，系统将再次弹出此对话框提示您。 \n \n综合统计数据可在以下网址公开获取 https://data.syncthing.net 。</string>
+    <string name="usage_reporting_save_failed">无法保存使用情况报告设置。下次启动时将再次询问。</string>
     <string name="yes">是</string>
     <string name="no">否</string>
     <string name="open_website">打开网站</string>

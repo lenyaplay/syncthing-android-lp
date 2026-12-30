@@ -48,6 +48,7 @@
     <string name="send_device_id_to">Send Enheds-ID til</string>
     <string name="usage_reporting_dialog_title">Tillad Anonym Forbrugsrapportering</string>
     <string name="usage_reporting_dialog_description">Den krypterede forbrugsrapport bliver send dagligt. Det bliver brugt til at undersøge mest burgte platforme, mappestørrelser og app versioner. Hvis det rapporterede dataset bliver ændret, vil du blive informeret med denne dialog igen. \n \nDe aggregerede statistikker er offentligt tilgængelige her https://data.syncthing.net.</string>
+    <string name="usage_reporting_save_failed">Kunne ikke gemme indstillingen for brugsrapportering. Du vil blive spurgt igen ved næste start.</string>
     <string name="yes">Ja</string>
     <string name="no">Nej</string>
     <string name="open_website">Åben Hjemmeside</string>

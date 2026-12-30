@@ -367,4 +367,5 @@
     <string name="use_tor_summary">Parema privaatsuse nimel juhi kogu võrguliiklus läbi Tori võrgu. Eeldab Orboti kasutamist ja sellega lülitavad proksi seadistused välja.</string>
     <string name="toast_invalid_socks_proxy_address">Sisend ei vasta proksi süntaksile - socks5://[IP/HOSTNAME]:[PORT]</string>
     <string name="toast_invalid_http_proxy_address">Sisend ei vasta proksi süntaksile - http://[IP/HOSTNAME]:[PORT]</string>
+    <string name="usage_reporting_save_failed">Kasutusaruandluse sätte salvestamine ebaõnnestus. Järgmisel käivitamisel küsitakse uuesti.</string>
 </resources>

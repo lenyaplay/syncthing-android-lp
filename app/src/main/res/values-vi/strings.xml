@@ -74,6 +74,7 @@
     <string name="send_device_id_to">Gửi ID thiết bị đến</string>
     <string name="usage_reporting_dialog_title">Cho phép báo cáo sử dụng ẩn danh?</string>
     <string name="usage_reporting_dialog_description">Báo cáo s.dụng đã mã hoá sẽ được gửi đi hằng ngày. Nó được dùng để theo dõi các HĐH thông dụng, kích cỡ th.mục và ph.bản ứng dụng. Nếu bộ d.liệu báo cáo có th.đổi gì, bạn sẽ được nhắc lại bằng h.thoại này. \n \nThống kê t.hợp được đăng công khai tại https://data.syncthing.net.</string>
+    <string name="usage_reporting_save_failed">Không thể lưu cài đặt báo cáo sử dụng. Bạn sẽ được hỏi lại trong lần khởi động tiếp theo.</string>
     <string name="yes">Có</string>
     <string name="no">Không</string>
     <string name="open_website">Mở trang web</string>

@@ -53,6 +53,7 @@
     <string name="send_device_id_to">Envia ID del dispositiu a</string>
     <string name="usage_reporting_dialog_title">Permeteu els informes d\'ús anònims?</string>
     <string name="usage_reporting_dialog_description">L\'informe d\'ús s\'envia de manera xifrada cada dia. L\'utilitzem per fer un seguiment de les plataformes més comuns, la mida de les carpetes i les versions de l\'aplicació. Si mai canviem el contingut dels informes us tornarem a mostrar aquest missatge. \n \nLes estadístiques globals estan disponibles públicament a https://data.syncthing.net.</string>
+    <string name="usage_reporting_save_failed">No s\'ha pogut desar la configuració d\'informes d\'ús. Se us tornarà a preguntar en el proper inici.</string>
     <string name="yes">Sí</string>
     <string name="no">No</string>
     <string name="open_website">Obre la pàgina web</string>

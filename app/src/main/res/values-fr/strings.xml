@@ -39,6 +39,7 @@
     <string name="send_device_id_to">Envoyer ID appareil à</string>
     <string name="usage_reporting_dialog_title">Autoriser l\'envoi anonyme de rapports d\'utilisation ?</string>
     <string name="usage_reporting_dialog_description">Le rapport crypté des usages est envoyé tous les jours. Il est utilisé pour recueillir les types de plates-formes, la tailles des partages et les versions d\'applications. Si le type de données envoyées dans les rapports est modifié, vous verrez à nouveau cette boite de dialogue. \n \nL\'agrégation des statistiques est publique, et disponible sur https://data.syncthing.net.</string>
+    <string name="usage_reporting_save_failed">Impossible d\'enregistrer le paramètre de rapport d\'utilisation. La question vous sera reposée au prochain démarrage.</string>
     <string name="yes">Oui</string>
     <string name="no">Non</string>
     <string name="open_website">Ouvrir le site WEB</string>

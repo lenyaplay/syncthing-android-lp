@@ -1,3 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="usage_reporting_save_failed">İstifadə hesabatı ayarını yadda saxlamaq alınmadı. Növbəti başlatmada yenidən soruşulacaq.</string>
 </resources>

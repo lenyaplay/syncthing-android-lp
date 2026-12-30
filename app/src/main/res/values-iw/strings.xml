@@ -41,6 +41,7 @@
     <string name="send_device_id_to">שלח מזהה התקן אל</string>
     <string name="usage_reporting_dialog_title">לאפשר דיווח שימוש אנונימי?</string>
     <string name="usage_reporting_dialog_description">דוח השימוש המוצפן נשלח מדי יום. הוא משמש למעקב אחר פלטפורמות שכיחות, גדלי תיקיות וגרסאות יישום. אם מערך הנתונים המדווח ישתנה, תתבקש עם דו-שיח זה שוב. \n \nהסטטיסטיקות המצטברות זמינות לציבור בכתובת https://data.syncthing.net.</string>
+    <string name="usage_reporting_save_failed">שמירת הגדרת דיווח השימוש נכשלה. תישאל שוב בהפעלה הבאה.</string>
     <string name="yes">כן</string>
     <string name="no">לא</string>
     <string name="open_website">פתח אתר אינטרנט</string>

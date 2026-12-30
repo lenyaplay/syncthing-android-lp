@@ -19,6 +19,7 @@
     <string name="send_device_id_to">Αποστολή ID συσκευής στο</string>
     <string name="usage_reporting_dialog_title">Να επιτραπεί η ανώνυμη αναφορά δεδομένων χρήσης;</string>
     <string name="usage_reporting_dialog_description">Η κρυπτογραφημένη αναφορά χρήσης αποστέλλεται καθημερινά. Χρησιμοποιείται για την καταγραφή πλατφορμών, μεγεθών φακέλων και εκδόσεων της εφαρμογής. Αν υπάρξει κάποια μεταβολή στο σύνολο δεδομένων που συλλέγονται, θα ειδοποιηθείτε και πάλι με αυτό το παράθυρο. \n \nΤα ομαδοποιημένα στατιστικά στοιχεία είναι ελεύθερα προσβάσιμα στο https://data.syncthing.net.</string>
+    <string name="usage_reporting_save_failed">Αποτυχία αποθήκευσης της ρύθμισης αναφοράς χρήσης. Θα ερωτηθείτε ξανά στην επόμενη εκκίνηση.</string>
     <string name="yes">Ναι</string>
     <string name="no">Όχι</string>
     <string name="open_website">Άνοιγμα ιστοσελίδας</string>

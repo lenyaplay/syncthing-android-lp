@@ -18,6 +18,7 @@
     <string name="send_device_id_to">Enviar ID do dispositivo para</string>
     <string name="usage_reporting_dialog_title">Permitir relatórios anónimos de utilização?</string>
     <string name="usage_reporting_dialog_description">O relatório de utilização cifrado é enviado diariamente. É usado para rastrear plataformas comuns, tamanhos de pastas e versões da aplicação. Se o conjunto de dados do relatório for alterado, este diálogo será apresentado novamente. \n \nAs estatísticas agregadas estão disponíveis publicamente em</string>
+    <string name="usage_reporting_save_failed">Falha ao guardar a definição de relatório de utilização. Ser-lhe-á perguntado novamente no próximo arranque.</string>
     <string name="yes">Sim</string>
     <string name="no">Não</string>
     <string name="open_website">Abrir Website</string>

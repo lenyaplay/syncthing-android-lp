@@ -74,6 +74,7 @@
     <string name="send_device_id_to">Enviar el ID del dispositivo a</string>
     <string name="usage_reporting_dialog_title">¿Permitir informes anónimos de uso?</string>
     <string name="usage_reporting_dialog_description">El informe cifrado de uso se envía a diario. Se utiliza para hacer un seguimiento de las plataformas más comunes, del tamaño de las carpetas y de las versiones de la aplicación. Si se modifica el conjunto de datos que se envía, volverás a ver este mensaje.\n \nLas estadísticas agregadas están publicadas en https://data.syncthing.net.</string>
+    <string name="usage_reporting_save_failed">No se pudo guardar la configuración de informes de uso. Se te volverá a preguntar en el próximo inicio.</string>
     <string name="yes">Sí</string>
     <string name="no">No</string>
     <string name="open_website">Abrir sitio web</string>

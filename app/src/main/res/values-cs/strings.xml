@@ -20,6 +20,7 @@
     <string name="send_device_id_to">Poslat ID přístroje přes</string>
     <string name="usage_reporting_dialog_title">Povolit anonymní hlášení o používání?</string>
     <string name="usage_reporting_dialog_description">Zašifrované hlášení o používání je odesíláno denně. Je použito k zjišťování obvyklých platforem, velikosti adresářů a verzi aplikace. Pokud se změní množství odesílaných detailů, budete znovu upozorněni tímto dialogem. \n \nSouhrnné statistiky jsou veřejně dostupné na https://data.syncthing.net.</string>
+    <string name="usage_reporting_save_failed">Nepodařilo se uložit nastavení hlášení o používání. Při příštím spuštění budete dotázáni znovu.</string>
     <string name="yes">Ano</string>
     <string name="no">Ne</string>
     <string name="open_website">Otevřít webovou stránku</string>

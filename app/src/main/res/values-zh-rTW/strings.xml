@@ -47,6 +47,7 @@
     <string name="send_device_id_to">傳送裝置識別碼給</string>
     <string name="usage_reporting_dialog_title">允許匿名使用報告？</string>
     <string name="usage_reporting_dialog_description">每天會傳送被加密的使用報告。它被來用在追蹤常用的平台、資料夾大小及應用程式版本。如果回報的資料集被修改，你將會再收到這個提示。 \n \n匯集的統計資料會公開在 https://data.syncthing.net。</string>
+    <string name="usage_reporting_save_failed">無法儲存使用情況報告設定。下次啟動時將再次詢問。</string>
     <string name="yes">是</string>
     <string name="no">否</string>
     <string name="open_website">打開網站</string>

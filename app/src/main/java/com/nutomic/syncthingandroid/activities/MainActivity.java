@@ -37,6 +37,7 @@ import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentManager;
 import androidx.fragment.app.FragmentStatePagerAdapter;
+import androidx.lifecycle.ViewModelProvider;
 import androidx.viewpager.widget.ViewPager;
 
 import com.google.android.material.floatingactionbutton.FloatingActionButton;
@@ -48,6 +49,11 @@ import com.nutomic.syncthingandroid.fragments.DeviceListFragment;
 import com.nutomic.syncthingandroid.fragments.DrawerFragment;
 import com.nutomic.syncthingandroid.fragments.FolderListFragment;
 import com.nutomic.syncthingandroid.fragments.StatusFragment;
+import com.nutomic.syncthingandroid.http.retrofit.OptionsRepository;
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder;
+import com.nutomic.syncthingandroid.main.MainUiEffect;
+import com.nutomic.syncthingandroid.main.MainUiState;
+import com.nutomic.syncthingandroid.main.MainViewModel;
 import com.nutomic.syncthingandroid.model.Device;
 import com.nutomic.syncthingandroid.onboarding.OnboardingActivity;
 import com.nutomic.syncthingandroid.service.AppPrefs;
@@ -59,9 +65,8 @@ import com.nutomic.syncthingandroid.util.ConfigRouter;
 import com.nutomic.syncthingandroid.util.PermissionUtil;
 import com.nutomic.syncthingandroid.util.Util;
 
-import java.util.Date;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
+import java.util.Objects;
 
 import javax.inject.Inject;
 
@@ -87,14 +92,8 @@ public class MainActivity extends SyncthingActivity
     public static final String ACTION_EXIT =
         ".MainActivity.EXIT";
 
-    /**
-     * Time after first start when usage reporting dialog should be shown.
-     * See {@link #showUsageReportingDialog}
-     */
-    private static final long USAGE_REPORTING_DIALOG_DELAY = TimeUnit.DAYS.toMillis(3);
-    private static final Boolean DEBUG_FORCE_USAGE_REPORTING_DIALOG = false;
-
     private AlertDialog mUsageReportingDialog;
+    private String mRenderedUsageReportingReport;
     private Dialog mRestartDialog;
 
     private SyncthingService.State mSyncthingServiceState = SyncthingService.State.INIT;
@@ -112,6 +111,11 @@ public class MainActivity extends SyncthingActivity
 
     @Inject
     public SharedPreferences mPreferences;
+    @Inject
+    OptionsRepository mOptionsRepository;
+    @Inject
+    SyncthingClientHolder mClientHolder;
+    private MainViewModel mViewModel;
     private ConfigRouter mConfig;
     private final Handler mUIRefreshHandler = new Handler();
 
@@ -166,22 +170,6 @@ public class MainActivity extends SyncthingActivity
         }
 
         switch (currentState) {
-            case ACTIVE:
-                // Check if the usage reporting minimum delay passed by.
-                Boolean usageReportingDelayPassed =
-                    (new Date().getTime() > getFirstStartTime() + USAGE_REPORTING_DIALOG_DELAY);
-                RestApi restApi = getApi();
-                if ((
-                    DEBUG_FORCE_USAGE_REPORTING_DIALOG
-                ) || (
-                    usageReportingDelayPassed &&
-                        restApi != null &&
-                        restApi.isConfigLoaded() &&
-                        !restApi.isUsageReportingDecided()
-                )) {
-                    showUsageReportingDialog(restApi);
-                }
-                break;
             case ERROR:
                 finish();
                 break;
@@ -209,6 +197,12 @@ public class MainActivity extends SyncthingActivity
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         ((SyncthingApp) getApplication()).component().inject(this);
+        mViewModel = new ViewModelProvider(
+            this,
+            MainViewModel.factory(mOptionsRepository, mClientHolder, getFirstStartTime())
+        ).get(MainViewModel.class);
+        mViewModel.observeUiState(this, this::renderUsageReportingDialog);
+        mViewModel.observeEffects(this, this::handleViewModelEffect);
         mConfig = new ConfigRouter(MainActivity.this);
         ENABLE_VERBOSE_LOG = AppPrefs.getPrefVerboseLog(mPreferences);
         if (ENABLE_VERBOSE_LOG) {
@@ -370,7 +364,14 @@ public class MainActivity extends SyncthingActivity
     }
 
     @Override
+    public void onStop() {
+        dismissUsageReportingDialog();
+        super.onStop();
+    }
+
+    @Override
     public void onDestroy() {
+        dismissUsageReportingDialog();
         super.onDestroy();
         SyncthingService mSyncthingService = getService();
         if (mSyncthingService != null) {
@@ -395,7 +396,6 @@ public class MainActivity extends SyncthingActivity
     protected void onSaveInstanceState(@NonNull Bundle outState) {
         super.onSaveInstanceState(outState);
         Util.dismissDialogSafe(mRestartDialog, this);
-        Util.dismissDialogSafe(mUsageReportingDialog, this);
     }
 
     @Override
@@ -533,49 +533,82 @@ public class MainActivity extends SyncthingActivity
         return super.onKeyDown(keyCode, e);
     }
 
-    /**
-     * Displays dialog asking user to accept/deny usage reporting.
-     */
-    private void showUsageReportingDialog(RestApi restApi) {
-        Log.v(TAG, "showUsageReportingDialog triggered.");
+    private void handleViewModelEffect(MainUiEffect effect) {
+        if (effect instanceof MainUiEffect.ShowToast toast) {
+            Toast.makeText(this, toast.getResId(), toast.getLength()).show();
+        }
+    }
+
+    private void renderUsageReportingDialog(MainUiState state) {
+        String report = state.getUsageReportingDialogReport();
+        if (report == null) {
+            dismissUsageReportingDialog();
+            return;
+        }
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        if (
+            Objects.equals(report, mRenderedUsageReportingReport) &&
+                mUsageReportingDialog != null &&
+                mUsageReportingDialog.isShowing()
+        ) {
+            return;
+        }
+
+        dismissUsageReportingDialog();
         final DialogInterface.OnClickListener listener = (dialog, which) -> {
-            try {
-                switch (which) {
-                    case DialogInterface.BUTTON_POSITIVE:
-                        restApi.setUsageReporting(true);
-                        restApi.sendConfig();
-                        break;
-                    case DialogInterface.BUTTON_NEGATIVE:
-                        restApi.setUsageReporting(false);
-                        restApi.sendConfig();
-                        break;
-                    case DialogInterface.BUTTON_NEUTRAL:
-                        final Intent intent = new Intent(MainActivity.this, WebViewActivity.class);
-                        intent.putExtra(WebViewActivity.EXTRA_WEB_URL,
-                            getString(R.string.syncthing_usage_stats_url));
-                        startActivity(intent);
-                        break;
-                }
-            } catch (Exception e) {
-                Log.e(TAG, "showUsageReportingDialog:OnClickListener", e);
+            switch (which) {
+                case DialogInterface.BUTTON_POSITIVE:
+                    mViewModel.onUsageReportingDecision(true);
+                    break;
+                case DialogInterface.BUTTON_NEGATIVE:
+                    mViewModel.onUsageReportingDecision(false);
+                    break;
+                case DialogInterface.BUTTON_NEUTRAL:
+                    final Intent intent = new Intent(MainActivity.this, WebViewActivity.class);
+                    intent.putExtra(WebViewActivity.EXTRA_WEB_URL,
+                        getString(R.string.syncthing_usage_stats_url));
+                    startActivity(intent);
+                    // Clear only local dialog refs so returning from WebViewActivity re-shows it.
+                    if (mUsageReportingDialog != null) {
+                        mUsageReportingDialog.setOnCancelListener(null);
+                        mUsageReportingDialog = null;
+                    }
+                    mRenderedUsageReportingReport = null;
+                    break;
             }
         };
 
-        restApi.getUsageReport(report -> {
-            @SuppressLint("InflateParams")
-            View v = LayoutInflater.from(MainActivity.this)
-                .inflate(R.layout.dialog_usage_reporting, null);
-            TextView tv = v.findViewById(R.id.example);
-            tv.setText(report);
-            Util.dismissDialogSafe(mUsageReportingDialog, MainActivity.this);
-            mUsageReportingDialog = new AlertDialog.Builder(MainActivity.this)
-                .setTitle(R.string.usage_reporting_dialog_title)
-                .setView(v)
-                .setPositiveButton(R.string.yes, listener)
-                .setNegativeButton(R.string.no, listener)
-                .setNeutralButton(R.string.open_website, listener)
-                .show();
-        });
+        @SuppressLint("InflateParams")
+        View v = LayoutInflater.from(MainActivity.this)
+            .inflate(R.layout.dialog_usage_reporting, null);
+        TextView tv = v.findViewById(R.id.example);
+        tv.setText(report);
+        mRenderedUsageReportingReport = report;
+        mUsageReportingDialog = new AlertDialog.Builder(MainActivity.this)
+            .setTitle(R.string.usage_reporting_dialog_title)
+            .setView(v)
+            .setPositiveButton(R.string.yes, listener)
+            .setNegativeButton(R.string.no, listener)
+            .setNeutralButton(R.string.open_website, listener)
+            .setOnCancelListener(dialog -> mViewModel.onUsageReportingDialogDismissed())
+            .show();
+    }
+
+    private void dismissUsageReportingDialog() {
+        if (mUsageReportingDialog != null) {
+            mUsageReportingDialog.setOnCancelListener(null);
+            if (mUsageReportingDialog.isShowing() && !isDestroyed()) {
+                try {
+                    mUsageReportingDialog.dismiss();
+                } catch (IllegalArgumentException ignored) {
+                    // Window already detached.
+                }
+            }
+            mUsageReportingDialog = null;
+        }
+        mRenderedUsageReportingReport = null;
     }
 
     // The timer is periodically triggering while the user is looking at the UI.

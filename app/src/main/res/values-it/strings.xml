@@ -74,6 +74,7 @@
     <string name="send_device_id_to">Invia ID Dispositivo a</string>
     <string name="usage_reporting_dialog_title">Abilitare Statistiche Anonime di Utilizzo?</string>
     <string name="usage_reporting_dialog_description">Quotidianamente il software invia le statistiche di utilizzo in forma criptata. Questi dati riguardano i sistemi operativi utilizzati, le dimensioni delle cartelle e le versioni del software. Se i dati riportati sono cambiati, verrà mostrata di nuovo questa finestra di dialogo. \n \nDati statistici in forma aggregata sono disponibili pubblicamente su https://data.syncthing.net.</string>
+    <string name="usage_reporting_save_failed">Impossibile salvare l\'impostazione di segnalazione dell\'utilizzo. Ti verrà chiesto di nuovo al prossimo avvio.</string>
     <string name="yes">Sì</string>
     <string name="no">No</string>
     <string name="open_website">Apri sito</string>

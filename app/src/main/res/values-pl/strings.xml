@@ -51,6 +51,7 @@
     <string name="send_device_id_to">Wyślij identyfikator urządzenia do</string>
     <string name="usage_reporting_dialog_title">Czy chcesz zezwolić na anonimowe statystyki użycia?</string>
     <string name="usage_reporting_dialog_description">Codziennie wysyłany jest zaszyfrowany raport statystyk użycia. Zawarte w nim są informacje o platformie użytkownika, rozmiarach folderów i wersji aplikacji. Jeśli zestaw pobieranych danych zmieni się, to okno zostanie ponownie wyświetlone. \n \nZebrane statystyki są dostępne dla każdego na https://data.syncthing.net.</string>
+    <string name="usage_reporting_save_failed">Nie udało się zapisać ustawienia raportowania użycia. Zapytamy ponownie przy następnym uruchomieniu.</string>
     <string name="yes">Tak</string>
     <string name="no">Nie</string>
     <string name="open_website">Otwórz stronę internetową</string>

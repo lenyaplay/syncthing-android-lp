@@ -14,6 +14,7 @@
     <string name="send_device_id_to">Send einings-ID til</string>
     <string name="usage_reporting_dialog_title">Tillate anonym rapportering av bruk?</string>
     <string name="usage_reporting_dialog_description">Den krypterte rapporten blir send dagleg. Den brukast til å spore felles plattformer. mappestorleikar og app-versjonar. Om dataa som sendast blir endra, blir du spurt på ny. \n \nDei aggregerte statistikkane er offentlege på https://data.syncthing.net.</string>
+    <string name="usage_reporting_save_failed">Kunne ikkje lagre innstillinga for bruksrapportering. Du blir spurd på nytt ved neste oppstart.</string>
     <string name="yes">Ja</string>
     <string name="no">Nei</string>
     <string name="open_website">Opne nettstad</string>
