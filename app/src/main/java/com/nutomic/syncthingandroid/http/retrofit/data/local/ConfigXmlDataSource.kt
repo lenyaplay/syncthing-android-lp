@@ -21,8 +21,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import javax.inject.Inject
-import javax.inject.Singleton
 
 interface LocalConfigDataSource {
     suspend fun getOptions(): Result<OptionsConfigDto>
@@ -46,7 +44,15 @@ interface LocalConfigDataSource {
     suspend fun deleteFolder(folderId: String): Result<Unit>
 }
 
-@Singleton
+/**
+ * [LocalConfigDataSource] implementation backed by [ConfigXml] and serialized via a single internal
+ * [Mutex].
+ *
+ * Intentionally has no `@Inject` / `@Singleton` annotations: it is provided exclusively as
+ * [LocalConfigDataSource] by `NetworkModule.provideLocalConfigDataSource`. Adding `@Inject` would
+ * allow Dagger to instantiate a separate instance directly, splitting the [Mutex] and breaking
+ * synchronization across repositories.
+ */
 class ConfigXmlDataSource(
     private val openConfig: () -> ConfigXml,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
@@ -54,7 +60,6 @@ class ConfigXmlDataSource(
 
     private val mutex = Mutex()
 
-    @Inject
     constructor(
         context: Context,
     ) : this(
