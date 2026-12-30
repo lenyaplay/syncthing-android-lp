@@ -14,16 +14,19 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.text.TextUtils;
 import android.util.Log;
+import android.util.SparseArray;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.MenuItem;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.OnBackPressedCallback;
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.app.ActionBarDrawerToggle;
 import androidx.appcompat.app.AlertDialog;
@@ -36,7 +39,6 @@ import androidx.fragment.app.FragmentManager;
 import androidx.fragment.app.FragmentStatePagerAdapter;
 import androidx.viewpager.widget.ViewPager;
 
-import com.annimon.stream.function.Consumer;
 import com.google.android.material.floatingactionbutton.FloatingActionButton;
 import com.google.android.material.tabs.TabLayout;
 import com.nutomic.syncthingandroid.R;
@@ -69,7 +71,7 @@ import javax.inject.Inject;
  * {@link DrawerFragment} in the navigation drawer.
  */
 public class MainActivity extends SyncthingActivity
-        implements SyncthingService.OnServiceStateChangeListener {
+    implements SyncthingService.OnServiceStateChangeListener {
 
     private static final String TAG = "MainActivity";
 
@@ -78,12 +80,12 @@ public class MainActivity extends SyncthingActivity
     private static final int FOLDER_FRAGMENT_ID = 0;
     private static final int DEVICE_FRAGMENT_ID = 1;
     private static final int STATUS_FRAGMENT_ID = 2;
-    
+
     /**
      * Intent action to exit app.
      */
     public static final String ACTION_EXIT =
-            ".MainActivity.EXIT";
+        ".MainActivity.EXIT";
 
     /**
      * Time after first start when usage reporting dialog should be shown.
@@ -99,19 +101,17 @@ public class MainActivity extends SyncthingActivity
 
     private ViewPager mViewPager;
 
-    private FolderListFragment mFolderListFragment;
-    private DeviceListFragment mDeviceListFragment;
-    private StatusFragment     mStatusFragment;
-    private DrawerFragment     mDrawerFragment;
+    private final SparseArray<Fragment> mPagerFragments = new SparseArray<>();
+    private DrawerFragment mDrawerFragment;
 
     private ActionBarDrawerToggle mDrawerToggle;
-    private DrawerLayout          mDrawerLayout;
-    private FloatingActionButton  mExitFab;
+    private DrawerLayout mDrawerLayout;
+    private FloatingActionButton mExitFab;
 
     private Intent mLastIntent;
-    private Boolean oneTimeShot = true;
 
-    @Inject public SharedPreferences mPreferences;
+    @Inject
+    public SharedPreferences mPreferences;
     private ConfigRouter mConfig;
     private final Handler mUIRefreshHandler = new Handler();
 
@@ -146,34 +146,39 @@ public class MainActivity extends SyncthingActivity
     @Override
     public void onServiceStateChange(SyncthingService.State currentState) {
         mSyncthingServiceState = currentState;
-        if (oneTimeShot) {
-            updateViewPager();
-            oneTimeShot = false;
+        for (int i = 0; i < mPagerFragments.size(); i++) {
+            Fragment fragment = mPagerFragments.valueAt(i);
+            if (fragment instanceof SyncthingService.OnServiceStateChangeListener) {
+                ((SyncthingService.OnServiceStateChangeListener) fragment)
+                    .onServiceStateChange(currentState);
+            }
         }
-
         // Update status light indicating if syncthing is running.
         Button btnDisabled = (Button) findViewById(R.id.btnDisabled);
         Button btnStarting = (Button) findViewById(R.id.btnStarting);
         Button btnActive = (Button) findViewById(R.id.btnActive);
         if (btnDisabled != null && btnStarting != null && btnActive != null) {
-            btnActive.setVisibility(currentState == SyncthingService.State.ACTIVE ? View.VISIBLE : View.GONE);
-            btnStarting.setVisibility(currentState == SyncthingService.State.STARTING ? View.VISIBLE : View.GONE);
+            btnActive.setVisibility(currentState == SyncthingService.State.ACTIVE ? View.VISIBLE
+                : View.GONE);
+            btnStarting.setVisibility(currentState == SyncthingService.State.STARTING ?
+                View.VISIBLE : View.GONE);
             btnDisabled.setVisibility(currentState != SyncthingService.State.ACTIVE && currentState != SyncthingService.State.STARTING ? View.VISIBLE : View.GONE);
         }
 
         switch (currentState) {
             case ACTIVE:
                 // Check if the usage reporting minimum delay passed by.
-                Boolean usageReportingDelayPassed = (new Date().getTime() > getFirstStartTime() + USAGE_REPORTING_DIALOG_DELAY);
+                Boolean usageReportingDelayPassed =
+                    (new Date().getTime() > getFirstStartTime() + USAGE_REPORTING_DIALOG_DELAY);
                 RestApi restApi = getApi();
-                if (        (
-                                DEBUG_FORCE_USAGE_REPORTING_DIALOG
-                            ) || (
-                                usageReportingDelayPassed &&
-                                restApi != null &&
-                                restApi.isConfigLoaded() &&
-                                !restApi.isUsageReportingDecided()
-                            )) {
+                if ((
+                    DEBUG_FORCE_USAGE_REPORTING_DIALOG
+                ) || (
+                    usageReportingDelayPassed &&
+                        restApi != null &&
+                        restApi.isConfigLoaded() &&
+                        !restApi.isUsageReportingDecided()
+                )) {
                     showUsageReportingDialog(restApi);
                 }
                 break;
@@ -213,39 +218,22 @@ public class MainActivity extends SyncthingActivity
         setContentView(R.layout.activity_main);
         mDrawerLayout = findViewById(R.id.drawer_layout);
         mViewPager = findViewById(R.id.pager);
-        
+
         // Initialize the exit FloatingActionButton
         mExitFab = findViewById(R.id.fabExit);
         mExitFab.setOnClickListener(v -> doExit());
-        
+
         // Update FAB visibility based on service configuration
         updateExitFabVisibility();
 
         FragmentManager fm = getSupportFragmentManager();
-        if (savedInstanceState != null) {
-            mFolderListFragment = (FolderListFragment) fm.getFragment(
-                    savedInstanceState, FolderListFragment.class.getName());
-            mDeviceListFragment = (DeviceListFragment) fm.getFragment(
-                    savedInstanceState, DeviceListFragment.class.getName());
-            mStatusFragment = (StatusFragment) fm.getFragment(
-                    savedInstanceState, StatusFragment.class.getName());
-            mDrawerFragment = (DrawerFragment) fm.getFragment(
-                    savedInstanceState, DrawerFragment.class.getName());
-        }
-        if (mFolderListFragment == null) {
-            mFolderListFragment = new FolderListFragment();
-        }
-        if (mDeviceListFragment == null) {
-            mDeviceListFragment = new DeviceListFragment();
-        }
-        if (mStatusFragment == null) {
-            mStatusFragment = new StatusFragment();
-        }
+        mDrawerFragment = (DrawerFragment) fm.findFragmentById(R.id.drawer);
         if (mDrawerFragment == null) {
             mDrawerFragment = new DrawerFragment();
+            fm.beginTransaction().replace(R.id.drawer, mDrawerFragment).commitAllowingStateLoss();
         }
+        setupViewPager();
 
-        fm.beginTransaction().replace(R.id.drawer, mDrawerFragment).commitAllowingStateLoss();
         mDrawerToggle = new Toggle(this, mDrawerLayout, mDrawerFragment);
         mDrawerLayout.setDrawerLockMode(DrawerLayout.LOCK_MODE_UNLOCKED);
         mDrawerLayout.addDrawerListener(mDrawerToggle);
@@ -266,76 +254,72 @@ public class MainActivity extends SyncthingActivity
         // Register OnBackPressedCallback
         getOnBackPressedDispatcher().addCallback(this, mBackPressedCallback);
     }
-    
-    
+
+
     @Override
     protected void onNewIntent(Intent intent) {
         mLastIntent = intent;
         super.onNewIntent(intent);
-    };
+    }
 
-
-    /**
-     * Updates the ViewPager to show tabs depending on the service state.
-     */
-    private void updateViewPager() {
+    private void setupViewPager() {
         final int numPages = 3;
-        FragmentStatePagerAdapter mSectionsPagerAdapter =
-                new FragmentStatePagerAdapter(getSupportFragmentManager()) {
-
-            @Override
-            public Fragment getItem(int position) {
-                switch (position) {
-                    case FOLDER_FRAGMENT_ID:
-                        return mFolderListFragment;
-                    case DEVICE_FRAGMENT_ID:
-                        return mDeviceListFragment;
-                    case STATUS_FRAGMENT_ID:
-                        return mStatusFragment;
-                    default:
-                        return null;
+        FragmentStatePagerAdapter sectionsPagerAdapter =
+            new FragmentStatePagerAdapter(
+                getSupportFragmentManager(),
+                FragmentStatePagerAdapter.BEHAVIOR_SET_USER_VISIBLE_HINT
+            ) {
+                @NonNull
+                @Override
+                public Fragment getItem(int position) {
+                    return switch (position) {
+                        case FOLDER_FRAGMENT_ID -> new FolderListFragment();
+                        case DEVICE_FRAGMENT_ID -> new DeviceListFragment();
+                        case STATUS_FRAGMENT_ID -> new StatusFragment();
+                        default ->
+                            throw new IllegalArgumentException("Invalid tab position: " + position);
+                    };
                 }
-            }
 
-            @Override
-            public int getItemPosition(Object object) {
-                return this.POSITION_NONE;
-            }
-
-            @Override
-            public int getCount() {
-                return numPages;
-            }
-
-            @Override
-            public CharSequence getPageTitle(int position) {
-                switch (position) {
-                    case FOLDER_FRAGMENT_ID:
-                        return getResources().getString(R.string.folders_fragment_title);
-                    case DEVICE_FRAGMENT_ID:
-                        return getResources().getString(R.string.devices_fragment_title);
-                    case STATUS_FRAGMENT_ID:
-                        return getResources().getString(R.string.status_fragment_title);
-                    default:
-                        return String.valueOf(position);
+                @NonNull
+                @Override
+                public Object instantiateItem(@NonNull ViewGroup container, int position) {
+                    Fragment fragment = (Fragment) super.instantiateItem(container, position);
+                    mPagerFragments.put(position, fragment);
+                    if (fragment instanceof SyncthingService.OnServiceStateChangeListener) {
+                        ((SyncthingService.OnServiceStateChangeListener) fragment)
+                            .onServiceStateChange(mSyncthingServiceState);
+                    }
+                    return fragment;
                 }
-            }
-        };
-        try {
-            mViewPager.setAdapter(mSectionsPagerAdapter);
-        } catch (IllegalStateException e) {
-            /**
-             * IllegalStateException happens due to a bug in FragmentStatePagerAdapter.
-             * For more information see:
-             * - https://issuetracker.google.com/issues/36956111
-             */
-            Log.e(TAG, "updateViewPager: IllegalStateException in setAdapter.", e);
-            new AlertDialog.Builder(this)
-                    .setMessage(getString(R.string.exception_known_bug_notice, getString(R.string.issue_tracker_url), "108"))
-                    .setCancelable(false)
-                    .setPositiveButton(android.R.string.ok, (dialog, which) -> {})
-                    .show();
-        }
+
+                @Override
+                public void destroyItem(@NonNull ViewGroup container,
+                                        int position,
+                                        @NonNull Object object) {
+                    mPagerFragments.remove(position);
+                    super.destroyItem(container, position, object);
+                }
+
+                @Override
+                public int getCount() {
+                    return numPages;
+                }
+
+                @Override
+                public CharSequence getPageTitle(int position) {
+                    return switch (position) {
+                        case FOLDER_FRAGMENT_ID ->
+                            getResources().getString(R.string.folders_fragment_title);
+                        case DEVICE_FRAGMENT_ID ->
+                            getResources().getString(R.string.devices_fragment_title);
+                        case STATUS_FRAGMENT_ID ->
+                            getResources().getString(R.string.status_fragment_title);
+                        default -> String.valueOf(position);
+                    };
+                }
+            };
+        mViewPager.setAdapter(sectionsPagerAdapter);
         TabLayout tabLayout = findViewById(R.id.tabContainer);
         tabLayout.setupWithViewPager(mViewPager);
     }
@@ -381,7 +365,7 @@ public class MainActivity extends SyncthingActivity
                 finishAndRemoveTask();
             }
         }
-        
+
         super.onResume();
     }
 
@@ -392,9 +376,6 @@ public class MainActivity extends SyncthingActivity
         if (mSyncthingService != null) {
             mSyncthingService.unregisterOnServiceStateChangeListener(this);
             mSyncthingService.unregisterOnServiceStateChangeListener(mDrawerFragment);
-            mSyncthingService.unregisterOnServiceStateChangeListener(mFolderListFragment);
-            mSyncthingService.unregisterOnServiceStateChangeListener(mDeviceListFragment);
-            mSyncthingService.unregisterOnServiceStateChangeListener(mStatusFragment);
         }
     }
 
@@ -405,29 +386,14 @@ public class MainActivity extends SyncthingActivity
         SyncthingService syncthingService = syncthingServiceBinder.getService();
         syncthingService.registerOnServiceStateChangeListener(this);
         syncthingService.registerOnServiceStateChangeListener(mDrawerFragment);
-        syncthingService.registerOnServiceStateChangeListener(mFolderListFragment);
-        syncthingService.registerOnServiceStateChangeListener(mDeviceListFragment);
-        syncthingService.registerOnServiceStateChangeListener(mStatusFragment);
     }
 
     /**
      * Saves current tab index and fragment states.
      */
     @Override
-    protected void onSaveInstanceState(Bundle outState) {
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
         super.onSaveInstanceState(outState);
-
-        FragmentManager fm = getSupportFragmentManager();
-        fm.executePendingTransactions();
-        Consumer<Fragment> putFragment = fragment -> {
-            if (fragment != null && fragment.isAdded()) {
-                fm.putFragment(outState, fragment.getClass().getName(), fragment);
-            }
-        };
-        putFragment.accept(mFolderListFragment);
-        putFragment.accept(mDeviceListFragment);
-        putFragment.accept(mStatusFragment);
-
         Util.dismissDialogSafe(mRestartDialog, this);
         Util.dismissDialogSafe(mUsageReportingDialog, this);
     }
@@ -440,10 +406,10 @@ public class MainActivity extends SyncthingActivity
         if (toolbar != null) {
             toolbar.setNavigationIcon(R.drawable.btn_menu);
             toolbar.setNavigationOnClickListener(new View.OnClickListener() {
-                    @Override
-                    public void onClick(View view) {
-                        mDrawerLayout.openDrawer(GravityCompat.START);
-                    }
+                @Override
+                public void onClick(View view) {
+                    mDrawerLayout.openDrawer(GravityCompat.START);
+                }
             });
         }
 
@@ -472,13 +438,14 @@ public class MainActivity extends SyncthingActivity
         mUIRefreshHandler.removeCallbacks(mUIRefreshRunnable);
     }
 
-    public void showRestartDialog(){
+    public void showRestartDialog() {
         mRestartDialog = new AlertDialog.Builder(this)
-                .setMessage(R.string.dialog_confirm_restart)
-                .setPositiveButton(android.R.string.yes, (dialogInterface, i1) -> this.startService(new Intent(this, SyncthingService.class)
-                        .setAction(SyncthingService.ACTION_RESTART)))
-                .setNegativeButton(android.R.string.no, null)
-                .create();
+            .setMessage(R.string.dialog_confirm_restart)
+            .setPositiveButton(android.R.string.yes,
+                (dialogInterface, i1) -> this.startService(new Intent(this, SyncthingService.class)
+                    .setAction(SyncthingService.ACTION_RESTART)))
+            .setNegativeButton(android.R.string.no, null)
+            .create();
         mRestartDialog.show();
     }
 
@@ -500,10 +467,10 @@ public class MainActivity extends SyncthingActivity
         }
 
         DeviceIdDialogFragment.Companion.show(
-                getSupportFragmentManager(),
-                deviceName.trim(),
-                deviceId,
-                true
+            getSupportFragmentManager(),
+            deviceName.trim(),
+            deviceId,
+            true
         );
     }
 
@@ -519,7 +486,9 @@ public class MainActivity extends SyncthingActivity
 
         private final DrawerFragment drawerFragment;
 
-        public Toggle(AppCompatActivity activity, DrawerLayout drawerLayout, DrawerFragment drawerFragment) {
+        public Toggle(AppCompatActivity activity,
+                      DrawerLayout drawerLayout,
+                      DrawerFragment drawerFragment) {
             super(activity, drawerLayout, R.string.open_main_menu, R.string.close_main_menu);
             setDrawerIndicatorEnabled(false);
             this.drawerFragment = drawerFragment;
@@ -556,7 +525,8 @@ public class MainActivity extends SyncthingActivity
                 closeDrawer();
             }
             return true;
-        } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && mDrawerLayout.isDrawerOpen(GravityCompat.START)) {
+        } else if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT && mDrawerLayout.isDrawerOpen(
+            GravityCompat.START)) {
             closeDrawer();
             return true;
         }
@@ -581,7 +551,8 @@ public class MainActivity extends SyncthingActivity
                         break;
                     case DialogInterface.BUTTON_NEUTRAL:
                         final Intent intent = new Intent(MainActivity.this, WebViewActivity.class);
-                        intent.putExtra(WebViewActivity.EXTRA_WEB_URL, getString(R.string.syncthing_usage_stats_url));
+                        intent.putExtra(WebViewActivity.EXTRA_WEB_URL,
+                            getString(R.string.syncthing_usage_stats_url));
                         startActivity(intent);
                         break;
                 }
@@ -593,17 +564,17 @@ public class MainActivity extends SyncthingActivity
         restApi.getUsageReport(report -> {
             @SuppressLint("InflateParams")
             View v = LayoutInflater.from(MainActivity.this)
-                    .inflate(R.layout.dialog_usage_reporting, null);
+                .inflate(R.layout.dialog_usage_reporting, null);
             TextView tv = v.findViewById(R.id.example);
             tv.setText(report);
             Util.dismissDialogSafe(mUsageReportingDialog, MainActivity.this);
             mUsageReportingDialog = new AlertDialog.Builder(MainActivity.this)
-                    .setTitle(R.string.usage_reporting_dialog_title)
-                    .setView(v)
-                    .setPositiveButton(R.string.yes, listener)
-                    .setNegativeButton(R.string.no, listener)
-                    .setNeutralButton(R.string.open_website, listener)
-                    .show();
+                .setTitle(R.string.usage_reporting_dialog_title)
+                .setView(v)
+                .setPositiveButton(R.string.yes, listener)
+                .setNegativeButton(R.string.no, listener)
+                .setNeutralButton(R.string.open_website, listener)
+                .show();
         });
     }
 
@@ -618,8 +589,8 @@ public class MainActivity extends SyncthingActivity
         ProgressBar pbTotalSyncComplete = (ProgressBar) findViewById(R.id.pbTotalSyncComplete);
         TextView tvTotalSyncComplete = (TextView) findViewById(R.id.tvTotalSyncComplete);
         if (topRelTotalSyncProgress == null ||
-                pbTotalSyncComplete == null ||
-                tvTotalSyncComplete == null) {
+            pbTotalSyncComplete == null ||
+            tvTotalSyncComplete == null) {
             return;
         }
 
@@ -631,7 +602,7 @@ public class MainActivity extends SyncthingActivity
 
         int totalSyncCompletePercent = restApi.getTotalSyncCompletion();
         Boolean showTotalSyncProgress = (
-                (mSyncthingServiceState == SyncthingService.State.ACTIVE) &&
+            (mSyncthingServiceState == SyncthingService.State.ACTIVE) &&
                 (totalSyncCompletePercent != -1)
         );
         if (!showTotalSyncProgress) {
@@ -647,10 +618,13 @@ public class MainActivity extends SyncthingActivity
      * Updates the visibility of the exit FAB based on service configuration.
      * FAB is hidden when app is configured to run as a service to avoid confirmation dialogs.
      */
-     private void updateExitFabVisibility() {
+    private void updateExitFabVisibility() {
         if (mExitFab != null && mPreferences != null) {
-            boolean runAsService = mPreferences.getBoolean(Constants.PREF_START_SERVICE_ON_BOOT, false);
-            boolean showQuickExitButton = mPreferences.getBoolean(Constants.PREF_SHOW_QUICK_EXIT_BUTTON, true);
+            boolean runAsService = mPreferences.getBoolean(Constants.PREF_START_SERVICE_ON_BOOT,
+                false);
+            boolean showQuickExitButton =
+                mPreferences.getBoolean(Constants.PREF_SHOW_QUICK_EXIT_BUTTON,
+                true);
             mExitFab.setVisibility(runAsService || !showQuickExitButton ? View.GONE : View.VISIBLE);
         }
     }
