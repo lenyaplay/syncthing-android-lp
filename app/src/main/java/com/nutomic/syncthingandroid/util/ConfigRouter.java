@@ -5,7 +5,6 @@ import android.util.Log;
 
 import com.nutomic.syncthingandroid.model.Device;
 import com.nutomic.syncthingandroid.model.Folder;
-import com.nutomic.syncthingandroid.model.Options;
 import com.nutomic.syncthingandroid.service.RestApi;
 
 import java.util.ArrayList;
@@ -72,21 +71,6 @@ public class ConfigRouter {
         );       // This will send the config afterwards.
     }
 
-    public void updateFolder(RestApi restApi, final Folder folder) {
-        if (restApi == null || !restApi.isConfigLoaded()) {
-            // Syncthing is not running or REST API is not (yet) available.
-            synchronized (ConfigXml.FILE_LOCK) {
-                configXml.loadConfig();
-                configXml.updateFolder(folder);
-                configXml.saveChanges();
-            }
-            return;
-        }
-
-        // Syncthing is running and REST API is available.
-        restApi.updateFolder(folder);       // This will send the config afterwards.
-    }
-
     public List<Device> getDevices(RestApi restApi, Boolean includeLocal) {
         List<Device> devices;
 
@@ -100,36 +84,6 @@ public class ConfigRouter {
         }
 
         return devices;
-    }
-
-    public void updateDevice(RestApi restApi, final Device device) {
-        if (restApi == null || !restApi.isConfigLoaded()) {
-            // Syncthing is not running or REST API is not (yet) available.
-            synchronized (ConfigXml.FILE_LOCK) {
-                configXml.loadConfig();
-                configXml.updateDevice(device);
-                configXml.saveChanges();
-            }
-            return;
-        }
-
-        // Syncthing is running and REST API is available.
-        restApi.updateDevice(device);       // This will send the config afterwards.
-    }
-
-    public void removeDevice(RestApi restApi, final String deviceID) {
-        if (restApi == null || !restApi.isConfigLoaded()) {
-            // Syncthing is not running or REST API is not (yet) available.
-            synchronized (ConfigXml.FILE_LOCK) {
-                configXml.loadConfig();
-                configXml.removeDevice(deviceID);
-                configXml.saveChanges();
-            }
-            return;
-        }
-
-        // Syncthing is running and REST API is available.
-        restApi.removeDevice(deviceID);       // This will send the config afterwards.
     }
 
     public void ignoreDevice(RestApi restApi,
@@ -149,16 +103,6 @@ public class ConfigRouter {
             deviceName,
             deviceAddress
         );       // This will send the config afterwards.
-    }
-    public Options getOptions(RestApi restApi) {
-        if (restApi == null || !restApi.isConfigLoaded()) {
-            // Syncthing is not running or REST API is not (yet) available.
-            configXml.loadConfig();
-            return configXml.getOptions();
-        }
-
-        // Syncthing is running and REST API is available.
-        return restApi.getOptions();
     }
 
 }

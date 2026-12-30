@@ -704,27 +704,6 @@ public class RestApi {
         return null;
     }
 
-    public void updateFolder(Folder newFolder) {
-        synchronized (mConfigLock) {
-            removeFolderInternal(newFolder.id);
-            mConfig.folders.add(newFolder);
-            sendConfig();
-        }
-    }
-
-    private void removeFolderInternal(String id) {
-        synchronized (mConfigLock) {
-            Iterator<Folder> it = mConfig.folders.iterator();
-            while (it.hasNext()) {
-                Folder f = it.next();
-                if (f.id.equals(id)) {
-                    it.remove();
-                    break;
-                }
-            }
-        }
-    }
-
     /**
      * Returns a list of all existing devices.
      *
@@ -763,38 +742,6 @@ public class RestApi {
         throw new RuntimeException(
             "RestApi.getLocalDevice: Failed to get the local device crucial to continuing " +
                 "execution.");
-    }
-
-    /**
-     * Adds or updates a device identified by its device ID.
-     */
-    public void updateDevice(Device newDevice) {
-        synchronized (mConfigLock) {
-            removeDeviceInternal(newDevice.deviceID);
-            mConfig.devices.add(newDevice);
-            sendConfig();
-        }
-    }
-
-    public void removeDevice(String deviceId) {
-        synchronized (mConfigLock) {
-            removeDeviceInternal(deviceId);
-            // mRemoteCompletion will be updated after the ConfigSaved event.
-            sendConfig();
-        }
-    }
-
-    private void removeDeviceInternal(String deviceId) {
-        synchronized (mConfigLock) {
-            Iterator<Device> it = mConfig.devices.iterator();
-            while (it.hasNext()) {
-                Device d = it.next();
-                if (d.deviceID.equals(deviceId)) {
-                    it.remove();
-                    break;
-                }
-            }
-        }
     }
 
     public Options getOptions() {
