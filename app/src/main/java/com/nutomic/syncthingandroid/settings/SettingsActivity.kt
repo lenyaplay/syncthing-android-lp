@@ -56,7 +56,6 @@ class SettingsActivity : SyncthingActivity() {
             appVersion = appVersion,
         )
     }
-
     private val settingsSyncthingOptionsViewModel: SettingsSyncthingOptionsViewModel by viewModels {
         SettingsSyncthingOptionsViewModel.factory(
             optionsRepository = optionsRepository,
@@ -64,7 +63,12 @@ class SettingsActivity : SyncthingActivity() {
             deviceRepository = deviceRepository,
         )
     }
-
+    private val userInterfaceViewModel: SettingsUserInterfaceViewModel by viewModels {
+        SettingsUserInterfaceViewModel.factory(
+            sharedPreferences = sharedPreferences,
+            guiRepository = guiRepository,
+        )
+    }
     @Inject lateinit var syncthingClientHolder: SyncthingClientHolder
     @Inject lateinit var sharedPreferences: SharedPreferences
     @Inject lateinit var optionsRepository: OptionsRepository
@@ -129,6 +133,7 @@ class SettingsActivity : SyncthingActivity() {
                             settingsSyncthingOptionsViewModel = {
                                 settingsSyncthingOptionsViewModel
                             },
+                            userInterfaceViewModel = { userInterfaceViewModel },
                             backStack = backStack,
                         )
                     }

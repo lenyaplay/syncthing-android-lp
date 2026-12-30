@@ -73,18 +73,4 @@
         <item>@string/transfer_rate_unit_GiB_s</item>
         <item>@string/transfer_rate_unit_TiB_s</item>
     </string-array>
-
-    <!-- Preference screen -->
-    <string-array name="app_theme_names">
-        <item>@string/preference_app_theme_follow_system</item>
-        <item>@string/preference_app_theme_follow_light</item>
-        <item>@string/preference_app_theme_follow_dark</item>
-    </string-array>
-
-    <string-array name="app_theme_values">
-        <item>-1</item>
-        <item>1</item>
-        <item>2</item>
-    </string-array>
-
 </resources>

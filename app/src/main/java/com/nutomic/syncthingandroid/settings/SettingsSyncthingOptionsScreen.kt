@@ -36,7 +36,6 @@ import com.nutomic.syncthingandroid.settings.syncthingoptions.SettingsSyncthingO
 import com.nutomic.syncthingandroid.settings.syncthingoptions.SettingsSyncthingOptionsViewModel
 import com.nutomic.syncthingandroid.util.FileUtils
 import com.nutomic.syncthingandroid.util.LocalActivityScope
-import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -44,7 +43,7 @@ import me.zhanghai.compose.preference.Preference
 import me.zhanghai.compose.preference.PreferenceCategory
 import me.zhanghai.compose.preference.SwitchPreference
 import me.zhanghai.compose.preference.TextFieldPreference
-import me.zhanghai.compose.preference.rememberPreferenceState
+import java.io.File
 
 private const val TAG = "SettingsSyncthingOptionsScreen"
 

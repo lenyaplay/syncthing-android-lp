@@ -103,6 +103,7 @@ fun rememberSettingsNavBackStack(startDestination: SettingsRoute): NavBackStack<
 fun SettingsNavDisplay(
     aboutViewModel: () -> SettingsAboutViewModel,
     settingsSyncthingOptionsViewModel: () -> SettingsSyncthingOptionsViewModel,
+    userInterfaceViewModel: () -> SettingsUserInterfaceViewModel,
     backStack: NavBackStack<SettingsRoute>
 ) {
     val navigator = LocalSettingsNavigator.current
@@ -113,7 +114,7 @@ fun SettingsNavDisplay(
         entryProvider = entryProvider {
             settingsRootEntry()
             settingsRunConditionsEntry()
-            settingsUserInterfaceEntry()
+            settingsUserInterfaceEntry(userInterfaceViewModel)
             settingsBehaviorEntry()
             settingsSyncthingOptionsEntry(settingsSyncthingOptionsViewModel)
             settingsCustomCertificateEntry()
