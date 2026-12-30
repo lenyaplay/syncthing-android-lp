@@ -1,24 +1,25 @@
 package com.nutomic.syncthingandroid.http.retrofit
 
-import android.content.Context
-import android.content.Intent
 import android.content.SharedPreferences
+import android.util.Log
 import androidx.core.content.edit
 import com.nutomic.syncthingandroid.ApplicationScope
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.GuiConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchGuiConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.local.LocalConfigDataSource
 import com.nutomic.syncthingandroid.service.Constants
-import com.nutomic.syncthingandroid.service.SyncthingService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -26,9 +27,21 @@ import kotlinx.coroutines.withContext
 import org.mindrot.jbcrypt.BCrypt
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
 
+private const val TAG = "GuiRepository"
+
+/**
+ * Reads and updates Syncthing Web GUI settings (`gui` config).
+ *
+ * - Reads use REST when [SyncthingConnectionState.Online] and fall back to local `config.xml`
+ *   otherwise (or on I/O / HTTP 5xx).
+ * - Writes apply optimistically (with rollback on failure): via REST when `Online`, directly to
+ *   `config.xml` when `Offline`, and fail with [SyncthingTransitioningException] while
+ *   `Transitioning`. Changing `address` while `Online` restarts `SyncthingService`.
+ */
 @Singleton
 class GuiRepository(
     private val clientHolder: SyncthingClientHolder,
@@ -54,12 +67,12 @@ class GuiRepository(
     private val writeMutex = Mutex()
     private val writeVersion = AtomicLong(0L)
     private val inFlightWrites = AtomicInteger(0)
+    private val pendingThemeJob = AtomicReference<Job?>(null)
 
     @Inject
     constructor(
         clientHolder: SyncthingClientHolder,
         localConfig: LocalConfigDataSource,
-        context: Context,
         sharedPreferences: SharedPreferences,
         @ApplicationScope appScope: CoroutineScope,
     ) : this(
@@ -73,20 +86,18 @@ class GuiRepository(
                 putString(Constants.PREF_WEBUI_PASSWORD, password)
             }
         },
-        restartService = {
-            val intent = Intent(context, SyncthingService::class.java)
-            intent.action = SyncthingService.ACTION_RESTART
-            context.startService(intent)
-        },
+        restartService = { clientHolder.requestRestartIfOnline() },
         appScope = appScope,
         defaultDispatcher = Dispatchers.Default,
     )
 
     init {
         appScope.launch {
-            clientHolder.configApiFlow.collectLatest {
-                reloadGui()
-            }
+            clientHolder.connectionState
+                .filter { it !is SyncthingConnectionState.Transitioning }
+                .collectLatest {
+                    reloadGui()
+                }
         }
         appScope.launch {
             localConfig.configReplaced.collectLatest {
@@ -97,6 +108,7 @@ class GuiRepository(
     }
 
     private suspend fun invalidateCache() {
+        pendingThemeJob.getAndSet(null)?.cancel()
         writeMutex.withLock {
             writeVersion.incrementAndGet()
             _gui.value = null
@@ -106,7 +118,7 @@ class GuiRepository(
 
     suspend fun reloadGui(): Result<GuiConfigDto> {
         val versionBefore = writeVersion.get()
-        val configApi = clientHolder.configApiFlow.value
+        val configApi = clientHolder.onlineOrNull?.configApi
         val result =
             if (configApi == null) {
                 localConfig.getGui()
@@ -128,15 +140,25 @@ class GuiRepository(
         return result
     }
 
-    suspend fun patchGui(patch: PatchGuiConfigDto): Result<Unit> {
-        if (patch.isEmpty()) return Result.success(Unit)
-        return appScope
-            .async {
-                writeMutex.withLock {
-                    applyPatchLocked(patch)
+    fun setThemeWhenReady(theme: String) {
+        val job = appScope.launch {
+            while (true) {
+                clientHolder.connectionState.first {
+                    it !is SyncthingConnectionState.Transitioning
+                }
+                val result = patchGui(PatchGuiConfigDto(theme = theme))
+                if (result.exceptionOrNull() !is SyncthingTransitioningException) {
+                    result.onFailure { Log.w(TAG, "Failed to update Web GUI theme", it) }
+                    break
                 }
             }
-            .await()
+        }
+        pendingThemeJob.getAndSet(job)?.cancel()
+    }
+
+    suspend fun patchGui(patch: PatchGuiConfigDto): Result<Unit> {
+        if (patch.isEmpty()) return Result.success(Unit)
+        return appScope.async { writeMutex.withLock { applyPatchLocked(patch) } }.await()
     }
 
     suspend fun setPort(port: Int): Result<Unit> =
@@ -164,7 +186,9 @@ class GuiRepository(
                                 IllegalStateException("GUI config is not loaded"),
                             )
                     if (enabled == current.isRemoteAccess) return@withLock Result.success(Unit)
-                    applyPatchLocked(PatchGuiConfigDto(address = current.addressWithRemoteAccess(enabled)))
+                    applyPatchLocked(
+                        PatchGuiConfigDto(address = current.addressWithRemoteAccess(enabled)),
+                    )
                 }
             }
             .await()
@@ -197,6 +221,11 @@ class GuiRepository(
             .await()
 
     private suspend fun applyPatchLocked(patch: PatchGuiConfigDto): Result<Unit> {
+        val state = clientHolder.connectionState.value
+        if (state is SyncthingConnectionState.Transitioning) {
+            return Result.failure(SyncthingTransitioningException(state))
+        }
+
         inFlightWrites.incrementAndGet()
         writeVersion.incrementAndGet()
         val previous = _gui.value
@@ -205,26 +234,23 @@ class GuiRepository(
         }
 
         return try {
-            val configApi = clientHolder.configApiFlow.value
             val result =
-                if (configApi == null) {
-                    localConfig.patchGui(patch)
-                } else {
-                    try {
-                        configApi.patchGui(patch)
-                        Result.success(Unit)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        Result.failure(e)
-                    }
+                when (state) {
+                    is SyncthingConnectionState.Online ->
+                        try {
+                            state.configApi.patchGui(patch)
+                            Result.success(Unit)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Result.failure(e)
+                        }
+                    is SyncthingConnectionState.Offline -> localConfig.patchGui(patch)
                 }
-
-            val addressWasChanged =
-                configApi != null && patch.address != null && patch.address != previous?.address
+            val addressWasChanged = patch.address != null && patch.address != previous?.address
             if (result.isFailure) {
                 _gui.value = previous
-            } else if (addressWasChanged) {
+            } else if (state is SyncthingConnectionState.Online && addressWasChanged) {
                 restartService()
             }
             result

@@ -7,7 +7,6 @@ import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.os.Environment;
 import android.os.Handler;
-import android.os.Looper;
 import android.util.Log;
 
 import androidx.annotation.Nullable;
@@ -55,6 +54,9 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 
 import javax.inject.Inject;
 import javax.net.ssl.SSLContext;
@@ -72,96 +74,83 @@ public class SyncthingService extends Service {
     /**
      * Intent action to perform a Syncthing restart.
      */
-    public static final String ACTION_RESTART =
-        ".SyncthingService.RESTART";
+    public static final String ACTION_RESTART = ".SyncthingService.RESTART";
 
     /**
      * Intent action to perform a Syncthing stop.
      */
-    public static final String ACTION_STOP =
-        ".SyncthingService.STOP";
+    public static final String ACTION_STOP = ".SyncthingService.STOP";
 
     /**
      * Intent action to reset Syncthing's database.
      */
-    public static final String ACTION_RESET_DATABASE =
-        ".SyncthingService.RESET_DATABASE";
+    public static final String ACTION_RESET_DATABASE = ".SyncthingService.RESET_DATABASE";
 
     /**
      * Intent action to reset Syncthing's delta indexes.
      */
-    public static final String ACTION_RESET_DELTAS =
-        ".SyncthingService.RESET_DELTAS";
+    public static final String ACTION_RESET_DELTAS = ".SyncthingService.RESET_DELTAS";
 
-    public static final String ACTION_REFRESH_NETWORK_INFO =
-        ".SyncthingService.REFRESH_NETWORK_INFO";
+    public static final String ACTION_REFRESH_NETWORK_INFO = ".SyncthingService" +
+        ".REFRESH_NETWORK_INFO";
 
     /**
      * Intent action to permanently ignore a device connection request.
      */
-    public static final String ACTION_IGNORE_DEVICE =
-        ".SyncthingService.IGNORE_DEVICE";
+    public static final String ACTION_IGNORE_DEVICE = ".SyncthingService.IGNORE_DEVICE";
 
     /**
      * Intent action to permanently ignore a folder share request.
      */
-    public static final String ACTION_IGNORE_FOLDER =
-        ".SyncthingService.IGNORE_FOLDER";
+    public static final String ACTION_IGNORE_FOLDER = ".SyncthingService.IGNORE_FOLDER";
 
     /**
      * Intent action to override folder changes.
      */
-    public static final String ACTION_OVERRIDE_CHANGES =
-        ".SyncthingService.OVERRIDE_CHANGES";
+    public static final String ACTION_OVERRIDE_CHANGES = ".SyncthingService.OVERRIDE_CHANGES";
 
     /**
      * Intent action to revert local folder changes.
      */
-    public static final String ACTION_REVERT_LOCAL_CHANGES =
-        ".SyncthingService.REVERT_LOCAL_CHANGES";
+    public static final String ACTION_REVERT_LOCAL_CHANGES = ".SyncthingService" +
+        ".REVERT_LOCAL_CHANGES";
 
 
     /**
      * Extra used together with ACTION_IGNORE_DEVICE, ACTION_IGNORE_FOLDER.
      */
-    public static final String EXTRA_NOTIFICATION_ID =
-        ".SyncthingService.EXTRA_NOTIFICATION_ID";
+    public static final String EXTRA_NOTIFICATION_ID = ".SyncthingService.EXTRA_NOTIFICATION_ID";
 
     /**
      * Extra used together with ACTION_IGNORE_DEVICE
      */
-    public static final String EXTRA_DEVICE_ID =
-        ".SyncthingService.EXTRA_DEVICE_ID";
+    public static final String EXTRA_DEVICE_ID = ".SyncthingService.EXTRA_DEVICE_ID";
 
     /**
      * Extra used together with ACTION_IGNORE_DEVICE
      */
-    public static final String EXTRA_DEVICE_ADDRESS =
-        ".SyncthingService.EXTRA_DEVICE_ADDRESS";
+    public static final String EXTRA_DEVICE_ADDRESS = ".SyncthingService.EXTRA_DEVICE_ADDRESS";
 
     /**
      * Extra used together with ACTION_IGNORE_DEVICE
      */
-    public static final String EXTRA_DEVICE_NAME =
-        ".SyncthingService.EXTRA_DEVICE_NAME";
+    public static final String EXTRA_DEVICE_NAME = ".SyncthingService.EXTRA_DEVICE_NAME";
 
     /**
      * Extra used together with ACTION_IGNORE_FOLDER
      */
-    public static final String EXTRA_FOLDER_ID =
-        ".SyncthingService.EXTRA_FOLDER_ID";
+    public static final String EXTRA_FOLDER_ID = ".SyncthingService.EXTRA_FOLDER_ID";
 
     /**
      * Extra used together with ACTION_IGNORE_FOLDER
      */
-    public static final String EXTRA_FOLDER_LABEL =
-        ".SyncthingService.EXTRA_FOLDER_LABEL";
+    public static final String EXTRA_FOLDER_LABEL = ".SyncthingService.EXTRA_FOLDER_LABEL";
 
     /**
      * Extra used together with ACTION_STOP.
      */
-    public static final String EXTRA_STOP_AFTER_CRASHED_NATIVE =
-        ".SyncthingService.EXTRA_STOP_AFTER_CRASHED_NATIVE";
+    public static final String EXTRA_STOP_AFTER_CRASHED_NATIVE = ".SyncthingService" +
+        ".EXTRA_STOP_AFTER_CRASHED_NATIVE";
 
     public interface OnServiceStateChangeListener {
         void onServiceStateChange(State currentState);
@@ -199,6 +188,15 @@ public class SyncthingService extends Service {
 
     public interface OnHttpsCertReplaceResultListener {
         void onResult(HttpsCertReplaceResult result, @Nullable String errorDetail);
+    }
+
+    public interface OnConfigTransferListener {
+        void onResult(boolean success);
+    }
+
+    @FunctionalInterface
+    private interface MaintenanceTask {
+        boolean run();
     }
 
     /**
@@ -244,20 +242,15 @@ public class SyncthingService extends Service {
         new HashSet<>();
     private final SyncthingServiceBinder mBinder = new SyncthingServiceBinder(this);
 
-    private @Nullable
-    PollWebGuiAvailableTask mPollWebGuiAvailableTask = null;
+    private @Nullable PollWebGuiAvailableTask mPollWebGuiAvailableTask = null;
 
-    private @Nullable
-    RestApi mRestApi = null;
+    private @Nullable RestApi mRestApi = null;
 
-    private @Nullable
-    EventProcessor mEventProcessor = null;
+    private @Nullable EventProcessor mEventProcessor = null;
 
-    private @Nullable
-    RunConditionMonitor mRunConditionMonitor = null;
+    private @Nullable RunConditionMonitor mRunConditionMonitor = null;
 
-    private @Nullable
-    SyncthingRunnable mSyncthingRunnable = null;
+    private @Nullable SyncthingRunnable mSyncthingRunnable = null;
 
     @Inject
     NotificationHandler mNotificationHandler;
@@ -271,6 +264,14 @@ public class SyncthingService extends Service {
     MulticastLockController mMulticastLockController;
     @Inject
     LocalConfigDataSource mLocalConfigDataSource;
+
+    private final Runnable mDeferredRestart = this::handleRestartAction;
+    private final Runnable mDeferredResetDatabase = this::handleResetDatabaseAction;
+    private final Runnable mDeferredResetDeltas = this::handleResetDeltasAction;
+
+    private final ExecutorService mMaintenanceExecutor = Executors.newSingleThreadExecutor();
+    private boolean mMaintenanceInProgress = false;
+    private boolean mDestroyed = false;
     /**
      * Object that must be locked upon accessing mCurrentState
      */
@@ -307,6 +308,10 @@ public class SyncthingService extends Service {
         if (mNotificationHandler != null) {
             mNotificationHandler.setAppShutdownInProgress(false);
         }
+        mSyncthingClientHolder.setRestartHandler(() -> {
+            mHandler.removeCallbacks(mDeferredRestart);
+            mHandler.post(mDeferredRestart);
+        });
     }
 
     /**
@@ -320,6 +325,7 @@ public class SyncthingService extends Service {
             if (mNotificationHandler != null) {
                 mNotificationHandler.showStoragePermissionRevokedNotification();
             }
+            mSyncthingClientHolder.markOffline();
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -334,8 +340,7 @@ public class SyncthingService extends Service {
              */
             mRunConditionMonitor = new RunConditionMonitor(SyncthingService.this,
                 this::onShouldRunDecisionChanged,
-                this::applyCustomRunConditions
-            );
+                this::applyCustomRunConditions);
         }
         mNotificationHandler.updatePersistentNotification(this);
 
@@ -343,9 +348,8 @@ public class SyncthingService extends Service {
             return START_STICKY;
         }
 
-        if (ACTION_RESTART.equals(intent.getAction()) && mCurrentState == State.ACTIVE) {
-            shutdown(State.INIT);
-            launchStartupTask(SyncthingRunnable.Command.main);
+        if (ACTION_RESTART.equals(intent.getAction())) {
+            handleRestartAction();
         } else if (ACTION_STOP.equals(intent.getAction())) {
             if (intent.getBooleanExtra(EXTRA_STOP_AFTER_CRASHED_NATIVE, false)) {
                 /**
@@ -361,69 +365,30 @@ public class SyncthingService extends Service {
                 shutdown(State.DISABLED);
             } else {
                 // Graceful shutdown.
-                if (mCurrentState == State.STARTING ||
-                    mCurrentState == State.ACTIVE) {
+                if (mCurrentState == State.STARTING || mCurrentState == State.ACTIVE) {
                     shutdown(State.DISABLED);
                 }
             }
         } else if (ACTION_RESET_DATABASE.equals(intent.getAction())) {
-            /**
-             * 1. Stop syncthing native if it's running.
-             * 2. Reset the database, syncthing native will exit after performing the reset.
-             * 3. Relaunch syncthing native if it was previously running.
-             */
-            Log.i(TAG, "Invoking reset of database");
-            if (mCurrentState != State.DISABLED) {
-                // Shutdown synchronously.
-                shutdown(State.DISABLED);
-            }
-            new SyncthingRunnable(this, SyncthingRunnable.Command.resetdatabase).run();
-            if (mLastDeterminedShouldRun) {
-                launchStartupTask(SyncthingRunnable.Command.main);
-            }
+            handleResetDatabaseAction();
         } else if (ACTION_RESET_DELTAS.equals(intent.getAction())) {
-            /**
-             * 1. Stop syncthing native if it's running.
-             * 2. Reset delta index, syncthing native will NOT exit after performing the reset.
-             * 3. If syncthing was previously NOT running:
-             * 3.1  Schedule a shutdown of the native binary after it left State.STARTING (to
-             * State.ACTIVE).
-             *      This is the moment, when the reset delta index work was completed and Web UI
-             *      came up.
-             * 3.2  The shutdown gets deferred until State.ACTIVE was reached and then syncthing
-             * native will
-             *      be shutdown synchronously.
-             */
-            Log.i(TAG, "Invoking reset of delta indexes");
-            if (mCurrentState != State.DISABLED) {
-                // Shutdown synchronously.
-                shutdown(State.DISABLED);
-            }
-            launchStartupTask(SyncthingRunnable.Command.resetdeltas);
-            if (!mLastDeterminedShouldRun) {
-                // Shutdown if syncthing was not running before the UI action was raised.
-                shutdown(State.DISABLED);
-            }
+            handleResetDeltasAction();
         } else if (ACTION_REFRESH_NETWORK_INFO.equals(intent.getAction())) {
             if (mRunConditionMonitor != null) {
                 mRunConditionMonitor.updateShouldRunDecision();
             }
         } else if (ACTION_IGNORE_DEVICE.equals(intent.getAction())) {
-            mConfigRouter.ignoreDevice(
-                mRestApi,
+            mConfigRouter.ignoreDevice(mRestApi,
                 intent.getStringExtra(EXTRA_DEVICE_ID),
                 intent.getStringExtra(EXTRA_DEVICE_NAME),
-                intent.getStringExtra(EXTRA_DEVICE_ADDRESS)
-            );
+                intent.getStringExtra(EXTRA_DEVICE_ADDRESS));
             mNotificationHandler.cancelConsentNotification(intent.getIntExtra(EXTRA_NOTIFICATION_ID,
                 0));
         } else if (ACTION_IGNORE_FOLDER.equals(intent.getAction())) {
-            mConfigRouter.ignoreFolder(
-                mRestApi,
+            mConfigRouter.ignoreFolder(mRestApi,
                 intent.getStringExtra(EXTRA_DEVICE_ID),
                 intent.getStringExtra(EXTRA_FOLDER_ID),
-                intent.getStringExtra(EXTRA_FOLDER_LABEL)
-            );
+                intent.getStringExtra(EXTRA_FOLDER_LABEL));
             mNotificationHandler.cancelConsentNotification(intent.getIntExtra(EXTRA_NOTIFICATION_ID,
                 0));
         } else if (ACTION_OVERRIDE_CHANGES.equals(intent.getAction()) && mCurrentState == State.ACTIVE) {
@@ -436,15 +401,93 @@ public class SyncthingService extends Service {
         return START_STICKY;
     }
 
+    private void handleRestartAction() {
+        if (mMaintenanceInProgress) {
+            return;
+        }
+        if (mCurrentState == State.ACTIVE) {
+            shutdown(State.INIT);
+            launchStartupTask(SyncthingRunnable.Command.main);
+        } else if (mCurrentState == State.STARTING) {
+            Log.w(TAG, "Deferring ACTION_RESTART until State.STARTING is left");
+            mHandler.removeCallbacks(mDeferredRestart);
+            mHandler.postDelayed(mDeferredRestart, 1000);
+        } else {
+            mSyncthingClientHolder.markOffline();
+        }
+    }
+
+    /**
+     * 1. Stop syncthing native if it's running.
+     * 2. Reset the database, syncthing native will exit after performing the reset.
+     * 3. Relaunch syncthing native if it was previously running.
+     */
+    private void handleResetDatabaseAction() {
+        if (mCurrentState == State.STARTING) {
+            Log.w(TAG, "Deferring ACTION_RESET_DATABASE until State.STARTING is left");
+            mHandler.removeCallbacks(mDeferredResetDatabase);
+            mHandler.postDelayed(mDeferredResetDatabase, 1000);
+            return;
+        }
+        Log.i(TAG, "Invoking reset of database");
+        if (mCurrentState != State.DISABLED) {
+            // Shutdown synchronously.
+            shutdown(mLastDeterminedShouldRun ? State.INIT : State.DISABLED);
+        }
+        boolean willRestart = false;
+        mSyncthingClientHolder.markRestarting();
+        try {
+            new SyncthingRunnable(this, SyncthingRunnable.Command.resetdatabase).run();
+            if (mLastDeterminedShouldRun) {
+                willRestart = true;
+                launchStartupTask(SyncthingRunnable.Command.main);
+            }
+        } finally {
+            if (!willRestart) {
+                mSyncthingClientHolder.markOffline();
+            }
+        }
+    }
+
+    /**
+     * 1. Stop syncthing native if it's running.
+     * 2. Reset delta index, syncthing native will NOT exit after performing the reset.
+     * 3. If syncthing was previously NOT running:
+     * 3.1  Schedule a shutdown of the native binary after it left State.STARTING (to
+     * State.ACTIVE).
+     *      This is the moment, when the reset delta index work was completed and Web UI
+     *      came up.
+     * 3.2  The shutdown gets deferred until State.ACTIVE was reached and then syncthing
+     * native will
+     *      be shutdown synchronously.
+     */
+    private void handleResetDeltasAction() {
+        if (mMaintenanceInProgress) {
+            return;
+        }
+        if (mCurrentState == State.STARTING) {
+            Log.w(TAG, "Deferring ACTION_RESET_DELTAS until State.STARTING is left");
+            mHandler.removeCallbacks(mDeferredResetDeltas);
+            mHandler.postDelayed(mDeferredResetDeltas, 1000);
+            return;
+        }
+        Log.i(TAG, "Invoking reset of delta indexes");
+        if (mCurrentState != State.DISABLED) {
+            shutdown(State.INIT);
+        }
+        launchStartupTask(SyncthingRunnable.Command.resetdeltas);
+        if (!mLastDeterminedShouldRun) {
+            shutdown(State.DISABLED);
+        }
+    }
+
     /**
      * Event handler ot catch a fresh service startup right after the run condition evaluation
      * took place
      * and SyncthingNative may be starting in the background meanwhilst or non-present.
      */
     private void afterFreshServiceInstanceStart() {
-        LogV(
-            "afterFreshServiceInstanceStart: Service started from scratch, SyncthingNative is " +
-                "going to STATE_" + mCurrentState + " meanwhilst ...");
+        LogV("afterFreshServiceInstanceStart: Service started from scratch, SyncthingNative is " + "going to STATE_" + mCurrentState + " meanwhilst ...");
         if (mCurrentState == State.DISABLED) {
             // Read and parse the config from disk.
             ConfigXml configXml = new ConfigXml(this);
@@ -474,6 +517,9 @@ public class SyncthingService extends Service {
                 "shouldRun decision changed to " + newShouldRunDecision + " according to " +
                     "configured run conditions.");
             mLastDeterminedShouldRun = newShouldRunDecision;
+            if (mMaintenanceInProgress) {
+                return;
+            }
 
             // React to the shouldRun condition change.
             if (newShouldRunDecision) {
@@ -505,6 +551,9 @@ public class SyncthingService extends Service {
      * unpause devices and folders as defined in per-object sync preferences.
      */
     private void applyCustomRunConditions(RunConditionMonitor runConditionMonitor) {
+        if (mMaintenanceInProgress) {
+            return;
+        }
         synchronized (mStateLock) {
             if (mRestApi != null && mCurrentState == State.ACTIVE) {
                 // Forward event because syncthing is running.
@@ -536,14 +585,12 @@ public class SyncthingService extends Service {
             for (Folder folder : folders) {
                 // LogV("applyCustomRunConditions: Processing config of folder(" + folder.label +
                 // ")");
-                Boolean folderCustomSyncConditionsEnabled = mPreferences.getBoolean(
-                    Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id),
-                    false
-                );
+                Boolean folderCustomSyncConditionsEnabled =
+                    mPreferences.getBoolean(Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(
+                        Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id), false);
                 if (folderCustomSyncConditionsEnabled) {
                     Boolean syncConditionsMet = runConditionMonitor.checkObjectSyncConditions(
-                        Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id
-                    );
+                        Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id);
                     LogV("applyCustomRunConditions: f(" + folder.label + ")=" + (syncConditionsMet ? "1" : "0"));
                     if (folder.paused != !syncConditionsMet) {
                         configXml.setFolderPause(folder.id, !syncConditionsMet);
@@ -564,14 +611,12 @@ public class SyncthingService extends Service {
             for (Device device : devices) {
                 // LogV("applyCustomRunConditions: Processing config of device(" + device.name +
                 // ")");
-                Boolean deviceCustomSyncConditionsEnabled = mPreferences.getBoolean(
-                    Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(Constants.PREF_OBJECT_PREFIX_DEVICE + device.deviceID),
-                    false
-                );
+                Boolean deviceCustomSyncConditionsEnabled =
+                    mPreferences.getBoolean(Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(
+                        Constants.PREF_OBJECT_PREFIX_DEVICE + device.deviceID), false);
                 if (deviceCustomSyncConditionsEnabled) {
                     Boolean syncConditionsMet = runConditionMonitor.checkObjectSyncConditions(
-                        Constants.PREF_OBJECT_PREFIX_DEVICE + device.deviceID
-                    );
+                        Constants.PREF_OBJECT_PREFIX_DEVICE + device.deviceID);
                     LogV("applyCustomRunConditions: d(" + device.name + ")=" + (syncConditionsMet ? "1" : "0"));
                     if (device.paused != !syncConditionsMet) {
                         configXml.setDevicePause(device.deviceID, !syncConditionsMet);
@@ -598,12 +643,18 @@ public class SyncthingService extends Service {
      * Prepares to launch the syncthing binary.
      */
     private void launchStartupTask(SyncthingRunnable.Command srCommand) {
+        State wrongState = null;
         synchronized (mStateLock) {
             if (mCurrentState != State.DISABLED && mCurrentState != State.INIT) {
-                Log.e(TAG,
-                    "launchStartupTask: Wrong state " + mCurrentState + " detected. Cancelling.");
-                return;
+                wrongState = mCurrentState;
             }
+        }
+        if (wrongState != null) {
+            Log.e(TAG, "launchStartupTask: Wrong state " + wrongState + " detected. Cancelling.");
+            if (wrongState == State.ERROR) {
+                mSyncthingClientHolder.markOffline();
+            }
+            return;
         }
 
         mConfig = new ConfigXml(this);
@@ -615,6 +666,7 @@ public class SyncthingService extends Service {
             synchronized (mStateLock) {
                 onServiceStateChange(State.ERROR);
             }
+            mSyncthingClientHolder.markOffline();
             stopSelf();
             return;
         }
@@ -637,34 +689,54 @@ public class SyncthingService extends Service {
                     "unavailable. Second instance?");
             mNotificationHandler.showCrashedNotification(R.string.webui_tcp_port_unavailable,
                 Integer.toString(webGuiTcpPort));
+            synchronized (mStateLock) {
+                onServiceStateChange(State.ERROR);
+            }
+            mSyncthingClientHolder.markOffline();
             return;
-        }
-
-        onServiceStateChange(State.STARTING);
-
-        if (mRestApi == null) {
-            mRestApi = new RestApi(this, mConfig.getWebGuiUrl(), mConfig.getApiKey(),
-                this::onApiAvailable, () -> onServiceStateChange(mCurrentState));
-            Log.i(TAG, "Web GUI will be available at " + mConfig.getWebGuiUrl());
         }
 
         // Check mSyncthingRunnable lifecycle and create singleton.
         if (mSyncthingRunnable != null || mSyncthingRunnableThread != null) {
             Log.e(TAG, "onStartupTaskCompleteListener: Syncthing binary lifecycle violated");
+            synchronized (mStateLock) {
+                onServiceStateChange(State.ERROR);
+            }
+            mSyncthingClientHolder.markOffline();
             return;
         }
+
+        mSyncthingClientHolder.markStarting();
+        synchronized (mStateLock) {
+            onServiceStateChange(State.STARTING);
+        }
+
+        if (mRestApi == null) {
+            mRestApi = new RestApi(this,
+                mConfig.getWebGuiUrl(),
+                mConfig.getApiKey(),
+                this::onApiAvailable,
+                () -> onServiceStateChange(mCurrentState));
+            Log.i(TAG, "Web GUI will be available at " + mConfig.getWebGuiUrl());
+        }
+
         mSyncthingRunnable = new SyncthingRunnable(this, srCommand);
 
         // Start the syncthing binary in a separate thread.
         Thread.UncaughtExceptionHandler syncthingRunnableThreadExceptionHandler =
-            new Thread.UncaughtExceptionHandler() {
-                public void uncaughtException(Thread syncthingRunnableThread, Throwable ex) {
-                    Log.e(TAG,
-                        "mSyncthingRunnableThread: Uncaught exception " +
-                            "[ExecutableNotFoundException]");
-                    mNotificationHandler.showCrashedNotification(R.string.executable_not_found,
-                        Constants.FILENAME_SYNCTHING_BINARY);
-                }
+            (syncthingRunnableThread, ex) -> {
+                Log.e(TAG,
+                    "mSyncthingRunnableThread: Uncaught exception " +
+                        "[ExecutableNotFoundException]",
+                    ex);
+                mNotificationHandler.showCrashedNotification(R.string.executable_not_found,
+                    Constants.FILENAME_SYNCTHING_BINARY);
+                mHandler.post(() -> {
+                    synchronized (mStateLock) {
+                        mCurrentState = State.ERROR;
+                    }
+                    shutdown(State.DISABLED);
+                });
             };
         mSyncthingRunnableThread = new Thread(mSyncthingRunnable);
         mSyncthingRunnableThread.setUncaughtExceptionHandler(syncthingRunnableThreadExceptionHandler);
@@ -679,14 +751,17 @@ public class SyncthingService extends Service {
          * for {@link SyncthingService#onDestroy} for details.
          */
         if (mPollWebGuiAvailableTask == null) {
-            mPollWebGuiAvailableTask = new PollWebGuiAvailableTask(
-                this, mVolleyQueue, mConfig.getWebGuiUrl(), mConfig.getApiKey(), result -> {
-                Log.i(TAG, "Web GUI has come online at " + mConfig.getWebGuiUrl());
-                if (mRestApi != null) {
-                    configureClientHolder(this, mConfig.getWebGuiUrl(), mConfig.getApiKey());
-                    mRestApi.readConfigFromRestApi();
-                }
-            });
+            mPollWebGuiAvailableTask = new PollWebGuiAvailableTask(this,
+                mVolleyQueue,
+                mConfig.getWebGuiUrl(),
+                mConfig.getApiKey(),
+                result -> {
+                    Log.i(TAG, "Web GUI has come online at " + mConfig.getWebGuiUrl());
+                    if (mRestApi != null) {
+                        configureClientHolder(this, mConfig.getWebGuiUrl(), mConfig.getApiKey());
+                        mRestApi.readConfigFromRestApi();
+                    }
+                });
         }
     }
 
@@ -767,6 +842,12 @@ public class SyncthingService extends Service {
             // are in State.INIT requiring an immediate shutdown of this service class.
             Log.i(TAG, "Shutting down syncthing binary due to missing storage permission.");
         }
+        mDestroyed = true;
+        mMaintenanceExecutor.shutdown();
+        mSyncthingClientHolder.setRestartHandler(null);
+        mHandler.removeCallbacks(mDeferredRestart);
+        mHandler.removeCallbacks(mDeferredResetDatabase);
+        mHandler.removeCallbacks(mDeferredResetDeltas);
         shutdown(State.DISABLED);
         super.onDestroy();
     }
@@ -783,6 +864,12 @@ public class SyncthingService extends Service {
                 shutdown(newState);
             }, 1000);
             return;
+        }
+
+        if (newState == State.INIT) {
+            mSyncthingClientHolder.markRestarting();
+        } else if (mSyncthingRunnable != null || mRestApi != null || mPollWebGuiAvailableTask != null) {
+            mSyncthingClientHolder.markStopping();
         }
 
         synchronized (mStateLock) {
@@ -809,14 +896,12 @@ public class SyncthingService extends Service {
             }
             mRestApi = null;
         }
-        mSyncthingClientHolder.clear();
 
         if (mSyncthingRunnable != null) {
             Util.killProcess(Constants.FILENAME_SYNCTHING_BINARY);
             if (mSyncthingRunnableThread != null) {
-                LogV(
-                    "Waiting for mSyncthingRunnableThread to finish after killProcess(Syncthing) " +
-                        "...");
+                LogV("Waiting for mSyncthingRunnableThread to finish after killProcess(Syncthing)"
+                    + " " + "...");
                 try {
                     mSyncthingRunnableThread.join();
                 } catch (InterruptedException e) {
@@ -827,10 +912,13 @@ public class SyncthingService extends Service {
             }
             mSyncthingRunnable = null;
         }
+
+        if (newState == State.DISABLED || newState == State.ERROR) {
+            mSyncthingClientHolder.markOffline();
+        }
     }
 
-    public @Nullable
-    RestApi getApi() {
+    public @Nullable RestApi getApi() {
         return mRestApi;
     }
 
@@ -881,9 +969,7 @@ public class SyncthingService extends Service {
         }
         Log.i(TAG, "onServiceStateChange: from " + mCurrentState + " to " + newState);
         mCurrentState = newState;
-        mMulticastLockController.setSyncthingRunning(
-            newState == State.STARTING || newState == State.ACTIVE
-        );
+        mMulticastLockController.setSyncthingRunning(newState == State.STARTING || newState == State.ACTIVE);
         mHandler.post(() -> {
             mNotificationHandler.updatePersistentNotification(this);
             Iterator<OnServiceStateChangeListener> it = mOnServiceStateChangeListeners.iterator();
@@ -932,22 +1018,68 @@ public class SyncthingService extends Service {
         return new File(Environment.getExternalStorageDirectory(), relPathToZip);
     }
 
-    /**
-     * Exports the local config and keys to {@link Constants#EXPORT_PATH}.
-     * <p>
-     * Test with Android Virtual Device using emulator.
-     * cls & adb shell su 0 "ls -a -l -R /data/data/${applicationId}/files; echo === SDCARD ===;
-     * ls -a -l -R /storage/emulated/0/backups/syncthing"
-     *
-     */
-    public boolean exportConfig() {
-        Boolean failSuccess = true;
-        Log.d(TAG, "exportConfig BEGIN");
+    private void runWithSyncthingStopped(MaintenanceTask ioTask,
+                                         boolean reevaluateRunConditions,
+                                         OnConfigTransferListener listener) {
+        mHandler.post(() -> {
+            if (mDestroyed || mMaintenanceInProgress || mCurrentState == State.STARTING) {
+                Log.w(TAG, "runWithSyncthingStopped: Busy or starting, aborting");
+                listener.onResult(false);
+                return;
+            }
+            mMaintenanceInProgress = true;
+            if (mCurrentState != State.DISABLED) {
+                shutdown(mLastDeterminedShouldRun ? State.INIT : State.DISABLED);
+            }
+            if (mLastDeterminedShouldRun) {
+                mSyncthingClientHolder.markRestarting();
+            } else {
+                mSyncthingClientHolder.markStopping();
+            }
 
-        if (mCurrentState != State.DISABLED) {
-            // Shutdown synchronously.
-            shutdown(State.DISABLED);
-        }
+            try {
+                mMaintenanceExecutor.execute(() -> {
+                    boolean success = false;
+                    try {
+                        success = ioTask.run();
+                    } finally {
+                        final boolean result = success;
+                        mHandler.post(() -> {
+                            if (!mDestroyed && reevaluateRunConditions) {
+                                evaluateRunConditions();
+                            }
+                            mMaintenanceInProgress = false;
+                            if (!mDestroyed) {
+                                if (mLastDeterminedShouldRun) {
+                                    launchStartupTask(SyncthingRunnable.Command.main);
+                                } else {
+                                    if (mCurrentState == State.INIT) {
+                                        synchronized (mStateLock) {
+                                            onServiceStateChange(State.DISABLED);
+                                        }
+                                    }
+                                    mSyncthingClientHolder.markOffline();
+                                }
+                            }
+                            listener.onResult(result);
+                        });
+                    }
+                });
+            } catch (RejectedExecutionException e) {
+                mMaintenanceInProgress = false;
+                mSyncthingClientHolder.markOffline();
+                listener.onResult(false);
+            }
+        });
+    }
+
+    public void exportConfig(OnConfigTransferListener listener) {
+        runWithSyncthingStopped(this::exportConfigFiles, false, listener);
+    }
+
+    private boolean exportConfigFiles() {
+        boolean failSuccess = true;
+        Log.d(TAG, "exportConfig BEGIN");
 
         // Create export dir if non-existant.
         File targetZip = getBackupZipFile();
@@ -984,19 +1116,13 @@ public class SyncthingService extends Service {
         }
 
         // Make a list of files to backup.
-        List<File> includePaths = Arrays.asList(
-            Constants.getConfigFile(this),
-
+        List<File> includePaths = Arrays.asList(Constants.getConfigFile(this),
             Constants.getPrivateKeyFile(this),
             Constants.getPublicKeyFile(this),
-
             Constants.getHttpsCertFile(this),
             Constants.getHttpsKeyFile(this),
-
             Constants.getSharedPrefsFile(this),
-
-            Constants.getIndexDbFolder(this)
-        );
+            Constants.getIndexDbFolder(this));
 
         // If user set one, apply a password and encrypt the zip file.
         String zipEncryptionPassword = mPreferences.getString(Constants.PREF_BACKUP_PASSWORD, "");
@@ -1042,31 +1168,11 @@ public class SyncthingService extends Service {
             failSuccess = false;
         }
         Log.d(TAG, "exportConfig END");
-
-        // Start syncthing after export if run conditions apply.
-        if (mLastDeterminedShouldRun) {
-            Handler mainLooper = new Handler(Looper.getMainLooper());
-            Runnable launchStartupTaskRunnable = new Runnable() {
-                @Override
-                public void run() {
-                    launchStartupTask(SyncthingRunnable.Command.main);
-                }
-            };
-            mainLooper.post(launchStartupTaskRunnable);
-        }
         return failSuccess;
     }
 
-    /**
-     * Imports config and keys from {@link Constants#EXPORT_PATH}.
-     * <p>
-     * Test with Android Virtual Device using emulator.
-     * cls & adb shell su 0 "ls -a -l -R /data/data/${applicationId}/files; echo === SDCARD ===;
-     * ls -a -l -R /storage/emulated/0/backups/syncthing"
-     *
-     * @return True if the import was successful, false otherwise (eg if files aren't found).
-     */
-    public boolean importConfig() {
+    @Nullable
+    private ZipFile openAndValidateBackupZip() {
         ZipFile zipFile = null;
         Log.d(TAG, "importConfig PRECHECK");
 
@@ -1075,7 +1181,7 @@ public class SyncthingService extends Service {
         if (!zipFilePath.exists()) {
             Log.e(TAG,
                 "importConfig: ZIP file is missing. Please check if it is present at '" + zipFilePath.getAbsolutePath() + "' as specified in the settings screen.");
-            return false;
+            return null;
         }
 
         // Open ZIP file.
@@ -1089,23 +1195,20 @@ public class SyncthingService extends Service {
                 zipFile = new ZipFile(zipFilePath, zipEncryptionPassword.toCharArray());
                 if (!zipFile.isEncrypted()) {
                     Log.e(TAG,
-                        "importConfig: ZIP file is not encrypted, but password was specified in " +
-                            "settings screen. Try to specify an empty password temporarily.");
-                    return false;
+                        "importConfig: ZIP file is not encrypted, but password was specified in " + "settings screen. Try to specify an empty password temporarily.");
+                    return null;
                 }
             }
 
             // Check if ZIP archive contains required files.
-            List<String> checkFiles = Arrays.asList(
-                Constants.CONFIG_FILE,
+            List<String> checkFiles = Arrays.asList(Constants.CONFIG_FILE,
                 Constants.PRIVATE_KEY_FILE,
-                Constants.PUBLIC_KEY_FILE
-            );
+                Constants.PUBLIC_KEY_FILE);
             for (final String checkFile : checkFiles) {
                 if (zipFile.getFileHeader(checkFile) == null) {
                     Log.e(TAG,
                         "importConfig: Required file not found inside zip [" + checkFile + "]");
-                    return false;
+                    return null;
                 }
             }
 
@@ -1115,16 +1218,14 @@ public class SyncthingService extends Service {
             new File(cacheDir, Constants.PUBLIC_KEY_FILE).delete();
         } catch (ZipException e) {
             Log.e(TAG, "importConfig: Failed to open zip, " + e.getMessage());
-            return false;
+            return null;
         }
+        return zipFile;
+    }
 
-        // Shutdown SyncthingNative.
-        Boolean failSuccess = true;
+    private boolean extractImportedConfig(ZipFile zipFile) {
+        boolean failSuccess = true;
         Log.d(TAG, "importConfig BEGIN");
-        if (mCurrentState != State.DISABLED) {
-            // Shutdown synchronously.
-            shutdown(State.DISABLED);
-        }
 
         // Remove database folder if it exists.
         File databasePath = Constants.getIndexDbFolder(this);
@@ -1147,17 +1248,12 @@ public class SyncthingService extends Service {
         }
 
         // Check if necessary files are present after extraction.
-        List<File> checkPaths = Arrays.asList(
-            Constants.getConfigFile(this),
-
+        List<File> checkPaths = Arrays.asList(Constants.getConfigFile(this),
             Constants.getPrivateKeyFile(this),
             Constants.getPublicKeyFile(this),
-
             Constants.getHttpsCertFile(this),
             Constants.getHttpsKeyFile(this),
-
-            Constants.getSharedPrefsFile(this)
-        );
+            Constants.getSharedPrefsFile(this));
         for (final File checkPath : checkPaths) {
             if (!checkPath.exists()) {
                 Log.e(TAG,
@@ -1183,19 +1279,23 @@ public class SyncthingService extends Service {
         }
 
         mLocalConfigDataSource.notifyConfigReplaced();
-
-        // Start syncthing after import if run conditions apply.
-        if (mLastDeterminedShouldRun) {
-            Handler mainLooper = new Handler(Looper.getMainLooper());
-            Runnable launchStartupTaskRunnable = new Runnable() {
-                @Override
-                public void run() {
-                    launchStartupTask(SyncthingRunnable.Command.main);
-                }
-            };
-            mainLooper.post(launchStartupTaskRunnable);
-        }
         return failSuccess;
+    }
+
+    public void importConfig(OnConfigTransferListener listener) {
+        // Precheck zip-файла — это файловый I/O, делаем его в фоне до остановки бинаря.
+        try {
+            mMaintenanceExecutor.execute(() -> {
+                ZipFile zipFile = openAndValidateBackupZip();
+                if (zipFile == null) {
+                    mHandler.post(() -> listener.onResult(false));
+                    return;
+                }
+                runWithSyncthingStopped(() -> extractImportedConfig(zipFile), true, listener);
+            });
+        } catch (RejectedExecutionException e) {
+            mHandler.post(() -> listener.onResult(false));
+        }
     }
 
     /**
@@ -1216,7 +1316,8 @@ public class SyncthingService extends Service {
      * The whole start/stop lifecycle is marshalled onto the main thread because the binary
      * orchestration fields are only safe to touch there.
      */
-    public void replaceHttpsCertificate(byte[] certPem, byte[] keyPem,
+    public void replaceHttpsCertificate(byte[] certPem,
+                                        byte[] keyPem,
                                         OnHttpsCertReplaceResultListener listener) {
         mHandler.post(() -> doReplaceHttpsCertificate(certPem, keyPem, listener));
     }
@@ -1229,7 +1330,8 @@ public class SyncthingService extends Service {
         mHandler.post(() -> doResetHttpsCertificate(listener));
     }
 
-    private void doReplaceHttpsCertificate(byte[] certPem, byte[] keyPem,
+    private void doReplaceHttpsCertificate(byte[] certPem,
+                                           byte[] keyPem,
                                            OnHttpsCertReplaceResultListener listener) {
         // shutdown() defers while STARTING; wait it out so our file writes don't race the binary.
         if (mCurrentState == State.STARTING) {
@@ -1242,7 +1344,7 @@ public class SyncthingService extends Service {
 
         // Stop the binary so it releases the cert/key before we overwrite them.
         if (mCurrentState != State.DISABLED) {
-            shutdown(State.DISABLED);
+            shutdown(mLastDeterminedShouldRun ? State.INIT : State.DISABLED);
         }
 
         final File certBak = backupFile(certFile);
@@ -1285,7 +1387,7 @@ public class SyncthingService extends Service {
         final File keyFile = Constants.getHttpsKeyFile(this);
 
         if (mCurrentState != State.DISABLED) {
-            shutdown(State.DISABLED);
+            shutdown(mLastDeterminedShouldRun ? State.INIT : State.DISABLED);
         }
 
         final File certBak = backupFile(certFile);
@@ -1300,8 +1402,10 @@ public class SyncthingService extends Service {
         applyCertChangeWithVerify(certFile, keyFile, certBak, keyBak, null, listener);
     }
 
-    private void applyCertChangeWithVerify(File certFile, File keyFile,
-                                           @Nullable File certBak, @Nullable File keyBak,
+    private void applyCertChangeWithVerify(File certFile,
+                                           File keyFile,
+                                           @Nullable File certBak,
+                                           @Nullable File keyBak,
                                            @Nullable String expectedFingerprint,
                                            OnHttpsCertReplaceResultListener listener) {
         if (mLastDeterminedShouldRun) {
@@ -1334,8 +1438,10 @@ public class SyncthingService extends Service {
      * On any failure the backed-up cert/key are restored and a known-good instance is brought
      * back up.
      */
-    private void verifyRestartAndRollback(File certFile, File keyFile,
-                                          @Nullable File certBak, @Nullable File keyBak,
+    private void verifyRestartAndRollback(File certFile,
+                                          File keyFile,
+                                          @Nullable File certBak,
+                                          @Nullable File keyBak,
                                           @Nullable String expectedFingerprint,
                                           OnHttpsCertReplaceResultListener listener) {
         final boolean[] resolved = {false};
@@ -1508,9 +1614,9 @@ public class SyncthingService extends Service {
             }
 
             final String folderPathValue = folder.path;
-            final File folderPath = (folderPathValue == null || folderPathValue.isEmpty())
-                ? null
-                : new File(folderPathValue);
+            final File folderPath = (folderPathValue == null || folderPathValue.isEmpty()) ?
+                null : new File(
+                folderPathValue);
             final boolean folderPathMissing = folderPath == null || !folderPath.isDirectory();
 
             String markerName = folder.markerName;

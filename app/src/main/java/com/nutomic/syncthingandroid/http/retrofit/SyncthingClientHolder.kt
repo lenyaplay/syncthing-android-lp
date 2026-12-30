@@ -6,12 +6,6 @@ import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingClusterAp
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingConfigApi
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingDbApi
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingSystemApi
-import java.net.Proxy
-import java.net.URL
-import javax.inject.Inject
-import javax.inject.Singleton
-import javax.net.ssl.SSLSocketFactory
-import javax.net.ssl.X509TrustManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,6 +14,12 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import java.net.Proxy
+import java.net.URL
+import javax.inject.Inject
+import javax.inject.Singleton
+import javax.net.ssl.SSLSocketFactory
+import javax.net.ssl.X509TrustManager
 
 object TrafficTags {
     const val SYNCTHING_REST_API = 0x1001
@@ -41,31 +41,87 @@ class SyncthingClientHolder @Inject constructor(private val json: Json) {
     var client: OkHttpClient? = null
         private set
 
-    @Volatile private var _clusterApi: SyncthingClusterApi? = null
+    private var restartHandler: Runnable? = null
+    private val _connectionState =
+        MutableStateFlow<SyncthingConnectionState>(SyncthingConnectionState.Offline)
+    val connectionState: StateFlow<SyncthingConnectionState> = _connectionState.asStateFlow()
 
-    private val _dbApiFlow = MutableStateFlow<SyncthingDbApi?>(null)
-    val dbApiFlow: StateFlow<SyncthingDbApi?> = _dbApiFlow.asStateFlow()
-    private val _systemApiFlow = MutableStateFlow<SyncthingSystemApi?>(null)
-    val systemApiFlow: StateFlow<SyncthingSystemApi?> = _systemApiFlow.asStateFlow()
-    private val _configApiFlow = MutableStateFlow<SyncthingConfigApi?>(null)
-    val configApiFlow: StateFlow<SyncthingConfigApi?> = _configApiFlow.asStateFlow()
+    val onlineOrNull: SyncthingConnectionState.Online?
+        get() = _connectionState.value as? SyncthingConnectionState.Online
 
     val dbApi: SyncthingDbApi?
-        get() = _dbApiFlow.value
+        get() = onlineOrNull?.dbApi
 
     val configApi: SyncthingConfigApi?
-        get() = _configApiFlow.value
+        get() = onlineOrNull?.configApi
 
     val clusterApi: SyncthingClusterApi?
-        get() = _clusterApi
+        get() = onlineOrNull?.clusterApi
 
     @Synchronized
+    fun setRestartHandler(handler: Runnable?) {
+        restartHandler = handler
+    }
+
+    @Synchronized
+    @JvmOverloads
     fun reconfigure(
         baseUrl: URL,
         apiKey: String,
         sslSocketFactory: SSLSocketFactory? = null,
         trustManager: X509TrustManager? = null,
     ) {
+        val oldClient = client
+        val newClient = buildClient(apiKey, sslSocketFactory, trustManager)
+        client = newClient
+
+        val retrofit =
+            Retrofit.Builder()
+                .baseUrl(baseUrl)
+                .client(newClient)
+                .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+                .build()
+
+        _connectionState.value =
+            SyncthingConnectionState.Online(
+                configApi = retrofit.create(SyncthingConfigApi::class.java),
+                dbApi = retrofit.create(SyncthingDbApi::class.java),
+                systemApi = retrofit.create(SyncthingSystemApi::class.java),
+                clusterApi = retrofit.create(SyncthingClusterApi::class.java),
+            )
+        oldClient?.let { shutdownClient(it) }
+    }
+
+    @Synchronized fun markStarting() = transitionTo(SyncthingConnectionState.Transitioning.Starting)
+
+    @Synchronized fun markStopping() = transitionTo(SyncthingConnectionState.Transitioning.Stopping)
+
+    @Synchronized
+    fun markRestarting() = transitionTo(SyncthingConnectionState.Transitioning.Restarting)
+
+    @Synchronized fun markOffline() = transitionTo(SyncthingConnectionState.Offline)
+
+    @Synchronized
+    fun requestRestartIfOnline(): Boolean {
+        val handler = restartHandler ?: return false
+        if (_connectionState.value !is SyncthingConnectionState.Online) return false
+        transitionTo(SyncthingConnectionState.Transitioning.Restarting)
+        handler.run()
+        return true
+    }
+
+    private fun transitionTo(next: SyncthingConnectionState) {
+        val oldClient = client
+        client = null
+        _connectionState.value = next
+        oldClient?.let { shutdownClient(it) }
+    }
+
+    private fun buildClient(
+        apiKey: String,
+        sslSocketFactory: SSLSocketFactory?,
+        trustManager: X509TrustManager?,
+    ): OkHttpClient {
         val builder =
             OkHttpClient.Builder()
                 .proxy(Proxy.NO_PROXY)
@@ -82,36 +138,17 @@ class SyncthingClientHolder @Inject constructor(private val json: Json) {
             builder.sslSocketFactory(sslSocketFactory, trustManager)
             builder.hostnameVerifier { _, _ -> true }
         }
-
-        val newClient = builder.build()
-        val retrofit =
-            Retrofit.Builder()
-                .baseUrl(baseUrl)
-                .client(newClient)
-                .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
-                .build()
-
-        _clusterApi = retrofit.create(SyncthingClusterApi::class.java)
-        _systemApiFlow.value = retrofit.create(SyncthingSystemApi::class.java)
-        _dbApiFlow.value = retrofit.create(SyncthingDbApi::class.java)
-        _configApiFlow.value = retrofit.create(SyncthingConfigApi::class.java)
-
-        val oldClient = client
-        client = newClient
-        oldClient?.let(::shutdownClient)
+        return builder.build()
     }
 
-    @Synchronized
-    fun clear() {
-        val oldClient = client
-        client = null
-        _clusterApi = null
-        _systemApiFlow.value = null
-        _dbApiFlow.value = null
-        _configApiFlow.value = null
-        oldClient?.let(::shutdownClient)
-    }
-
+    /**
+     * Evicts pooled connections on the client's own executor before shutting it down.
+     *
+     * Must NOT call `evictAll()` directly on the caller's thread: callers such as
+     * `SyncthingService` invoke state transitions on the main thread, where closing TLS sockets
+     * synchronously can block the UI or trigger `NetworkOnMainThreadException`. Must also enqueue
+     * the task before calling `shutdown()` to avoid `RejectedExecutionException`.
+     */
     private fun shutdownClient(oldClient: OkHttpClient) {
         oldClient.dispatcher.executorService.execute {
             oldClient.connectionPool.evictAll()

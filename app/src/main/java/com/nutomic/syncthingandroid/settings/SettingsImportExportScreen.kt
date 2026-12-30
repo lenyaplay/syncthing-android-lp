@@ -23,7 +23,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -41,10 +40,10 @@ import androidx.navigation3.runtime.EntryProviderScope
 import com.nutomic.syncthingandroid.R
 import com.nutomic.syncthingandroid.activities.LogActivity
 import com.nutomic.syncthingandroid.service.Constants
+import com.nutomic.syncthingandroid.service.SyncthingService
 import com.nutomic.syncthingandroid.util.LocalActivityScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
 import me.zhanghai.compose.preference.LocalPreferenceFlow
 import me.zhanghai.compose.preference.LocalPreferenceTheme
 import me.zhanghai.compose.preference.Preference
@@ -52,7 +51,7 @@ import me.zhanghai.compose.preference.PreferenceCategory
 import me.zhanghai.compose.preference.TextFieldPreference
 import me.zhanghai.compose.preference.TwoTargetPreference
 import me.zhanghai.compose.preference.rememberPreferenceState
-
+import kotlin.coroutines.resume
 
 fun EntryProviderScope<SettingsRoute>.settingsImportExportEntry() {
     entry<SettingsRoute.ImportExport> {
@@ -60,11 +59,11 @@ fun EntryProviderScope<SettingsRoute>.settingsImportExportEntry() {
     }
 }
 
-
 @Composable
 fun SettingsImportExportScreen() {
     val defaultBackupPath = "backups/syncthing/config.zip"
-    val backupPath = rememberPreferenceState(Constants.PREF_BACKUP_REL_PATH_TO_ZIP,defaultBackupPath)
+    val backupPath =
+        rememberPreferenceState(Constants.PREF_BACKUP_REL_PATH_TO_ZIP, defaultBackupPath)
 
     SettingsScaffold(
         title = stringResource(R.string.category_backup),
@@ -120,34 +119,35 @@ private fun PasswordPreference() {
     var showPassword by rememberSaveable { mutableStateOf(false) }
     var showAlert by rememberSaveable { mutableStateOf(false) }
 
-    val passwordSummary = if (!isPasswordSet)
-        stringResource(R.string.backup_password_not_set)
-    else if (!showPassword)
-        stringResource(R.string.backup_password_set_masked)
-    else
-        stringResource(R.string.backup_password_set, password.value)
+    val passwordSummary =
+        if (!isPasswordSet) stringResource(R.string.backup_password_not_set)
+        else if (!showPassword) stringResource(R.string.backup_password_set_masked)
+        else stringResource(R.string.backup_password_set, password.value)
 
     TwoTargetPreference(
         title = { Text(stringResource(R.string.backup_password_title)) },
         summary = { Text(passwordSummary) },
-        modifier = Modifier.semantics {
-            password()
-            isSensitiveData = true
-        },
+        modifier =
+            Modifier.semantics {
+                password()
+                isSensitiveData = true
+            },
         secondTarget = {
             if (isPasswordSet) {
                 Box(
                     Modifier.defaultMinSize(minWidth = preferenceTheme.iconContainerMinWidth),
                 ) {
                     IconButton(
-                        onClick = { showPassword = !showPassword},
-                        colors = IconButtonDefaults.iconButtonColors(
-                            contentColor = preferenceTheme.iconColor,
-                        ),
+                        onClick = { showPassword = !showPassword },
+                        colors =
+                            IconButtonDefaults.iconButtonColors(
+                                contentColor = preferenceTheme.iconColor,
+                            ),
                     ) {
                         Icon(
-                            if (showPassword) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                            stringResource(R.string.toggle_password_visibility)
+                            if (showPassword) Icons.Filled.VisibilityOff
+                            else Icons.Filled.Visibility,
+                            stringResource(R.string.toggle_password_visibility),
                         )
                     }
                 }
@@ -156,10 +156,11 @@ private fun PasswordPreference() {
         onClick = { showAlert = true },
     )
     if (showAlert) {
-        var dialogText by rememberSaveable(stateSaver = TextFieldValue.Saver) {
-            val text = password.value
-            mutableStateOf(TextFieldValue(text, TextRange(text.length)))
-        }
+        var dialogText by
+            rememberSaveable(stateSaver = TextFieldValue.Saver) {
+                val text = password.value
+                mutableStateOf(TextFieldValue(text, TextRange(text.length)))
+            }
         val onOk = {
             val dialogValue = dialogText.text
             password.value = dialogValue
@@ -176,7 +177,7 @@ private fun PasswordPreference() {
                     modifier =
                         Modifier.fillMaxWidth()
                             .padding(horizontal = 24.dp)
-                            .focusRequester(focusRequester)
+                            .focusRequester(focusRequester),
                 ) {
                     OutlinedTextField(
                         value = dialogText,
@@ -208,12 +209,17 @@ private fun ExportConfigPreference() {
     val scope = LocalActivityScope.current
     val navigator = LocalSettingsNavigator.current
     val stService = LocalSyncthingService.current
+    val stServiceTick = LocalServiceUpdateTick.current
+    val canRunBackup =
+        remember(stService, stServiceTick) {
+            stService != null && stService.currentState != SyncthingService.State.STARTING
+        }
     var showAlert by rememberSaveable { mutableStateOf(false) }
 
     Preference(
-        enabled = stService != null,
+        enabled = canRunBackup,
         title = { Text(stringResource(R.string.export_config)) },
-        onClick = { showAlert = true }
+        onClick = { showAlert = true },
     )
     if (showAlert) {
         AlertDialog(
@@ -222,29 +228,32 @@ private fun ExportConfigPreference() {
             text = { Text(stringResource(R.string.dialog_confirm_export)) },
             confirmButton = {
                 TextButton(
+                    enabled = canRunBackup,
                     onClick = {
                         stService?.let { service ->
-                            scope.launch(Dispatchers.IO) {
-                                showAlert = false
-                                service.exportConfig().also { success ->
-                                    withContext(Dispatchers.Main) {
-                                        if (success) {
-                                            Toast.makeText(
-                                                context,
-                                                R.string.config_export_successful_no_path,
-                                                Toast.LENGTH_LONG
-                                            ).show()
-                                            navigator.navigateUp()
-                                        } else {
-                                            Toast.makeText(
-                                                context,
-                                                R.string.config_export_failed,
-                                                Toast.LENGTH_LONG
-                                            ).show()
-                                            val intent = Intent(context, LogActivity::class.java)
-                                            context.startActivity(intent)
-                                        }
+                            showAlert = false
+                            scope.launch {
+                                val success = suspendCancellableCoroutine { cont ->
+                                    service.exportConfig { result ->
+                                        if (cont.isActive) cont.resume(result)
                                     }
+                                }
+                                if (success) {
+                                    Toast.makeText(
+                                            context,
+                                            R.string.config_export_successful_no_path,
+                                            Toast.LENGTH_LONG,
+                                        )
+                                        .show()
+                                    navigator.navigateUp()
+                                } else {
+                                    Toast.makeText(
+                                            context,
+                                            R.string.config_export_failed,
+                                            Toast.LENGTH_LONG,
+                                        )
+                                        .show()
+                                    context.startActivity(Intent(context, LogActivity::class.java))
                                 }
                             }
                         }
@@ -255,7 +264,7 @@ private fun ExportConfigPreference() {
             },
             dismissButton = {
                 TextButton(
-                    onClick = { showAlert = false }
+                    onClick = { showAlert = false },
                 ) {
                     Text(stringResource(android.R.string.cancel))
                 }
@@ -269,15 +278,19 @@ private fun ImportConfigPreference() {
     val context = LocalContext.current
     val scope = LocalActivityScope.current
     val navigator = LocalSettingsNavigator.current
-    val stService = LocalSyncthingService.current
     val prefs = LocalPreferenceFlow.current
-
+    val stService = LocalSyncthingService.current
+    val stServiceTick = LocalServiceUpdateTick.current
+    val canRunBackup =
+        remember(stService, stServiceTick) {
+            stService != null && stService.currentState != SyncthingService.State.STARTING
+        }
     var showAlert by rememberSaveable { mutableStateOf(false) }
 
     Preference(
-        enabled = stService != null,
+        enabled = canRunBackup,
         title = { Text(stringResource(R.string.import_config)) },
-        onClick = { showAlert = true }
+        onClick = { showAlert = true },
     )
     if (showAlert) {
         AlertDialog(
@@ -286,41 +299,43 @@ private fun ImportConfigPreference() {
             text = { Text(stringResource(R.string.dialog_confirm_import)) },
             confirmButton = {
                 TextButton(
+                    enabled = canRunBackup,
                     onClick = {
                         stService?.let { service ->
-                            scope.launch(Dispatchers.IO) {
-                                showAlert = false
-                                service.importConfig().also { success ->
-                                    withContext(Dispatchers.Main) {
-                                        if (success) {
-                                            Toast.makeText(
-                                                context,
-                                                R.string.config_imported_successful,
-                                                Toast.LENGTH_LONG
-                                            ).show()
-
-                                            // apply theme from restored config
-                                            val raw: Any? = prefs.value[Constants.PREF_APP_THEME]
-                                            val theme = when (raw) {
-                                                is Int -> raw
-                                                is String -> raw.toIntOrNull()
-                                                else -> null
-                                            } ?: AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
-                                            AppCompatDelegate.setDefaultNightMode(theme)
-
-                                            service.evaluateRunConditions()
-
-                                            navigator.navigateUp()
-                                        } else {
-                                            Toast.makeText(
-                                                context,
-                                                R.string.config_import_failed_no_path,
-                                                Toast.LENGTH_LONG
-                                            ).show()
-                                            val intent = Intent(context, LogActivity::class.java)
-                                            context.startActivity(intent)
-                                        }
+                            showAlert = false
+                            scope.launch {
+                                val success = suspendCancellableCoroutine { cont ->
+                                    service.importConfig() { result ->
+                                        if (cont.isActive) cont.resume(result)
                                     }
+                                }
+                                if (success) {
+                                    Toast.makeText(
+                                            context,
+                                            R.string.config_imported_successful,
+                                            Toast.LENGTH_LONG,
+                                        )
+                                        .show()
+
+                                    // apply theme from restored config
+                                    val raw: Any? = prefs.value[Constants.PREF_APP_THEME]
+                                    val theme =
+                                        when (raw) {
+                                            is Int -> raw
+                                            is String -> raw.toIntOrNull()
+                                            else -> null
+                                        } ?: AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+                                    AppCompatDelegate.setDefaultNightMode(theme)
+
+                                    navigator.navigateUp()
+                                } else {
+                                    Toast.makeText(
+                                            context,
+                                            R.string.config_import_failed_no_path,
+                                            Toast.LENGTH_LONG,
+                                        )
+                                        .show()
+                                    context.startActivity(Intent(context, LogActivity::class.java))
                                 }
                             }
                         }
@@ -331,7 +346,7 @@ private fun ImportConfigPreference() {
             },
             dismissButton = {
                 TextButton(
-                    onClick = { showAlert = false }
+                    onClick = { showAlert = false },
                 ) {
                     Text(stringResource(android.R.string.cancel))
                 }

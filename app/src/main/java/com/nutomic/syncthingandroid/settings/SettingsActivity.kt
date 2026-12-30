@@ -50,7 +50,7 @@ class SettingsActivity : SyncthingActivity() {
                 null
             }
         SettingsAboutViewModel.factory(
-            systemApiFlow = syncthingClientHolder.systemApiFlow,
+            connectionState = syncthingClientHolder.connectionState,
             prefs = sharedPreferences,
             dbDir = Constants.getIndexDbFolder(appContext),
             appVersion = appVersion,
@@ -61,6 +61,7 @@ class SettingsActivity : SyncthingActivity() {
             optionsRepository = optionsRepository,
             guiRepository = guiRepository,
             deviceRepository = deviceRepository,
+            connectionState = syncthingClientHolder.connectionState,
         )
     }
     private val userInterfaceViewModel: SettingsUserInterfaceViewModel by viewModels {

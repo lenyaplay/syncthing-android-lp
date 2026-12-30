@@ -10,6 +10,7 @@ import com.google.common.base.Splitter
 import com.nutomic.syncthingandroid.http.retrofit.DeviceRepository
 import com.nutomic.syncthingandroid.http.retrofit.GuiRepository
 import com.nutomic.syncthingandroid.http.retrofit.OptionsRepository
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingConnectionState
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.GuiConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.OptionsConfigDto
@@ -18,8 +19,11 @@ import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchOptionsConfigDto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import retrofit2.HttpException
@@ -39,12 +43,21 @@ class SettingsSyncthingOptionsViewModel(
     private val optionsRepository: OptionsRepository,
     private val guiRepository: GuiRepository,
     private val deviceRepository: DeviceRepository,
+    connectionState: StateFlow<SyncthingConnectionState>,
 ) : ViewModel() {
     val options: StateFlow<OptionsConfigDto?> = optionsRepository.options
     val gui: StateFlow<GuiConfigDto?> = guiRepository.gui
     val localDevice: StateFlow<DeviceConfigDto?> = deviceRepository.localDevice
     val webGuiPassword: StateFlow<String> = guiRepository.webGuiPassword
     val urVersionMax: StateFlow<Int?> = optionsRepository.urVersionMax
+    val isTransitioning: StateFlow<Boolean> =
+        connectionState
+            .map { it is SyncthingConnectionState.Transitioning }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000),
+                initialValue = connectionState.value is SyncthingConnectionState.Transitioning,
+            )
     private val _effects = Channel<SettingsSyncthingOptionsEffect>(Channel.BUFFERED)
     val effects: Flow<SettingsSyncthingOptionsEffect> = _effects.receiveAsFlow()
 
@@ -183,12 +196,14 @@ class SettingsSyncthingOptionsViewModel(
             optionsRepository: OptionsRepository,
             guiRepository: GuiRepository,
             deviceRepository: DeviceRepository,
+            connectionState: StateFlow<SyncthingConnectionState>,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 SettingsSyncthingOptionsViewModel(
                     optionsRepository = optionsRepository,
                     guiRepository = guiRepository,
                     deviceRepository = deviceRepository,
+                    connectionState = connectionState,
                 )
             }
         }

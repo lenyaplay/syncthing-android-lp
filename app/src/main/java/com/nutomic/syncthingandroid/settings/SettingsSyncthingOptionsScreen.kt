@@ -75,12 +75,14 @@ fun SettingsSyncthingOptionsScreen(
             }
         }
 
+    val isTransitioning by vm.isTransitioning.collectAsStateWithLifecycle()
+
     val loadedLocalDevice by vm.localDevice.collectAsStateWithLifecycle()
-    val isLocalDeviceLoaded = loadedLocalDevice != null
+    val canEditLocalDevice = loadedLocalDevice != null && !isTransitioning
     val deviceName = loadedLocalDevice?.name.orEmpty()
 
     val loadedOptions by vm.options.collectAsStateWithLifecycle()
-    val isLoaded = loadedOptions != null
+    val canEditOptions = loadedOptions != null && !isTransitioning
     val options = loadedOptions ?: OptionsConfigDto()
 
     val urVersionMax by vm.urVersionMax.collectAsStateWithLifecycle()
@@ -88,6 +90,7 @@ fun SettingsSyncthingOptionsScreen(
 
     val loadedGui by vm.gui.collectAsStateWithLifecycle()
     val isGuiLoaded = loadedGui != null
+    val canEditGui = isGuiLoaded && !isTransitioning
     val gui = loadedGui ?: GuiConfigDto()
     val apiKey = gui.apiKey
     val webGuiPassword by vm.webGuiPassword.collectAsStateWithLifecycle()
@@ -130,7 +133,7 @@ fun SettingsSyncthingOptionsScreen(
                 value = deviceName,
                 onValueChange = vm::onDeviceNameChanged,
                 textToValue = { it },
-                enabled = isLocalDeviceLoaded,
+                enabled = canEditLocalDevice,
             )
         }
         item {
@@ -166,7 +169,7 @@ fun SettingsSyncthingOptionsScreen(
                 title = { Text(stringResource(R.string.usage_reporting)) },
                 value = isUsageReportingAccepted,
                 onValueChange = vm::onUsageReportingChanged,
-                enabled = isLoaded,
+                enabled = canEditOptions,
             )
         }
 
@@ -182,7 +185,7 @@ fun SettingsSyncthingOptionsScreen(
                 value = options.listenAddresses.joinToString(),
                 onValueChange = vm::onListenAddressesChanged,
                 textToValue = { it },
-                enabled = isLoaded,
+                enabled = canEditOptions,
             )
         }
         item {
@@ -192,7 +195,7 @@ fun SettingsSyncthingOptionsScreen(
                 value = options.maxRecvKbps,
                 onValueChange = vm::onIncomingRateLimitChanged,
                 textToValue = vm::parseRateLimit,
-                enabled = isLoaded,
+                enabled = canEditOptions,
             )
         }
         item {
@@ -202,7 +205,7 @@ fun SettingsSyncthingOptionsScreen(
                 value = options.maxSendKbps,
                 onValueChange = vm::onOutgoingRateLimitChanged,
                 textToValue = vm::parseRateLimit,
-                enabled = isLoaded,
+                enabled = canEditOptions,
             )
         }
         item {
@@ -210,7 +213,7 @@ fun SettingsSyncthingOptionsScreen(
                 title = { Text(stringResource(R.string.enable_nat_traversal)) },
                 value = options.natEnabled,
                 onValueChange = vm::onNatTraversalChanged,
-                enabled = isLoaded,
+                enabled = canEditOptions,
             )
         }
         item {
@@ -218,7 +221,7 @@ fun SettingsSyncthingOptionsScreen(
                 title = { Text(stringResource(R.string.local_announce_enabled)) },
                 value = options.localAnnounceEnabled,
                 onValueChange = vm::onLocalDiscoveryChanged,
-                enabled = isLoaded,
+                enabled = canEditOptions,
             )
         }
         item {
@@ -226,7 +229,7 @@ fun SettingsSyncthingOptionsScreen(
                 title = { Text(stringResource(R.string.global_announce_enabled)) },
                 value = options.globalAnnounceEnabled,
                 onValueChange = vm::onGlobalDiscoveryChanged,
-                enabled = isLoaded,
+                enabled = canEditOptions,
             )
         }
         item {
@@ -234,7 +237,7 @@ fun SettingsSyncthingOptionsScreen(
                 title = { Text(stringResource(R.string.enable_relaying)) },
                 value = options.relaysEnabled,
                 onValueChange = vm::onRelayingChanged,
-                enabled = isLoaded,
+                enabled = canEditOptions,
             )
         }
         item {
@@ -244,7 +247,7 @@ fun SettingsSyncthingOptionsScreen(
                 value = options.globalAnnounceServers.joinToString(),
                 onValueChange = vm::onGlobalAnnounceServersChanged,
                 textToValue = { it },
-                enabled = isLoaded,
+                enabled = canEditOptions,
             )
         }
 
@@ -260,7 +263,7 @@ fun SettingsSyncthingOptionsScreen(
                 value = gui.bindPort,
                 onValueChange = vm::onWebGuiPortChanged,
                 textToValue = vm::parseWebGuiPort,
-                enabled = isGuiLoaded,
+                enabled = canEditGui,
             )
         }
         item {
@@ -269,7 +272,7 @@ fun SettingsSyncthingOptionsScreen(
                 summary = { Text(stringResource(R.string.webui_remote_access_summary)) },
                 value = gui.isRemoteAccess,
                 onValueChange = vm::onWebGuiRemoteAccessChanged,
-                enabled = isGuiLoaded,
+                enabled = canEditGui,
             )
         }
         item {
@@ -279,7 +282,7 @@ fun SettingsSyncthingOptionsScreen(
                 value = gui.user,
                 onValueChange = vm::onWebGuiUsernameChanged,
                 textToValue = { it },
-                enabled = isGuiLoaded,
+                enabled = canEditGui,
             )
         }
         item {
@@ -288,7 +291,7 @@ fun SettingsSyncthingOptionsScreen(
                 value = webGuiPassword,
                 onValueChange = vm::onWebGuiPasswordChanged,
                 textToValue = { it },
-                enabled = isGuiLoaded,
+                enabled = canEditGui,
             )
         }
 
@@ -302,7 +305,7 @@ fun SettingsSyncthingOptionsScreen(
                 title = { Text(stringResource(R.string.crash_reporting)) },
                 value = options.crashReportingEnabled,
                 onValueChange = vm::onCrashReportingChanged,
-                enabled = isLoaded,
+                enabled = canEditOptions,
             )
         }
         item {

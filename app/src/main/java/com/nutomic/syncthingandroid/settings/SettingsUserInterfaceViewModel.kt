@@ -1,18 +1,15 @@
 package com.nutomic.syncthingandroid.settings
 
 import android.content.SharedPreferences
-import android.util.Log
 import androidx.annotation.StringRes
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.content.edit
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.nutomic.syncthingandroid.R
 import com.nutomic.syncthingandroid.http.retrofit.GuiRepository
-import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchGuiConfigDto
 import com.nutomic.syncthingandroid.service.Constants
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -20,7 +17,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
-import kotlinx.coroutines.launch
 
 private const val TAG = "SettingsUserInterfaceVM"
 private const val DEFAULT_APP_THEME = AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM.toString()
@@ -85,12 +81,7 @@ class SettingsUserInterfaceViewModel(
         writeAppTheme(newTheme.prefValue)
         _appTheme.value = newTheme
 
-        viewModelScope.launch {
-            guiRepository.patchGui(PatchGuiConfigDto(theme = newTheme.webGuiTheme)).onFailure {
-                error ->
-                Log.w(TAG, "Failed to update Web GUI theme", error)
-            }
-        }
+        guiRepository.setThemeWhenReady(newTheme.webGuiTheme)
 
         _effects.trySend(SettingsUserInterfaceEffect.ApplyNightMode(newTheme.nightMode))
     }

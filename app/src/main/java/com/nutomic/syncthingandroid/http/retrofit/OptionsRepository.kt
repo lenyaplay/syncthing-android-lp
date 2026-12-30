@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -19,6 +20,15 @@ import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/**
+ * Reads and updates Syncthing core `options` config.
+ *
+ * - Reads use REST when [SyncthingConnectionState.Online] and fall back to local `config.xml`
+ *   otherwise (or on I/O / HTTP 5xx).
+ * - Writes apply optimistically (with rollback on failure): via REST when `Online`, directly to
+ *   `config.xml` when `Offline`, and fail with [SyncthingTransitioningException] while
+ *   `Transitioning`.
+ */
 @Singleton
 class OptionsRepository
 @Inject
@@ -39,9 +49,11 @@ constructor(
 
     init {
         appScope.launch {
-            clientHolder.configApiFlow.collectLatest {
-                reloadOptions()
-            }
+            clientHolder.connectionState
+                .filter { it !is SyncthingConnectionState.Transitioning }
+                .collectLatest {
+                    reloadOptions()
+                }
         }
         appScope.launch {
             localConfig.configReplaced.collectLatest {
@@ -58,18 +70,14 @@ constructor(
             _urVersionMax.value = null
         }
     }
-    /**
-     * Loads options via Syncthing REST API (`GET /rest/config/options`) when available, falling
-     * back to local `config.xml` if offline, on I/O failure, or on HTTP 5xx.
-     */
+
     suspend fun reloadOptions(): Result<OptionsConfigDto> {
         val versionBefore = writeVersion.get()
-        val configApi = clientHolder.configApiFlow.value
-        val systemApi = clientHolder.systemApiFlow.value
-        if (systemApi != null && _urVersionMax.value == null) {
+        val online = clientHolder.onlineOrNull
+        if (online != null && _urVersionMax.value == null) {
             appScope.launch {
                 try {
-                    val maxVer = systemApi.getStatus().urVersionMax
+                    val maxVer = online.systemApi.getStatus().urVersionMax
                     if (maxVer > 0) {
                         _urVersionMax.value = maxVer
                     }
@@ -82,11 +90,11 @@ constructor(
         }
 
         val result =
-            if (configApi == null) {
+            if (online == null) {
                 localConfig.getOptions()
             } else {
                 runRestWithFallback(
-                    restCall = { Result.success(configApi.getOptions()) },
+                    restCall = { Result.success(online.configApi.getOptions()) },
                     shouldFallbackOnHttp = { it.code() in 500..599 },
                     fallback = { localConfig.getOptions() },
                 )
@@ -100,22 +108,46 @@ constructor(
         return result
     }
 
-    /**
-     * Applies partial changes to Syncthing options (`PATCH /rest/config/options`) with optimistic
-     * state update and rollback on failure.
-     *
-     * Falls back to local `config.xml` only when offline (`configApi == null`), avoiding racing
-     * against a live Syncthing Core process on transient I/O or 503 errors.
-     */
     suspend fun patchOptions(patch: PatchOptionsConfigDto): Result<Unit> {
         if (patch.isEmpty()) return Result.success(Unit)
-        return appScope
-            .async {
-                writeMutex.withLock {
-                    applyPatchLocked(patch)
+        return appScope.async { writeMutex.withLock { applyPatchLocked(patch) } }.await()
+    }
+
+    private suspend fun applyPatchLocked(patch: PatchOptionsConfigDto): Result<Unit> {
+        val state = clientHolder.connectionState.value
+        if (state is SyncthingConnectionState.Transitioning) {
+            return Result.failure(SyncthingTransitioningException(state))
+        }
+
+        inFlightWrites.incrementAndGet()
+        writeVersion.incrementAndGet()
+        val previous = _options.value
+        if (previous != null) {
+            _options.value = previous.applyPatch(patch)
+        }
+        return try {
+            val result =
+                when (state) {
+                    is SyncthingConnectionState.Online ->
+                        try {
+                            state.configApi.patchOptions(patch)
+                            Result.success(Unit)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Result.failure(e)
+                        }
+                    is SyncthingConnectionState.Offline -> localConfig.patchOptions(patch)
                 }
+
+            if (result.isFailure) {
+                _options.value = previous
             }
-            .await()
+            result
+        } finally {
+            writeVersion.incrementAndGet()
+            inFlightWrites.decrementAndGet()
+        }
     }
 
     suspend fun setUsageReporting(accepted: Boolean): Result<Unit> =
@@ -140,39 +172,6 @@ constructor(
                 }
             }
             .await()
-
-    private suspend fun applyPatchLocked(patch: PatchOptionsConfigDto): Result<Unit> {
-        inFlightWrites.incrementAndGet()
-        writeVersion.incrementAndGet()
-        val previous = _options.value
-        if (previous != null) {
-            _options.value = previous.applyPatch(patch)
-        }
-        return try {
-            val configApi = clientHolder.configApiFlow.value
-            val result =
-                if (configApi == null) {
-                    localConfig.patchOptions(patch)
-                } else {
-                    try {
-                        configApi.patchOptions(patch)
-                        Result.success(Unit)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        Result.failure(e)
-                    }
-                }
-
-            if (result.isFailure) {
-                _options.value = previous
-            }
-            result
-        } finally {
-            writeVersion.incrementAndGet()
-            inFlightWrites.decrementAndGet()
-        }
-    }
 
     fun refreshAsync() {
         appScope.launch { reloadOptions() }

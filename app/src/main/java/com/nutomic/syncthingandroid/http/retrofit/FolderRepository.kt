@@ -14,6 +14,15 @@ import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/**
+ * Reads and updates Syncthing folder configs and `.stignore` files.
+ *
+ * - Config reads use REST when [SyncthingConnectionState.Online] and fall back to local
+ *   `config.xml` otherwise (or on I/O / HTTP 5xx).
+ * - Config writes (`addFolder`, `updateFolder`, `deleteFolder`) go via REST when `Online`, directly
+ *   to `config.xml` when `Offline`, and fail with [SyncthingTransitioningException] while
+ *   `Transitioning`.
+ */
 @Singleton
 class FolderRepository(
     private val clientHolder: SyncthingClientHolder,
@@ -32,12 +41,6 @@ class FolderRepository(
         ioDispatcher = Dispatchers.IO,
     )
 
-    /**
-     * Adds a new folder via Syncthing REST API (`POST /rest/config/folders`) when available.
-     *
-     * Falls back to local `config.xml` only when offline (`configApi == null`), avoiding racing
-     * against a live Syncthing Core process on transient I/O or 503 errors.
-     */
     suspend fun addFolder(folder: CreateFolderConfigDto): Result<Unit> {
         if (folder.id.isBlank()) {
             return Result.failure(IllegalArgumentException("Folder ID is blank"))
@@ -46,18 +49,15 @@ class FolderRepository(
             return Result.failure(IllegalArgumentException("Folder path is blank"))
         }
 
-        val configApi = clientHolder.configApiFlow.value ?: return localConfig.addFolder(folder)
-
-        return executeRestWrite { configApi.addFolder(folder) }
+        return when (val state = clientHolder.connectionState.value) {
+            is SyncthingConnectionState.Online ->
+                executeRestWrite { state.configApi.addFolder(folder) }
+            is SyncthingConnectionState.Offline -> localConfig.addFolder(folder)
+            is SyncthingConnectionState.Transitioning ->
+                Result.failure(SyncthingTransitioningException(state))
+        }
     }
 
-    /**
-     * Replaces an existing folder config via Syncthing REST API (`PUT /rest/config/folders/{id}`)
-     * when available.
-     *
-     * Falls back to local `config.xml` only when offline (`configApi == null`), avoiding racing
-     * against a live Syncthing Core process on transient I/O or 503 errors.
-     */
     suspend fun updateFolder(folder: FolderConfigDto): Result<Unit> {
         if (folder.id.isBlank()) {
             return Result.failure(IllegalArgumentException("Folder ID is blank"))
@@ -66,26 +66,27 @@ class FolderRepository(
             return Result.failure(IllegalArgumentException("Folder path is blank"))
         }
 
-        val configApi = clientHolder.configApiFlow.value ?: return localConfig.updateFolder(folder)
-
-        return executeRestWrite { configApi.replaceFolder(folder.id, folder) }
+        return when (val state = clientHolder.connectionState.value) {
+            is SyncthingConnectionState.Online ->
+                executeRestWrite { state.configApi.replaceFolder(folder.id, folder) }
+            is SyncthingConnectionState.Offline -> localConfig.updateFolder(folder)
+            is SyncthingConnectionState.Transitioning ->
+                Result.failure(SyncthingTransitioningException(state))
+        }
     }
 
-    /**
-     * Removes a folder via Syncthing REST API (`DELETE /rest/config/folders/{id}`) when available.
-     *
-     * Falls back to local `config.xml` only when offline (`configApi == null`), avoiding racing
-     * against a live Syncthing Core process on transient I/O or 503 errors.
-     */
     suspend fun deleteFolder(folderId: String): Result<Unit> {
         if (folderId.isBlank()) {
             return Result.failure(IllegalArgumentException("Folder ID is blank"))
         }
 
-        val configApi =
-            clientHolder.configApiFlow.value ?: return localConfig.deleteFolder(folderId)
-
-        return executeRestWrite { configApi.deleteFolder(folderId) }
+        return when (val state = clientHolder.connectionState.value) {
+            is SyncthingConnectionState.Online ->
+                executeRestWrite { state.configApi.deleteFolder(folderId) }
+            is SyncthingConnectionState.Offline -> localConfig.deleteFolder(folderId)
+            is SyncthingConnectionState.Transitioning ->
+                Result.failure(SyncthingTransitioningException(state))
+        }
     }
 
     private suspend fun executeRestWrite(call: suspend () -> Unit): Result<Unit> =
@@ -98,12 +99,8 @@ class FolderRepository(
             Result.failure(e)
         }
 
-    /**
-     * Loads all folders via Syncthing REST API when available, falling back to local `config.xml`
-     * if offline, on I/O failure, or on HTTP 5xx.
-     */
     suspend fun getFolders(): Result<List<FolderConfigDto>> {
-        val configApi = clientHolder.configApiFlow.value ?: return readFoldersFromXml()
+        val configApi = clientHolder.onlineOrNull?.configApi ?: return readFoldersFromXml()
         return runRestWithFallback(
             restCall = {
                 val folders = configApi.getFolders().map { it.normalizePath() }
@@ -115,18 +112,16 @@ class FolderRepository(
     }
 
     /**
-     * Loads a single folder by [folderId] via REST API when available, falling back to local
-     * `config.xml` if offline, on I/O failure, or on HTTP 5xx.
-     *
-     * Returns `Result.success(null)` if the folder does not exist (including HTTP 404).
+     * Returns `Result.success(null)` if the folder does not exist (including HTTP 404), or
+     * `Result.failure(IllegalArgumentException)` if [folderId] is blank.
      */
     suspend fun getFolder(folderId: String): Result<FolderConfigDto?> {
         if (folderId.isBlank()) {
-            return Result.success(null)
+            return Result.failure(IllegalArgumentException("Folder ID is blank"))
         }
 
         val configApi =
-            clientHolder.configApiFlow.value
+            clientHolder.onlineOrNull?.configApi
                 ?: return readFoldersFromXml().map { folders ->
                     folders.firstOrNull { it.id == folderId }
                 }
@@ -154,15 +149,14 @@ class FolderRepository(
         }
 
     /**
-     * Loads the folder's `.stignore` patterns via the Syncthing REST API when available, falling
-     * back to reading the local `.stignore` file if offline, on I/O failure, or on HTTP 5xx.
-     * Returns an empty list if no ignore file exists.
+     * Reads `.stignore` patterns via REST when online, falling back to the local `.stignore` file
+     * otherwise (or on I/O / HTTP 5xx). Returns an empty list if no ignore file exists.
      */
     suspend fun getFolderIgnoreList(
         folderId: String,
         folderPath: String,
     ): Result<List<String>> {
-        val dbApi = clientHolder.dbApiFlow.value ?: return readIgnoreFile(folderPath)
+        val dbApi = clientHolder.onlineOrNull?.dbApi ?: return readIgnoreFile(folderPath)
         return runRestWithFallback(
             restCall = {
                 val dto = dbApi.getFolderIgnores(folderId = folderId)
@@ -178,8 +172,9 @@ class FolderRepository(
     }
 
     /**
-     * Saves the folder's `.stignore` patterns via the Syncthing REST API when available, falling
-     * back to writing the local `.stignore` file if offline, on I/O failure, or on HTTP 503.
+     * Writes `.stignore` patterns via REST when online, falling back to the local `.stignore` file
+     * when not online, on I/O failure, or on HTTP 503 (unlike `config.xml` mutations, `.stignore`
+     * is not blocked during [SyncthingConnectionState.Transitioning]).
      */
     suspend fun saveFolderIgnoreList(
         folderId: String,
@@ -187,7 +182,7 @@ class FolderRepository(
         ignoreText: String,
     ): Result<Unit> {
         val lines = if (ignoreText.isEmpty()) emptyList() else ignoreText.lines()
-        val dbApi = clientHolder.dbApiFlow.value ?: return writeIgnoreFile(folderPath, lines)
+        val dbApi = clientHolder.onlineOrNull?.dbApi ?: return writeIgnoreFile(folderPath, lines)
         return runRestWithFallback(
             restCall = {
                 val dto =

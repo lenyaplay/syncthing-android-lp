@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingConnectionState
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingSystemApi
 import com.nutomic.syncthingandroid.service.Constants
 import com.nutomic.syncthingandroid.util.Util
@@ -18,7 +19,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onStart
@@ -46,49 +47,55 @@ private data class LocalAboutInfo(
 
 class SettingsAboutViewModel(
     appVersion: String?,
-    systemApiFlow: StateFlow<SyncthingSystemApi?>,
+    connectionState: StateFlow<SyncthingConnectionState>,
     cachedBinaryVersion: () -> String?,
     calculateDbSize: suspend () -> Long?,
     getOpenFileLimit: suspend () -> String?,
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
 
-    private val localInfoFlow: Flow<LocalAboutInfo?> = flow<LocalAboutInfo?> {
-        val info = withContext(ioDispatcher) {
-            LocalAboutInfo(
-                dbSizeBytes = calculateDbSize(),
-                fileLimit = getOpenFileLimit(),
-                cachedVersion = cachedBinaryVersion()?.takeIf { it.isNotBlank() },
-            )
-        }
-        emit(info)
-    }.onStart { emit(null) }
+    private val localInfoFlow: Flow<LocalAboutInfo?> =
+        flow<LocalAboutInfo?> {
+                val info =
+                    withContext(ioDispatcher) {
+                        LocalAboutInfo(
+                            dbSizeBytes = calculateDbSize(),
+                            fileLimit = getOpenFileLimit(),
+                            cachedVersion = cachedBinaryVersion()?.takeIf { it.isNotBlank() },
+                        )
+                    }
+                emit(info)
+            }
+            .onStart { emit(null) }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private val liveVersionFlow: Flow<String?> = systemApiFlow
-        .filterNotNull()
-        .mapLatest(::fetchVersion)
-        .onStart { emit(null) }
+    private val liveVersionFlow: Flow<String?> =
+        connectionState
+            .filterIsInstance<SyncthingConnectionState.Online>()
+            .mapLatest { fetchVersion(it.systemApi) }
+            .onStart { emit(null) }
 
-    val uiState: StateFlow<AboutUiState> = combine(
-        localInfoFlow,
-        liveVersionFlow,
-    ) { localInfo, liveVersion ->
-        if (localInfo == null) {
-            AboutUiState.Loading
-        } else {
-            AboutUiState.Content(
-                appVersion = appVersion,
-                syncthingVersion = liveVersion ?: localInfo.cachedVersion,
-                dbSizeBytes = localInfo.dbSizeBytes,
-                fileLimit = localInfo.fileLimit,
+    val uiState: StateFlow<AboutUiState> =
+        combine(
+                localInfoFlow,
+                liveVersionFlow,
+            ) { localInfo, liveVersion ->
+                if (localInfo == null) {
+                    AboutUiState.Loading
+                } else {
+                    AboutUiState.Content(
+                        appVersion = appVersion,
+                        syncthingVersion = liveVersion ?: localInfo.cachedVersion,
+                        dbSizeBytes = localInfo.dbSizeBytes,
+                        fileLimit = localInfo.fileLimit,
+                    )
+                }
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.Lazily,
+                initialValue = AboutUiState.Loading,
             )
-        }
-    }.stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.Lazily,
-        initialValue = AboutUiState.Loading,
-    )
 
     private suspend fun fetchVersion(api: SyncthingSystemApi): String? =
         try {
@@ -104,18 +111,17 @@ class SettingsAboutViewModel(
         private const val TAG = "SettingsAboutViewModel"
 
         private fun readOpenFileLimit(): String? {
-            val shellCommand = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                "/system/bin/ulimit -n"
-            } else {
-                "ulimit -n"
-            }
-            return Util.runShellCommandGetOutput(shellCommand)
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() }
+            val shellCommand =
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    "/system/bin/ulimit -n"
+                } else {
+                    "ulimit -n"
+                }
+            return Util.runShellCommandGetOutput(shellCommand)?.trim()?.takeIf { it.isNotEmpty() }
         }
 
         fun factory(
-            systemApiFlow: StateFlow<SyncthingSystemApi?>,
+            connectionState: StateFlow<SyncthingConnectionState>,
             prefs: SharedPreferences,
             dbDir: File,
             appVersion: String?,
@@ -123,7 +129,7 @@ class SettingsAboutViewModel(
             initializer {
                 SettingsAboutViewModel(
                     appVersion = appVersion,
-                    systemApiFlow = systemApiFlow,
+                    connectionState = connectionState,
                     cachedBinaryVersion = {
                         prefs.getString(Constants.PREF_LAST_BINARY_VERSION, null)
                     },

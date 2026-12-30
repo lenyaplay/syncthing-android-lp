@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -29,6 +30,15 @@ import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/**
+ * Reads and updates Syncthing device configs and caches the local device in [localDevice].
+ *
+ * - Reads use REST when [SyncthingConnectionState.Online] and fall back to local `config.xml`
+ *   otherwise (or on I/O / HTTP 5xx).
+ * - Writes go via REST when `Online`, directly to `config.xml` when `Offline`, and fail with
+ *   [SyncthingTransitioningException] while `Transitioning` (with optimistic update + rollback for
+ *   [localDevice]).
+ */
 @Singleton
 class DeviceRepository(
     private val clientHolder: SyncthingClientHolder,
@@ -89,9 +99,11 @@ class DeviceRepository(
 
     init {
         appScope.launch {
-            clientHolder.configApiFlow.collectLatest {
-                reloadLocalDevice()
-            }
+            clientHolder.connectionState
+                .filter { it !is SyncthingConnectionState.Transitioning }
+                .collectLatest {
+                    reloadLocalDevice()
+                }
         }
         appScope.launch {
             localConfig.configReplaced.collectLatest {
@@ -108,10 +120,6 @@ class DeviceRepository(
         }
     }
 
-    /**
-     * Loads the local device configuration via Syncthing REST API when available, falling back to
-     * local `config.xml` if offline, on I/O failure, or on HTTP 5xx.
-     */
     suspend fun reloadLocalDevice(): Result<DeviceConfigDto> {
         val versionBefore = writeVersion.get()
         val localId =
@@ -141,10 +149,6 @@ class DeviceRepository(
         return result
     }
 
-    /**
-     * Updates the local device's display name (`PATCH /rest/config/devices/{id}`) with optimistic
-     * state update and rollback on failure.
-     */
     suspend fun setLocalDeviceName(name: String): Result<Unit> =
         appScope
             .async {
@@ -163,13 +167,10 @@ class DeviceRepository(
             }
             .await()
 
-    /**
-     * Applies partial changes to a device (`PATCH /rest/config/devices/{id}`).
-     *
-     * Falls back to local `config.xml` only when offline (`configApi == null`), avoiding racing
-     * against a live Syncthing Core process on transient I/O or 503 errors.
-     */
     suspend fun patchDevice(deviceId: String, patch: PatchDeviceConfigDto): Result<Unit> {
+        if (deviceId.isBlank()) {
+            return Result.failure(IllegalArgumentException("Device ID is blank"))
+        }
         if (patch.isEmpty()) return Result.success(Unit)
         return appScope
             .async {
@@ -180,10 +181,6 @@ class DeviceRepository(
             .await()
     }
 
-    /**
-     * Loads all devices (including the local device) via Syncthing REST API when available, falling
-     * back to local `config.xml` if offline, on I/O failure, or on HTTP 5xx.
-     */
     suspend fun getAllDevices(): Result<List<DeviceConfigDto>> =
         fetchAllDevices().map { it.sortedWith(DEVICES_COMPARATOR) }
 
@@ -208,18 +205,16 @@ class DeviceRepository(
     }
 
     /**
-     * Loads a single device by [deviceId] via REST API when available, falling back to local
-     * `config.xml` if offline, on I/O failure, or on HTTP 5xx.
-     *
-     * Returns `Result.success(null)` if the device does not exist (including HTTP 404).
+     * Returns `Result.success(null)` if the device does not exist (including HTTP 404), or
+     * `Result.failure(IllegalArgumentException)` if [deviceId] is blank.
      */
     suspend fun getDevice(deviceId: String): Result<DeviceConfigDto?> {
         if (deviceId.isBlank()) {
-            return Result.success(null)
+            return Result.failure(IllegalArgumentException("Device ID is blank"))
         }
 
         val configApi =
-            clientHolder.configApiFlow.value
+            clientHolder.onlineOrNull?.configApi
                 ?: return localConfig.getDevices().map { devices ->
                     devices.firstOrNull { it.deviceID == deviceId }
                 }
@@ -237,10 +232,10 @@ class DeviceRepository(
     }
 
     /**
-     * Resolves the local device ID using:
+     * Resolves the local device ID in order:
      * 1. Cached value in `SharedPreferences`
-     * 2. REST `GET /rest/system/status` (`myID`)
-     * 3. Native binary `syncthing device-id` (offline fallback)
+     * 2. REST `GET /rest/system/status` (`myID`) when [SyncthingConnectionState.Online]
+     * 3. Native binary `syncthing device-id` (fallback when not online or on I/O / HTTP 5xx)
      */
     suspend fun getLocalDeviceId(): Result<String> {
         getCachedLocalDeviceId()
@@ -249,7 +244,7 @@ class DeviceRepository(
                 return Result.success(it)
             }
 
-        val systemApi = clientHolder.systemApiFlow.value ?: return readOfflineLocalDeviceId()
+        val systemApi = clientHolder.onlineOrNull?.systemApi ?: return readOfflineLocalDeviceId()
         return runRestWithFallback(
             restCall = {
                 val myId = systemApi.getStatus().myID.takeIf { it.isNotBlank() }
@@ -273,6 +268,11 @@ class DeviceRepository(
         deviceId: String,
         patch: PatchDeviceConfigDto,
     ): Result<Unit> {
+        val state = clientHolder.connectionState.value
+        if (state is SyncthingConnectionState.Transitioning) {
+            return Result.failure(SyncthingTransitioningException(state))
+        }
+
         val isLocal = _localDevice.value?.deviceID == deviceId
         if (isLocal) {
             inFlightWrites.incrementAndGet()
@@ -284,19 +284,18 @@ class DeviceRepository(
         }
 
         return try {
-            val configApi = clientHolder.configApiFlow.value
             val result =
-                if (configApi == null) {
-                    localConfig.patchDevice(deviceId, patch)
-                } else {
-                    try {
-                        configApi.patchDevice(deviceId, patch)
-                        Result.success(Unit)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        Result.failure(e)
-                    }
+                when (state) {
+                    is SyncthingConnectionState.Online ->
+                        try {
+                            state.configApi.patchDevice(deviceId, patch)
+                            Result.success(Unit)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Result.failure(e)
+                        }
+                    is SyncthingConnectionState.Offline -> localConfig.patchDevice(deviceId, patch)
                 }
 
             if (result.isFailure && isLocal) {
@@ -329,7 +328,7 @@ class DeviceRepository(
         }
 
     private suspend fun fetchAllDevices(): Result<List<DeviceConfigDto>> {
-        val configApi = clientHolder.configApiFlow.value ?: return localConfig.getDevices()
+        val configApi = clientHolder.onlineOrNull?.configApi ?: return localConfig.getDevices()
         return runRestWithFallback(
             restCall = { Result.success(configApi.getDevices()) },
             shouldFallbackOnHttp = { it.code() in 500..599 },
