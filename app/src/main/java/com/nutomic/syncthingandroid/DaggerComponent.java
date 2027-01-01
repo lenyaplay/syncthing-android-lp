@@ -3,6 +3,7 @@ package com.nutomic.syncthingandroid;
 import android.content.Context;
 
 import com.nutomic.syncthingandroid.device.DeviceActivity;
+import com.nutomic.syncthingandroid.events.EventModule;
 import com.nutomic.syncthingandroid.folder.FolderActivity;
 import com.nutomic.syncthingandroid.activities.MainActivity;
 import com.nutomic.syncthingandroid.activities.PhotoShootActivity;
@@ -16,7 +17,6 @@ import com.nutomic.syncthingandroid.onboarding.OnboardingActivity;
 import com.nutomic.syncthingandroid.recentchanges.RecentChangesActivity;
 import com.nutomic.syncthingandroid.receiver.AppConfigReceiver;
 import com.nutomic.syncthingandroid.service.RunConditionMonitor;
-import com.nutomic.syncthingandroid.service.EventProcessor;
 import com.nutomic.syncthingandroid.service.RestApi;
 import com.nutomic.syncthingandroid.service.SyncthingRunnable;
 import com.nutomic.syncthingandroid.service.SyncthingService;
@@ -32,7 +32,8 @@ import dagger.Component;
 @Component(modules = {
         SyncthingModule.class,
         NetworkModule.class,
-        CoroutineScopesModule.class
+        CoroutineScopesModule.class,
+        EventModule.class
 })
 public interface DaggerComponent {
     void inject(AppConfigReceiver appConfigReceiver);
@@ -40,8 +41,6 @@ public interface DaggerComponent {
     void inject(DeviceActivity activity);
 
     void inject(DeviceListFragment fragment);
-
-    void inject(EventProcessor eventProcessor);
 
     void inject(FolderActivity activity);
 

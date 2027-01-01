@@ -49,10 +49,7 @@ public class RemoteCompletion {
         synchronized(mDeviceFolderMapLock) {
             for (Map.Entry<Connection, HashMap<String, RemoteCompletionInfo>> folderMapEntry : mDeviceFolderMap.values()) {
                 HashMap<String, RemoteCompletionInfo> folderMap = folderMapEntry.getValue();
-                if (folderMap.containsKey(folderId)) {
-                    folderMap.remove(folderId);
-                    break;
-                }
+                folderMap.remove(folderId);
             }
         }
     }
@@ -339,7 +336,10 @@ public class RemoteCompletion {
      * Returns the first characters of the device ID for logging purposes.
      */
     public String getShortenedDeviceId(String deviceId) {
-        return (TextUtils.isEmpty(deviceId) ? "" : deviceId.substring(0, 7));
+        if (deviceId == null || deviceId.isEmpty()) {
+            return "";
+        }
+        return deviceId.length() <= 7 ? deviceId : deviceId.substring(0, 7);
     }
 
     /**

@@ -3,6 +3,7 @@ package com.nutomic.syncthingandroid.http.retrofit
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingClusterApi
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingConfigApi
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingDbApi
+import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingEventsApi
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingSystemApi
 
 sealed interface SyncthingConnectionState {
@@ -19,14 +20,14 @@ sealed interface SyncthingConnectionState {
     }
 
     /**
-     * Syncthing core is active — all four REST API clients are atomically available in a single
-     * snapshot.
+     * Syncthing core is active — REST API clients are atomically available in a single snapshot.
      */
     data class Online(
         val configApi: SyncthingConfigApi,
         val dbApi: SyncthingDbApi,
         val systemApi: SyncthingSystemApi,
         val clusterApi: SyncthingClusterApi,
+        val eventsApi: SyncthingEventsApi? = null,
     ) : SyncthingConnectionState
 }
 

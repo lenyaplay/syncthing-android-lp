@@ -3,6 +3,7 @@ package com.nutomic.syncthingandroid.http.retrofit
 import com.google.common.truth.Truth.assertThat
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.GuiConfigDto
 import com.nutomic.syncthingandroid.service.Constants
+import kotlinx.serialization.json.Json
 import org.junit.Test
 import java.net.URL
 
@@ -59,5 +60,19 @@ class SyncthingClientHolderAndGuiParseTest {
         val unixSocket = GuiConfigDto(address = "unix:///tmp/syncthing.sock")
         assertThat(unixSocket.bindHost).isNull()
         assertThat(unixSocket.bindPort).isEqualTo(Constants.DEFAULT_WEBGUI_TCP_PORT)
+    }
+
+    /** Verifies Option B long-poll setup: reconfigure exposes a dedicated eventsApi and clears it offline. */
+    @Test
+    fun reconfigure_exposesEventsApiAndClearsOnOffline() {
+        val holder = SyncthingClientHolder(Json { ignoreUnknownKeys = true })
+        assertThat(holder.eventsApi).isNull()
+
+        holder.reconfigure(URL("http://127.0.0.1:8384"), "test-key")
+        assertThat(holder.eventsApi).isNotNull()
+        assertThat(holder.onlineOrNull?.eventsApi).isNotNull()
+
+        holder.markOffline()
+        assertThat(holder.eventsApi).isNull()
     }
 }

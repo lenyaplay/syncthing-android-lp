@@ -5,6 +5,7 @@ import com.nutomic.syncthingandroid.http.retrofit.TrafficTags.addStatsTagInterce
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingClusterApi
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingConfigApi
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingDbApi
+import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingEventsApi
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingSystemApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -16,6 +17,7 @@ import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import java.net.Proxy
 import java.net.URL
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 import javax.net.ssl.SSLSocketFactory
@@ -58,6 +60,9 @@ class SyncthingClientHolder @Inject constructor(private val json: Json) {
     val clusterApi: SyncthingClusterApi?
         get() = onlineOrNull?.clusterApi
 
+    val eventsApi: SyncthingEventsApi?
+        get() = onlineOrNull?.eventsApi
+
     @Synchronized
     fun setRestartHandler(handler: Runnable?) {
         restartHandler = handler
@@ -76,11 +81,26 @@ class SyncthingClientHolder @Inject constructor(private val json: Json) {
         val newClient = buildClient(apiKey, sslSocketFactory, trustManager)
         client = newClient
 
+        val converterFactory = json.asConverterFactory("application/json".toMediaType())
         val retrofit =
             Retrofit.Builder()
                 .baseUrl(normalizedBaseUrl)
                 .client(newClient)
-                .addConverterFactory(json.asConverterFactory("application/json".toMediaType()))
+                .addConverterFactory(converterFactory)
+                .build()
+
+        // Share dispatcher, connectionPool, TLS, and interceptors with newClient so
+        // shutdownClient(oldClient) tears down both cleanly.
+        val eventsClient =
+            newClient
+                .newBuilder()
+                .readTimeout(EVENTS_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                .build()
+        val eventsRetrofit =
+            Retrofit.Builder()
+                .baseUrl(normalizedBaseUrl)
+                .client(eventsClient)
+                .addConverterFactory(converterFactory)
                 .build()
 
         _connectionState.value =
@@ -89,6 +109,7 @@ class SyncthingClientHolder @Inject constructor(private val json: Json) {
                 dbApi = retrofit.create(SyncthingDbApi::class.java),
                 systemApi = retrofit.create(SyncthingSystemApi::class.java),
                 clusterApi = retrofit.create(SyncthingClusterApi::class.java),
+                eventsApi = eventsRetrofit.create(SyncthingEventsApi::class.java),
             )
         oldClient?.let { shutdownClient(it) }
     }
@@ -158,6 +179,8 @@ class SyncthingClientHolder @Inject constructor(private val json: Json) {
     }
 
     companion object {
+        const val EVENTS_READ_TIMEOUT_SECONDS = 70L
+
         /**
          * Normalizes wildcard bind hosts so OkHttp receives a valid loopback URL:
          * - `""` (from Go `:port`) and `"0.0.0.0"` -> `"127.0.0.1"`

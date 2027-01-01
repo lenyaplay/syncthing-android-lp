@@ -19,6 +19,7 @@ import com.nutomic.syncthingandroid.http.PollWebGuiAvailableTask;
 import com.nutomic.syncthingandroid.http.SyncthingTrustManager;
 import com.nutomic.syncthingandroid.http.retrofit.CustomRunConditionsApplier;
 import com.nutomic.syncthingandroid.http.retrofit.IgnoredConfigRepository;
+import com.nutomic.syncthingandroid.http.retrofit.SyncStatusRepository;
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder;
 import com.nutomic.syncthingandroid.http.retrofit.VersioningCleanupManager;
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto;
@@ -61,6 +62,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 
 import javax.inject.Inject;
+import kotlinx.coroutines.Job;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManager;
 
@@ -247,7 +249,9 @@ public class SyncthingService extends Service {
 
     private @Nullable RestApi mRestApi = null;
 
-    private @Nullable EventProcessor mEventProcessor = null;
+    private @Nullable Job mSyncSummaryJob = null;
+    private int mLastOnlineDeviceCount = 0;
+    private int mLastTotalSyncCompletion = -1;
 
     private @Nullable RunConditionMonitor mRunConditionMonitor = null;
 
@@ -271,6 +275,8 @@ public class SyncthingService extends Service {
     CustomRunConditionsApplier mCustomRunConditionsApplier;
     @Inject
     VersioningCleanupManager mVersioningCleanupManager;
+    @Inject
+    SyncStatusRepository mSyncStatusRepository;
 
     private final Runnable mDeferredRestart = this::handleRestartAction;
     private final Runnable mDeferredResetDatabase = this::handleResetDatabaseAction;
@@ -318,6 +324,24 @@ public class SyncthingService extends Service {
         mSyncthingClientHolder.setRestartHandler(() -> {
             mHandler.removeCallbacks(mDeferredRestart);
             mHandler.post(mDeferredRestart);
+        });
+        mSyncSummaryJob = mSyncStatusRepository.observeSyncSummary(summary -> {
+            if (mDestroyed || mCurrentState != State.ACTIVE || mNotificationHandler == null) {
+                return;
+            }
+            int onlineDeviceCount = summary.getOnlineDeviceCount();
+            int totalSyncCompletion = summary.getTotalSyncCompletion();
+            if (onlineDeviceCount == mLastOnlineDeviceCount
+                    && totalSyncCompletion == mLastTotalSyncCompletion) {
+                return;
+            }
+            mNotificationHandler.updatePersistentNotification(
+                    SyncthingService.this,
+                    false,
+                    onlineDeviceCount,
+                    totalSyncCompletion);
+            mLastOnlineDeviceCount = onlineDeviceCount;
+            mLastTotalSyncCompletion = totalSyncCompletion;
         });
     }
 
@@ -791,11 +815,6 @@ public class SyncthingService extends Service {
         }
 
         mRestApi.syncConfigOnOnline();
-
-        if (mEventProcessor == null) {
-            mEventProcessor = new EventProcessor(SyncthingService.this, mRestApi);
-            mEventProcessor.start();
-        }
     }
 
     @Override
@@ -823,6 +842,10 @@ public class SyncthingService extends Service {
         }
         if (mVersioningCleanupManager != null) {
             mVersioningCleanupManager.cancelPendingTimer();
+        }
+        if (mSyncSummaryJob != null) {
+            mSyncSummaryJob.cancel(null);
+            mSyncSummaryJob = null;
         }
         if (mNotificationHandler != null) {
             mNotificationHandler.setAppShutdownInProgress(true);
@@ -891,11 +914,6 @@ public class SyncthingService extends Service {
         if (mPollWebGuiAvailableTask != null) {
             mPollWebGuiAvailableTask.cancelRequestsAndCallback();
             mPollWebGuiAvailableTask = null;
-        }
-
-        if (mEventProcessor != null) {
-            mEventProcessor.stop();
-            mEventProcessor = null;
         }
 
         if (mNotificationHandler != null) {
@@ -981,6 +999,10 @@ public class SyncthingService extends Service {
         }
         Log.i(TAG, "onServiceStateChange: from " + mCurrentState + " to " + newState);
         mCurrentState = newState;
+        if (newState != State.ACTIVE) {
+            mLastOnlineDeviceCount = 0;
+            mLastTotalSyncCompletion = -1;
+        }
         mMulticastLockController.setSyncthingRunning(newState == State.STARTING || newState == State.ACTIVE);
         mHandler.post(() -> {
             mNotificationHandler.updatePersistentNotification(this);
