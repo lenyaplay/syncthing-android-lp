@@ -18,13 +18,12 @@ import com.nutomic.syncthingandroid.SyncthingApp;
 import com.nutomic.syncthingandroid.folder.FolderActivity;
 import com.nutomic.syncthingandroid.activities.MainActivity;
 import com.nutomic.syncthingandroid.activities.SyncthingActivity;
-import com.nutomic.syncthingandroid.model.Folder;
+import com.nutomic.syncthingandroid.http.retrofit.FolderRepository;
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto;
 import com.nutomic.syncthingandroid.service.AppPrefs;
 import com.nutomic.syncthingandroid.service.Constants;
 import com.nutomic.syncthingandroid.service.RestApi;
 import com.nutomic.syncthingandroid.service.SyncthingService;
-import com.nutomic.syncthingandroid.util.ConfigRouter;
-import com.nutomic.syncthingandroid.util.ConfigXml.OpenConfigException;
 import com.nutomic.syncthingandroid.views.FoldersAdapter;
 
 import java.util.List;
@@ -42,9 +41,8 @@ public class FolderListFragment extends ListFragment implements SyncthingService
     private Boolean ENABLE_DEBUG_LOG = false;
     private Boolean ENABLE_VERBOSE_LOG = false;
 
-    private ConfigRouter mConfigRouter = null;
-
     @Inject SharedPreferences mPreferences;
+    @Inject FolderRepository mFolderRepository;
 
     private Runnable mUpdateListRunnable = new Runnable() {
         @Override
@@ -89,6 +87,7 @@ public class FolderListFragment extends ListFragment implements SyncthingService
     @Override
     public void onResume() {
         super.onResume();
+        mFolderRepository.refreshAsync();
         if (mLastVisibleToUser) {
             startUpdateListHandler();
         }
@@ -117,6 +116,7 @@ public class FolderListFragment extends ListFragment implements SyncthingService
         setHasOptionsMenu(true);
         setEmptyText(getString(R.string.folder_list_empty));
         getListView().setOnItemClickListener(this);
+        mFolderRepository.observeFolders(getViewLifecycleOwner(), this::applyFolders);
     }
 
     /**
@@ -147,20 +147,19 @@ public class FolderListFragment extends ListFragment implements SyncthingService
         if (activity == null || getView() == null || activity.isFinishing()) {
             return;
         }
-        if (mConfigRouter == null) {
-            mConfigRouter = new ConfigRouter(activity);
-        }
-        List<Folder> folders;
-        RestApi restApi = activity.getApi();
-        try {
-            folders = mConfigRouter.getFolders(restApi);
-        } catch (OpenConfigException e) {
-            Log.e(TAG, "Failed to parse existing config. You will need support from here ...");
-            return;
-        }
+        List<FolderConfigDto> folders = mFolderRepository.getFolders().getValue();
         if (folders == null) {
             return;
         }
+        applyFolders(folders);
+    }
+
+    private void applyFolders(List<FolderConfigDto> folders) {
+        SyncthingActivity activity = (SyncthingActivity) getActivity();
+        if (activity == null || getView() == null || activity.isFinishing()) {
+            return;
+        }
+        RestApi restApi = activity.getApi();
         if (mAdapter == null) {
             mAdapter = new FoldersAdapter(activity);
             setListAdapter(mAdapter);
@@ -179,7 +178,7 @@ public class FolderListFragment extends ListFragment implements SyncthingService
     public void onItemClick(AdapterView<?> adapterView, View view, int i, long l) {
         Intent intent = new Intent(getActivity(), FolderActivity.class)
                 .putExtra(FolderActivity.EXTRA_IS_CREATE, false)
-                .putExtra(FolderActivity.EXTRA_FOLDER_ID, mAdapter.getItem(i).id);
+                .putExtra(FolderActivity.EXTRA_FOLDER_ID, mAdapter.getItem(i).getId());
         startActivity(intent);
     }
 
@@ -209,7 +208,7 @@ public class FolderListFragment extends ListFragment implements SyncthingService
             return;
         }
         RestApi restApi = activity.getApi();
-        if (restApi == null || !restApi.isConfigLoaded()) {
+        if (restApi == null || !restApi.isApiAvailable()) {
             Log.e(TAG, "rescanAll skipped because Syncthing is not running.");
             return;
         }

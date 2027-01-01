@@ -49,19 +49,19 @@ import com.nutomic.syncthingandroid.fragments.DeviceListFragment;
 import com.nutomic.syncthingandroid.fragments.DrawerFragment;
 import com.nutomic.syncthingandroid.fragments.FolderListFragment;
 import com.nutomic.syncthingandroid.fragments.StatusFragment;
+import com.nutomic.syncthingandroid.http.retrofit.DeviceRepository;
 import com.nutomic.syncthingandroid.http.retrofit.OptionsRepository;
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder;
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto;
 import com.nutomic.syncthingandroid.main.MainUiEffect;
 import com.nutomic.syncthingandroid.main.MainUiState;
 import com.nutomic.syncthingandroid.main.MainViewModel;
-import com.nutomic.syncthingandroid.model.Device;
 import com.nutomic.syncthingandroid.onboarding.OnboardingActivity;
 import com.nutomic.syncthingandroid.service.AppPrefs;
 import com.nutomic.syncthingandroid.service.Constants;
 import com.nutomic.syncthingandroid.service.RestApi;
 import com.nutomic.syncthingandroid.service.SyncthingService;
 import com.nutomic.syncthingandroid.service.SyncthingServiceBinder;
-import com.nutomic.syncthingandroid.util.ConfigRouter;
 import com.nutomic.syncthingandroid.util.PermissionUtil;
 import com.nutomic.syncthingandroid.util.Util;
 
@@ -95,6 +95,7 @@ public class MainActivity extends SyncthingActivity
     private AlertDialog mUsageReportingDialog;
     private String mRenderedUsageReportingReport;
     private Dialog mRestartDialog;
+    private boolean mLoadingQrDevice = false;
 
     private SyncthingService.State mSyncthingServiceState = SyncthingService.State.INIT;
 
@@ -114,9 +115,10 @@ public class MainActivity extends SyncthingActivity
     @Inject
     OptionsRepository mOptionsRepository;
     @Inject
+    DeviceRepository mDeviceRepository;
+    @Inject
     SyncthingClientHolder mClientHolder;
     private MainViewModel mViewModel;
-    private ConfigRouter mConfig;
     private final Handler mUIRefreshHandler = new Handler();
 
     private OnBackPressedCallback mBackPressedCallback = new OnBackPressedCallback(true) {
@@ -203,7 +205,6 @@ public class MainActivity extends SyncthingActivity
         ).get(MainViewModel.class);
         mViewModel.observeUiState(this, this::renderUsageReportingDialog);
         mViewModel.observeEffects(this, this::handleViewModelEffect);
-        mConfig = new ConfigRouter(MainActivity.this);
         ENABLE_VERBOSE_LOG = AppPrefs.getPrefVerboseLog(mPreferences);
         if (ENABLE_VERBOSE_LOG) {
             Util.testPathEllipsis();
@@ -455,17 +456,26 @@ public class MainActivity extends SyncthingActivity
             Toast.makeText(this, R.string.could_not_access_deviceid, Toast.LENGTH_SHORT).show();
             return;
         }
-        RestApi restApi = getApi();
-        List<Device> devices = mConfig.getDevices(restApi, true);
-        String deviceName = "";
-
-        for (Device d : devices) {
-            if (d.deviceID.equals(deviceId)) {
-                deviceName = d.getDisplayName();
-                break;
-            }
+        DeviceConfigDto cachedLocal = mDeviceRepository.getCachedLocalDevice();
+        if (cachedLocal != null) {
+            showDeviceIdDialog(cachedLocal.getDisplayName(), deviceId);
+            return;
         }
+        if (mLoadingQrDevice) {
+            return;
+        }
+        mLoadingQrDevice = true;
+        mDeviceRepository.loadLocalDevice(this, loaded -> {
+            mLoadingQrDevice = false;
+            if (isFinishing() || isDestroyed() || getSupportFragmentManager().isStateSaved()) {
+                return;
+            }
+            String deviceName = loaded != null ? loaded.getDisplayName() : "";
+            showDeviceIdDialog(deviceName, deviceId);
+        });
+    }
 
+    private void showDeviceIdDialog(String deviceName, String deviceId) {
         DeviceIdDialogFragment.Companion.show(
             getSupportFragmentManager(),
             deviceName.trim(),
@@ -628,7 +638,7 @@ public class MainActivity extends SyncthingActivity
         }
 
         RestApi restApi = getApi();
-        if (restApi == null || !restApi.isConfigLoaded()) {
+        if (restApi == null || !restApi.isApiAvailable()) {
             topRelTotalSyncProgress.setVisibility(View.GONE);
             return;
         }

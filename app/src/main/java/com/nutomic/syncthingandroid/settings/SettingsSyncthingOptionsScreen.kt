@@ -27,9 +27,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.EntryProviderScope
 import com.nutomic.syncthingandroid.R
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.GuiConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.OptionsConfigDto
-import com.nutomic.syncthingandroid.model.Folder
 import com.nutomic.syncthingandroid.service.Constants
 import com.nutomic.syncthingandroid.service.SyncthingService
 import com.nutomic.syncthingandroid.settings.syncthingoptions.SettingsSyncthingOptionsEffect
@@ -67,17 +67,16 @@ fun SettingsSyncthingOptionsScreen(
     val scope = LocalActivityScope.current
     val navigator = LocalSettingsNavigator.current
 
-    val isStServiceActive by
-        remember(stService, stServiceTick) {
-            derivedStateOf {
-                stService?.currentState == SyncthingService.State.ACTIVE &&
-                    stService.api?.isConfigLoaded == true
-            }
-        }
-
     val isTransitioning by vm.isTransitioning.collectAsStateWithLifecycle()
     val isOnline by vm.isOnline.collectAsStateWithLifecycle()
     val isUndoingIgnored by vm.isUndoingIgnored.collectAsStateWithLifecycle()
+
+    val isStServiceActive by
+        remember(stService, stServiceTick, isOnline) {
+            derivedStateOf {
+                stService?.currentState == SyncthingService.State.ACTIVE && isOnline
+            }
+        }
 
     val loadedLocalDevice by vm.localDevice.collectAsStateWithLifecycle()
     val canEditLocalDevice = loadedLocalDevice != null && !isTransitioning
@@ -329,13 +328,16 @@ fun SettingsSyncthingOptionsScreen(
         }
         item {
             ClearStVersionPreference(
-                stService = stService,
+                loadFolders = vm::getFoldersForVersionsCleanup,
                 enabled = isStServiceActive,
             )
         }
         item {
             SupportBundlePreference(
                 stService = stService,
+                resolveDeviceName = {
+                    loadedLocalDevice?.displayName ?: vm.getLocalDeviceDisplayName()
+                },
                 enabled = isStServiceActive,
             )
         }
@@ -350,18 +352,19 @@ fun SettingsSyncthingOptionsScreen(
 
 @Composable
 private fun ClearStVersionPreference(
-    stService: SyncthingService?,
+    loadFolders: suspend () -> Result<List<FolderConfigDto>>,
     enabled: Boolean,
 ) {
     val context = LocalContext.current
     val scope = LocalActivityScope.current
     var showAlert by rememberSaveable { mutableStateOf(false) }
+    var isClearing by remember { mutableStateOf(false) }
 
     Preference(
         title = { Text(stringResource(R.string.clear_stversions_title)) },
         summary = { Text(stringResource(R.string.clear_stversions_summary)) },
         onClick = { showAlert = true },
-        enabled = enabled,
+        enabled = enabled && !isClearing,
     )
     if (showAlert) {
         AlertDialog(
@@ -370,10 +373,26 @@ private fun ClearStVersionPreference(
             text = { Text(stringResource(R.string.clear_stversions_question)) },
             confirmButton = {
                 TextButton(
+                    enabled = !isClearing,
                     onClick = {
-                        stService?.api?.let { api ->
-                            scope.launch(Dispatchers.IO) {
-                                val folders = api.folders
+                        if (isClearing) return@TextButton
+                        isClearing = true
+                        showAlert = false
+                        scope.launch(Dispatchers.IO) {
+                            try {
+                                val folders =
+                                    loadFolders().getOrElse { error ->
+                                        Log.w(TAG, "Failed to load folders for versions cleanup", error)
+                                        withContext(Dispatchers.Main) {
+                                            Toast.makeText(
+                                                    context,
+                                                    R.string.generic_error,
+                                                    Toast.LENGTH_LONG,
+                                                )
+                                                .show()
+                                        }
+                                        return@launch
+                                    }
                                 if (clearStVersions(folders)) {
                                     withContext(Dispatchers.Main) {
                                         Toast.makeText(
@@ -384,7 +403,10 @@ private fun ClearStVersionPreference(
                                             .show()
                                     }
                                 }
-                                showAlert = false
+                            } finally {
+                                withContext(Dispatchers.Main) {
+                                    isClearing = false
+                                }
                             }
                         }
                     },
@@ -445,6 +467,7 @@ private fun UndoIgnoredDevicesFoldersPreference(
 @Composable
 private fun SupportBundlePreference(
     stService: SyncthingService?,
+    resolveDeviceName: suspend () -> String,
     enabled: Boolean,
 ) {
     val scope = LocalActivityScope.current
@@ -476,7 +499,7 @@ private fun SupportBundlePreference(
             stService?.api?.let { api ->
                 supportBundleState = SupportBundleDownloadState.DOWNLOADING
                 scope.launch(Dispatchers.IO) {
-                    val deviceName = api.localDevice.displayName
+                    val deviceName = resolveDeviceName()
                     val downloadDir = FileUtils.getExternalStorageDownloadsDirectory()
                     val targetFileName = "$downloadDir/syncthing-support-bundle_$deviceName.zip"
                     supportBundleFileName = targetFileName
@@ -500,7 +523,7 @@ private enum class SupportBundleDownloadState {
     FAILED,
 }
 
-private fun clearStVersions(folders: List<Folder>): Boolean {
+private fun clearStVersions(folders: List<FolderConfigDto>): Boolean {
     for (folder in folders) {
         val dir = File(folder.path + "/" + Constants.FOLDER_NAME_STVERSIONS)
         if (dir.exists() && dir.isDirectory) {

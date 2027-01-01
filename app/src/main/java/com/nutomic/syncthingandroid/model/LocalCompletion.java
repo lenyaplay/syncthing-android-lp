@@ -4,6 +4,7 @@ import android.util.Log;
 
 import com.google.common.reflect.TypeToken;
 import com.google.gson.Gson;
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto;
 
 import java.lang.reflect.Type;
 import java.util.AbstractMap.SimpleEntry;
@@ -42,15 +43,15 @@ public class LocalCompletion {
      * Updates folder information in the cache model
      * after a config update.
      */
-    public void updateFromConfig(final List<Folder> newFolders) {
+    public void updateFromConfig(final List<FolderConfigDto> newFolders) {
         synchronized(mFolderMapLock) {
             // Handle folders that were removed from the config.
             List<String> removedFolders = new ArrayList<>();
             Boolean folderFound;
             for (String folderId : mFolderMap.keySet()) {
                 folderFound = false;
-                for (Folder folder : newFolders) {
-                    if (folder.id.equals(folderId)) {
+                for (FolderConfigDto folder : newFolders) {
+                    if (folder.getId().equals(folderId)) {
                         folderFound = true;
                         break;
                     }
@@ -67,11 +68,11 @@ public class LocalCompletion {
             }
 
             // Handle folders that were added to the config.
-            for (Folder folder : newFolders) {
-                if (!mFolderMap.containsKey(folder.id)) {
-                    LogV("updateFromConfig: Add folder '" + folder.id + "' to cache model.");
+            for (FolderConfigDto folder : newFolders) {
+                if (!mFolderMap.containsKey(folder.getId())) {
+                    LogV("updateFromConfig: Add folder '" + folder.getId() + "' to cache model.");
                     mFolderMap.put(
-                            folder.id,
+                            folder.getId(),
                             new SimpleEntry(
                                     new FolderStatus(),
                                     new CachedFolderStatus()

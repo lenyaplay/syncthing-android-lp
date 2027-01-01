@@ -1,5 +1,10 @@
 package com.nutomic.syncthingandroid.http.retrofit
 
+import androidx.core.util.Consumer
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.nutomic.syncthingandroid.ApplicationScope
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.CreateFolderConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto
@@ -10,8 +15,16 @@ import com.nutomic.syncthingandroid.util.FileUtils
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -20,6 +33,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import retrofit2.HttpException
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -29,6 +44,8 @@ import javax.inject.Singleton
  * - Config reads use REST when [SyncthingConnectionState.Online], fall back to local `config.xml`
  *   when `Offline` (or on I/O / HTTP 5xx while still not `Transitioning`), and fail with
  *   [SyncthingTransitioningException] while `Transitioning`.
+ * - Maintains an immutable in-memory [folders] snapshot refreshed on connection transitions,
+ *   config replacement, successful writes, and [refreshAsync].
  * - Config writes (`addFolder`, `updateFolder`, `deleteFolder`) are serialized via [writeMutex] on
  *   [appScope]: they go via REST when `Online`, directly to `config.xml` when `Offline`, and fail
  *   with [SyncthingTransitioningException] while `Transitioning`.
@@ -41,8 +58,26 @@ class FolderRepository(
     private val tildeAbsolutePath: String,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val rawConfigMutator: RawConfigMutator = RawConfigMutator(clientHolder, appScope),
+    observeState: Boolean = true,
 ) {
+    private val _folders = MutableStateFlow<List<FolderConfigDto>?>(null)
+    val folders: StateFlow<List<FolderConfigDto>?> = _folders.asStateFlow()
+
+    private class InFlightReload<T>(
+        val state: SyncthingConnectionState,
+        val gen: Long,
+        val version: Long,
+        val deferred: Deferred<Result<T>>,
+    )
+
     private val writeMutex = Mutex()
+    private val reloadLock = Any()
+    private var inFlightFoldersReload: InFlightReload<List<FolderConfigDto>>? = null
+    private val writeVersion = AtomicLong(0L)
+    private val cacheGeneration = AtomicLong(0L)
+    private val foldersReloadSeq = AtomicLong(0L)
+    private var lastAppliedFoldersReloadSeq = 0L
+    private val inFlightWrites = AtomicInteger(0)
 
     @Inject
     constructor(
@@ -57,7 +92,84 @@ class FolderRepository(
         tildeAbsolutePath = FileUtils.getSyncthingTildeAbsolutePath(),
         ioDispatcher = Dispatchers.IO,
         rawConfigMutator = rawConfigMutator,
+        observeState = true,
     )
+
+    init {
+        if (observeState) {
+            appScope.launch {
+                clientHolder.connectionState.collectLatest { state ->
+                    cacheGeneration.incrementAndGet()
+                    if (state is SyncthingConnectionState.Transitioning) {
+                        return@collectLatest
+                    }
+                    reloadFolders()
+                }
+            }
+            appScope.launch {
+                localConfig.configReplaced.collectLatest {
+                    invalidateCache()
+                    if (clientHolder.connectionState.value !is SyncthingConnectionState.Transitioning) {
+                        reloadFolders()
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun invalidateCache() {
+        writeMutex.withLock {
+            writeVersion.incrementAndGet()
+            cacheGeneration.incrementAndGet()
+            lastAppliedFoldersReloadSeq = foldersReloadSeq.incrementAndGet()
+            _folders.value = null
+        }
+    }
+
+    fun refreshAsync() {
+        appScope.launch { reloadFolders() }
+    }
+
+    fun getCachedFolders(): List<FolderConfigDto> = _folders.value.orEmpty()
+
+    fun getCachedFolderById(folderId: String): FolderConfigDto? =
+        _folders.value?.firstOrNull { it.id == folderId }
+
+    fun getCachedSharedFolders(deviceId: String): List<FolderConfigDto> =
+        _folders.value.orEmpty().filter { folder ->
+            folder.devices.any { it.deviceID == deviceId }
+        }
+
+    fun observeFolders(
+        owner: LifecycleOwner,
+        onFolders: Consumer<List<FolderConfigDto>>,
+    ) {
+        owner.lifecycleScope.launch {
+            owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                withContext(Dispatchers.Main.immediate) {
+                    folders.filterNotNull().collect { list ->
+                        onFolders.accept(list)
+                    }
+                }
+            }
+        }
+    }
+
+    fun loadFolders(
+        owner: LifecycleOwner,
+        onSuccess: Consumer<List<FolderConfigDto>>,
+        onError: Consumer<Throwable>,
+    ) {
+        owner.lifecycleScope.launch {
+            val result = reloadFolders()
+            withContext(Dispatchers.Main.immediate) {
+                result.fold(
+                    onSuccess = { onSuccess.accept(it) },
+                    onFailure = { onError.accept(it) },
+                )
+            }
+        }
+    }
 
     suspend fun addFolder(folder: CreateFolderConfigDto): Result<Unit> {
         if (folder.id.isBlank()) {
@@ -70,14 +182,28 @@ class FolderRepository(
         return appScope
             .async {
                 writeMutex.withLock {
-                    when (val state = clientHolder.connectionState.value) {
-                        is SyncthingConnectionState.Online ->
-                            rawConfigMutator.withOnlineWriteLock(state) {
-                                addFolderOnlineLocked(state, folder)
+                    val state = clientHolder.connectionState.value
+                    if (state is SyncthingConnectionState.Transitioning) {
+                        return@withLock Result.failure(SyncthingTransitioningException(state))
+                    }
+                    inFlightWrites.incrementAndGet()
+                    writeVersion.incrementAndGet()
+                    try {
+                        val result =
+                            when (state) {
+                                is SyncthingConnectionState.Online ->
+                                    rawConfigMutator.withOnlineWriteLock(state) {
+                                        addFolderOnlineLocked(state, folder)
+                                    }
+                                is SyncthingConnectionState.Offline -> localConfig.addFolder(folder)
                             }
-                        is SyncthingConnectionState.Offline -> localConfig.addFolder(folder)
-                        is SyncthingConnectionState.Transitioning ->
-                            Result.failure(SyncthingTransitioningException(state))
+                        if (result.isSuccess) {
+                            refreshFoldersAfterWriteLocked(state)
+                        }
+                        result
+                    } finally {
+                        writeVersion.incrementAndGet()
+                        inFlightWrites.decrementAndGet()
                     }
                 }
             }
@@ -143,20 +269,40 @@ class FolderRepository(
         return appScope
             .async {
                 writeMutex.withLock {
-                    when (val state = clientHolder.connectionState.value) {
-                        is SyncthingConnectionState.Online ->
-                            rawConfigMutator.withOnlineWriteLock(state) {
-                                executeRestWrite {
-                                    if (isPathSegmentSafe(folder.id)) {
-                                        state.configApi.replaceFolder(folder.id, folder)
-                                    } else {
-                                        state.configApi.upsertFolder(folder)
+                    val state = clientHolder.connectionState.value
+                    if (state is SyncthingConnectionState.Transitioning) {
+                        return@withLock Result.failure(SyncthingTransitioningException(state))
+                    }
+                    inFlightWrites.incrementAndGet()
+                    writeVersion.incrementAndGet()
+                    try {
+                        val result =
+                            when (state) {
+                                is SyncthingConnectionState.Online ->
+                                    rawConfigMutator.withOnlineWriteLock(state) {
+                                        executeRestWrite {
+                                            if (isPathSegmentSafe(folder.id)) {
+                                                state.configApi.replaceFolder(folder.id, folder)
+                                            } else {
+                                                state.configApi.upsertFolder(folder)
+                                            }
+                                        }
                                     }
-                                }
+                                is SyncthingConnectionState.Offline ->
+                                    localConfig.updateFolder(folder)
                             }
-                        is SyncthingConnectionState.Offline -> localConfig.updateFolder(folder)
-                        is SyncthingConnectionState.Transitioning ->
-                            Result.failure(SyncthingTransitioningException(state))
+                        if (result.isSuccess && _folders.value != null && clientHolder.connectionState.value === state) {
+                            val normalized = folder.normalizePath()
+                            val updated =
+                                _folders.value
+                                    .orEmpty()
+                                    .filterNot { it.id == normalized.id } + normalized
+                            _folders.value = updated.sortedWith(FOLDERS_COMPARATOR)
+                        }
+                        result
+                    } finally {
+                        writeVersion.incrementAndGet()
+                        inFlightWrites.decrementAndGet()
                     }
                 }
             }
@@ -171,18 +317,33 @@ class FolderRepository(
         return appScope
             .async {
                 writeMutex.withLock {
-                    when (val state = clientHolder.connectionState.value) {
-                        is SyncthingConnectionState.Online ->
-                            if (isPathSegmentSafe(folderId)) {
-                                rawConfigMutator.withOnlineWriteLock(state) {
-                                    executeRestWrite { state.configApi.deleteFolder(folderId) }
-                                }
-                            } else {
-                                deleteFolderViaReplaceOnlineLocked(folderId)
+                    val state = clientHolder.connectionState.value
+                    if (state is SyncthingConnectionState.Transitioning) {
+                        return@withLock Result.failure(SyncthingTransitioningException(state))
+                    }
+                    inFlightWrites.incrementAndGet()
+                    writeVersion.incrementAndGet()
+                    try {
+                        val result =
+                            when (state) {
+                                is SyncthingConnectionState.Online ->
+                                    if (isPathSegmentSafe(folderId)) {
+                                        rawConfigMutator.withOnlineWriteLock(state) {
+                                            executeRestWrite { state.configApi.deleteFolder(folderId) }
+                                        }
+                                    } else {
+                                        deleteFolderViaReplaceOnlineLocked(folderId)
+                                    }
+                                is SyncthingConnectionState.Offline ->
+                                    localConfig.deleteFolder(folderId)
                             }
-                        is SyncthingConnectionState.Offline -> localConfig.deleteFolder(folderId)
-                        is SyncthingConnectionState.Transitioning ->
-                            Result.failure(SyncthingTransitioningException(state))
+                        if (result.isSuccess && _folders.value != null && clientHolder.connectionState.value === state) {
+                            _folders.value = _folders.value.orEmpty().filterNot { it.id == folderId }
+                        }
+                        result
+                    } finally {
+                        writeVersion.incrementAndGet()
+                        inFlightWrites.decrementAndGet()
                     }
                 }
             }
@@ -222,13 +383,101 @@ class FolderRepository(
             Result.failure(e)
         }
 
-    suspend fun getFolders(): Result<List<FolderConfigDto>> {
+    suspend fun getFolders(): Result<List<FolderConfigDto>> = reloadFolders()
+
+    suspend fun reloadFolders(force: Boolean = false): Result<List<FolderConfigDto>> {
+        val stateAtStart = clientHolder.connectionState.value
+        if (stateAtStart is SyncthingConnectionState.Transitioning) {
+            return Result.failure(SyncthingTransitioningException(stateAtStart))
+        }
+        val versionBefore = writeVersion.get()
+        val genBefore = cacheGeneration.get()
+        val entry =
+            synchronized(reloadLock) {
+                val existing = inFlightFoldersReload
+                if (
+                    !force &&
+                        inFlightWrites.get() == 0 &&
+                        existing != null &&
+                        existing.deferred.isActive &&
+                        existing.state === stateAtStart &&
+                        existing.gen == genBefore &&
+                        existing.version == versionBefore
+                ) {
+                    existing
+                } else {
+                    val seq = foldersReloadSeq.incrementAndGet()
+                    val createdDeferred =
+                        appScope.async(start = CoroutineStart.LAZY) {
+                            fetchAndStoreFolders(stateAtStart, genBefore, versionBefore, seq)
+                        }
+                    val created =
+                        InFlightReload(stateAtStart, genBefore, versionBefore, createdDeferred)
+                    inFlightFoldersReload = created
+                    createdDeferred.invokeOnCompletion {
+                        synchronized(reloadLock) {
+                            if (inFlightFoldersReload === created) {
+                                inFlightFoldersReload = null
+                            }
+                        }
+                    }
+                    created
+                }
+            }
+        entry.deferred.start()
+        return entry.deferred.await()
+    }
+
+    private suspend fun fetchAndStoreFolders(
+        stateAtStart: SyncthingConnectionState,
+        genBefore: Long,
+        versionBefore: Long,
+        seq: Long,
+    ): Result<List<FolderConfigDto>> {
+        val result = fetchFoldersForState(stateAtStart)
+        result.onSuccess { loaded ->
+            if (
+                clientHolder.connectionState.value === stateAtStart &&
+                    cacheGeneration.get() == genBefore &&
+                    inFlightWrites.get() == 0 &&
+                    writeVersion.get() == versionBefore
+            ) {
+                writeMutex.withLock {
+                    if (
+                        seq > lastAppliedFoldersReloadSeq &&
+                            clientHolder.connectionState.value === stateAtStart &&
+                            cacheGeneration.get() == genBefore &&
+                            inFlightWrites.get() == 0 &&
+                            writeVersion.get() == versionBefore
+                    ) {
+                        lastAppliedFoldersReloadSeq = seq
+                        _folders.value = loaded
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    private suspend fun refreshFoldersAfterWriteLocked(state: SyncthingConnectionState) {
+        if (clientHolder.connectionState.value !== state) return
+        val refreshed = fetchFoldersForState(state)
+        refreshed.onSuccess { loaded ->
+            if (clientHolder.connectionState.value === state) {
+                _folders.value = loaded
+            }
+        }
+    }
+
+    private suspend fun fetchFoldersForState(
+        stateAtStart: SyncthingConnectionState,
+    ): Result<List<FolderConfigDto>> {
         val configApi =
-            when (val state = clientHolder.connectionState.value) {
-                is SyncthingConnectionState.Online -> state.configApi
+            when (stateAtStart) {
+                is SyncthingConnectionState.Online -> stateAtStart.configApi
                 is SyncthingConnectionState.Offline -> return readFoldersFromXml()
                 is SyncthingConnectionState.Transitioning ->
-                    return Result.failure(SyncthingTransitioningException(state))
+                    return Result.failure(SyncthingTransitioningException(stateAtStart))
             }
         return runRestWithFallback(
             restCall = {
@@ -238,10 +487,12 @@ class FolderRepository(
             shouldFallbackOnHttp = { it.code() in 500..599 },
             canFallback = {
                 val current = clientHolder.connectionState.value
-                if (current is SyncthingConnectionState.Transitioning) {
-                    SyncthingTransitioningException(current)
-                } else {
-                    null
+                when {
+                    current is SyncthingConnectionState.Transitioning ->
+                        SyncthingTransitioningException(current)
+                    current !== stateAtStart ->
+                        IllegalStateException("Connection state changed")
+                    else -> null
                 }
             },
             fallback = { readFoldersFromXml() },

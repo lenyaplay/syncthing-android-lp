@@ -26,11 +26,12 @@ import com.google.gson.JsonObject;
 import com.nutomic.syncthingandroid.R;
 import com.nutomic.syncthingandroid.SyncthingApp;
 import com.nutomic.syncthingandroid.http.retrofit.DeviceRepository;
+import com.nutomic.syncthingandroid.http.retrofit.FolderRepository;
 import com.nutomic.syncthingandroid.http.retrofit.GuiRepository;
 import com.nutomic.syncthingandroid.http.retrofit.OptionsRepository;
-import com.nutomic.syncthingandroid.model.Device;
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto;
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto;
 import com.nutomic.syncthingandroid.model.Event;
-import com.nutomic.syncthingandroid.model.Folder;
 import com.nutomic.syncthingandroid.model.FolderStatus;
 
 import java.io.File;
@@ -76,6 +77,8 @@ public class EventProcessor implements Runnable, RestApi.OnReceiveEventListener 
     GuiRepository mGuiRepository;
     @Inject
     DeviceRepository mDeviceRepository;
+    @Inject
+    FolderRepository mFolderRepository;
     @Inject
     NotificationHandler mNotificationHandler;
 
@@ -123,12 +126,14 @@ public class EventProcessor implements Runnable, RestApi.OnReceiveEventListener 
         switch (event.type) {
             case "ConfigSaved":
                 if (mRestApi != null) {
-                    LogV("Forwarding ConfigSaved event to RestApi to get the updated config.");
-                    mRestApi.reloadConfig();
+                    LogV("Forwarding ConfigSaved event to RestApi to sync config snapshots.");
+                    mRestApi.onConfigSaved();
+                } else {
+                    mFolderRepository.refreshAsync();
+                    mDeviceRepository.refreshAsync();
                 }
                 mOptionsRepository.refreshAsync();
                 mGuiRepository.refreshAsync();
-                mDeviceRepository.refreshAsync();
                 break;
             case "DeviceConnected":
                 mRestApi.updateRemoteDeviceConnected(
@@ -190,12 +195,10 @@ public class EventProcessor implements Runnable, RestApi.OnReceiveEventListener 
                 if (!TextUtils.isEmpty(action) &&
                     !TextUtils.isEmpty(folderId) &&
                     !TextUtils.isEmpty(relativeFilePath)) {
-                    for (Folder folder : mRestApi.getFolders()) {
-                        if (folder.id.equals(folderId)) {
-                            folderPath = folder.path;
-                            folderType = folder.type;
-                            break;
-                        }
+                    FolderConfigDto folder = mFolderRepository.getCachedFolderById(folderId);
+                    if (folder != null) {
+                        folderPath = folder.getPath();
+                        folderType = folder.getType();
                     }
                 }
                 if (!TextUtils.isEmpty(folderPath) ||
@@ -346,14 +349,14 @@ public class EventProcessor implements Runnable, RestApi.OnReceiveEventListener 
             folderLabel + "' (" + folderId + ")");
         // Find the deviceName corresponding to the deviceId.
         String deviceName = null;
-        for (Device d : mRestApi.getDevices(false)) {
-            if (d.deviceID.equals(deviceId)) {
+        for (DeviceConfigDto d : mDeviceRepository.getCachedDevices(false)) {
+            if (d.getDeviceID().equals(deviceId)) {
                 deviceName = d.getDisplayName();
                 break;
             }
         }
-        Boolean isNewFolder = Stream.of(mRestApi.getFolders())
-            .noneMatch(f -> f.id.equals(folderId));
+        Boolean isNewFolder = Stream.of(mFolderRepository.getCachedFolders())
+            .noneMatch(f -> f.getId().equals(folderId));
         // Show folder approve/ignore notification.
         mNotificationHandler.showFolderShareNotification(
             deviceId,

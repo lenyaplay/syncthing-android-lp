@@ -2,7 +2,7 @@ package com.nutomic.syncthingandroid.util
 
 import android.util.Log
 import com.nutomic.syncthingandroid.ApplicationScope
-import com.nutomic.syncthingandroid.model.Folder
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -30,8 +30,8 @@ class ConflictFilesFinder @Inject constructor(
      *  Called by RestApi/setRemoteCompletionInfo after folder completed.
      *  Check for ".sync-conflict-YYYYMMDD-HHMMSS-DEVICEI*" files.
      */
-    fun findAsync(folder: Folder, callback: (conflictFiles: List<String>) -> Unit): Job {
-        val key = folder.id ?: folder.path.orEmpty()
+    fun findAsync(folder: FolderConfigDto, callback: (conflictFiles: List<String>) -> Unit): Job {
+        val key = folder.id.ifEmpty { folder.path }
         activeJobs.remove(key)?.cancel()
 
         val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {

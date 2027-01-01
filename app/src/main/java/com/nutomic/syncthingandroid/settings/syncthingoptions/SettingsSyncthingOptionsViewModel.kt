@@ -8,11 +8,13 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.google.common.base.Splitter
 import com.nutomic.syncthingandroid.http.retrofit.DeviceRepository
+import com.nutomic.syncthingandroid.http.retrofit.FolderRepository
 import com.nutomic.syncthingandroid.http.retrofit.GuiRepository
 import com.nutomic.syncthingandroid.http.retrofit.IgnoredConfigRepository
 import com.nutomic.syncthingandroid.http.retrofit.OptionsRepository
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingConnectionState
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.GuiConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.OptionsConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchGuiConfigDto
@@ -48,6 +50,7 @@ class SettingsSyncthingOptionsViewModel(
     private val optionsRepository: OptionsRepository,
     private val guiRepository: GuiRepository,
     private val deviceRepository: DeviceRepository,
+    private val folderRepository: FolderRepository,
     private val ignoredConfigRepository: IgnoredConfigRepository,
     connectionState: StateFlow<SyncthingConnectionState>,
 ) : ViewModel() {
@@ -163,6 +166,13 @@ class SettingsSyncthingOptionsViewModel(
         runPatch { deviceRepository.setLocalDeviceName(name) }
     }
 
+    suspend fun getFoldersForVersionsCleanup(): Result<List<FolderConfigDto>> =
+        folderRepository.getFolders()
+
+    suspend fun getLocalDeviceDisplayName(): String =
+        localDevice.value?.displayName
+            ?: deviceRepository.reloadLocalDevice().getOrNull()?.displayName.orEmpty()
+
     fun onUndoIgnoredDevicesAndFolders() {
         if (_isUndoingIgnored.value) return
         _isUndoingIgnored.value = true
@@ -231,6 +241,7 @@ class SettingsSyncthingOptionsViewModel(
             optionsRepository: OptionsRepository,
             guiRepository: GuiRepository,
             deviceRepository: DeviceRepository,
+            folderRepository: FolderRepository,
             ignoredConfigRepository: IgnoredConfigRepository,
             connectionState: StateFlow<SyncthingConnectionState>,
         ): ViewModelProvider.Factory = viewModelFactory {
@@ -239,6 +250,7 @@ class SettingsSyncthingOptionsViewModel(
                     optionsRepository = optionsRepository,
                     guiRepository = guiRepository,
                     deviceRepository = deviceRepository,
+                    folderRepository = folderRepository,
                     ignoredConfigRepository = ignoredConfigRepository,
                     connectionState = connectionState,
                 )

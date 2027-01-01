@@ -19,15 +19,20 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.preference.PreferenceManager
 import com.nutomic.syncthingandroid.R
+import com.nutomic.syncthingandroid.SyncthingApp
 import com.nutomic.syncthingandroid.activities.SyncthingActivity
-import com.nutomic.syncthingandroid.model.Device
+import com.nutomic.syncthingandroid.http.retrofit.DeviceRepository
+import com.nutomic.syncthingandroid.http.retrofit.FolderRepository
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto
 import com.nutomic.syncthingandroid.model.DiskEvent
+import com.nutomic.syncthingandroid.service.Constants.PREF_LOCAL_DEVICE_ID
 import com.nutomic.syncthingandroid.service.Constants.PREF_SHOW_EXACT_TIMES
 import com.nutomic.syncthingandroid.service.RestApi
 import com.nutomic.syncthingandroid.service.SyncthingService
 import com.nutomic.syncthingandroid.service.SyncthingServiceBinder
 import com.nutomic.syncthingandroid.theme.ApplicationTheme
 import com.nutomic.syncthingandroid.util.FileUtils
+import javax.inject.Inject
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -54,9 +59,12 @@ class RecentChangesActivity : SyncthingActivity(), SyncthingService.OnServiceSta
 
     private var showExactTimes by mutableStateOf(false)
     private lateinit var preferences: SharedPreferences
+    @Inject lateinit var deviceRepository: DeviceRepository
+    @Inject lateinit var folderRepository: FolderRepository
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        (application as SyncthingApp).component().inject(this)
         enableEdgeToEdge()
 
         // Same store the Dagger-provided SharedPreferences wraps, read directly so this screen does
@@ -135,9 +143,15 @@ class RecentChangesActivity : SyncthingActivity(), SyncthingService.OnServiceSta
         // Scoped to the lifecycle, so a pending request is cancelled if the screen goes away.
         lifecycleScope.launch {
             try {
-                // Both of these are cached config reads, not network calls.
-                val devices = api.getDevices(true)
-                val localDeviceId = api.localDevice.deviceID
+                val devices =
+                    deviceRepository.devices.value
+                        ?: deviceRepository.getAllDevices().getOrNull()
+                        ?: emptyList()
+                val localDeviceId =
+                    deviceRepository.getCachedLocalDevice()?.deviceID
+                        ?: preferences.getString(PREF_LOCAL_DEVICE_ID, null)
+                            ?.takeIf { it.isNotBlank() }
+                        ?: deviceRepository.getLocalDeviceId().getOrNull().orEmpty()
                 Log.v(TAG, "Querying disk events")
                 api.awaitDiskEvents(DISK_EVENT_LIMIT)?.let { diskEvents ->
                     changes = diskEvents
@@ -153,12 +167,25 @@ class RecentChangesActivity : SyncthingActivity(), SyncthingService.OnServiceSta
     private fun openChange(change: RecentChange) {
         if (!change.canOpen) return
         Log.v(TAG, "User clicked item with title '${change.rawPath}'")
-        val folder = activeApi?.getFolderByID(change.folderId)
-        if (folder == null) {
-            Log.e(TAG, "openChange: folder unavailable for id=[${change.folderId}]")
+        val cached = folderRepository.getCachedFolderById(change.folderId)
+        if (cached != null) {
+            openChangeInFolder(change, cached.path)
             return
         }
-        val fullPath = folder.path + File.separator + change.rawPath
+        lifecycleScope.launch {
+            val folder = folderRepository.getFolder(change.folderId).getOrNull()
+            if (folder == null) {
+                Log.e(TAG, "openChange: folder unavailable for id=[${change.folderId}]")
+                return@launch
+            }
+            if (!isFinishing && !isDestroyed) {
+                openChangeInFolder(change, folder.path)
+            }
+        }
+    }
+
+    private fun openChangeInFolder(change: RecentChange, folderPath: String) {
+        val fullPath = folderPath + File.separator + change.rawPath
         when (change.type) {
             ChangeType.DIR -> FileUtils.openFolder(this, fullPath)
             ChangeType.FILE -> FileUtils.openFile(this, fullPath)
@@ -276,7 +303,7 @@ data class RecentChange(
 }
 
 private fun List<DiskEvent>.toRecentChanges(
-    devices: List<Device>,
+    devices: List<DeviceConfigDto>,
     localDeviceId: String,
     thisDeviceLabel: String,
 ): List<RecentChange> {
@@ -396,7 +423,7 @@ private fun parentPathOf(path: String): String = path.substringBeforeLast('/', m
  */
 private fun resolveDeviceName(
     modifiedBy: String,
-    devices: List<Device>,
+    devices: List<DeviceConfigDto>,
     localDeviceId: String,
     thisDeviceLabel: String,
 ): String {

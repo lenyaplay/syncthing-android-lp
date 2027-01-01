@@ -1,6 +1,6 @@
 package com.nutomic.syncthingandroid.util
 
-import com.nutomic.syncthingandroid.model.Folder
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -9,9 +9,9 @@ import java.io.File
 private val CONFLICT_NAME_REGEX =
     Regex("""^.+\.sync-conflict-\d{8}-\d{6}-[A-Z0-9]{7}(\.[^/]+)?$""")
 
-suspend fun findConflictFiles(folder: Folder): List<String> = withContext(Dispatchers.IO) {
+suspend fun findConflictFiles(folder: FolderConfigDto): List<String> = withContext(Dispatchers.IO) {
     val folderPath = folder.path
-    if (folderPath.isNullOrBlank()) return@withContext emptyList()
+    if (folderPath.isBlank()) return@withContext emptyList()
 
     val folderRoot = File(folderPath).normalize()
     if (!folderRoot.isDirectory) return@withContext emptyList()
@@ -38,19 +38,19 @@ suspend fun findConflictFiles(folder: Folder): List<String> = withContext(Dispat
     result
 }
 
-private fun resolveMarkerDir(folderRoot: File, folder: Folder): File {
+private fun resolveMarkerDir(folderRoot: File, folder: FolderConfigDto): File {
     val markerName = folder.markerName
-    val resolvedName = if (!markerName.isNullOrBlank()) markerName else ".stfolder"
+    val resolvedName = markerName.ifBlank { ".stfolder" }
     return folderRoot.resolve(resolvedName).normalize()
 }
 
-private fun resolveVersionsDir(folderRoot: File, folder: Folder): File {
+private fun resolveVersionsDir(folderRoot: File, folder: FolderConfigDto): File {
     val versioning = folder.versioning
-    val fsPath = versioning?.fsPath
-    val legacyPath = versioning?.params?.get("versionsPath")
+    val fsPath = versioning.fsPath
+    val legacyPath = versioning.params["versionsPath"]
 
     val versionsPath = when {
-        !fsPath.isNullOrBlank() -> fsPath
+        fsPath.isNotBlank() -> fsPath
         !legacyPath.isNullOrBlank() -> legacyPath
         else -> ".stversions"
     }

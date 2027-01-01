@@ -19,17 +19,15 @@ import com.nutomic.syncthingandroid.SyncthingApp;
 import com.nutomic.syncthingandroid.device.DeviceActivity;
 import com.nutomic.syncthingandroid.activities.MainActivity;
 import com.nutomic.syncthingandroid.activities.SyncthingActivity;
-import com.nutomic.syncthingandroid.model.Device;
+import com.nutomic.syncthingandroid.http.retrofit.DeviceRepository;
+import com.nutomic.syncthingandroid.http.retrofit.FolderRepository;
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto;
 import com.nutomic.syncthingandroid.service.AppPrefs;
 import com.nutomic.syncthingandroid.service.Constants;
 import com.nutomic.syncthingandroid.service.RestApi;
 import com.nutomic.syncthingandroid.service.SyncthingService;
-import com.nutomic.syncthingandroid.util.ConfigRouter;
-import com.nutomic.syncthingandroid.util.ConfigXml.OpenConfigException;
 import com.nutomic.syncthingandroid.views.DevicesAdapter;
 
-import java.util.Collections;
-import java.util.Comparator;
 import java.util.List;
 
 import javax.inject.Inject;
@@ -44,18 +42,9 @@ public class DeviceListFragment extends ListFragment implements SyncthingService
 
     private Boolean ENABLE_VERBOSE_LOG = false;
 
-    private ConfigRouter mConfigRouter = null;
-
     @Inject SharedPreferences mPreferences;
-
-    /**
-     * Compares devices by name, uses the device ID as fallback if the name is empty
-     */
-    private final static Comparator<Device> DEVICES_COMPARATOR = (lhs, rhs) -> {
-        String lhsName = lhs.name != null && !lhs.name.isEmpty() ? lhs.name : lhs.deviceID;
-        String rhsName = rhs.name != null && !rhs.name.isEmpty() ? rhs.name : rhs.deviceID;
-        return lhsName.compareTo(rhsName);
-    };
+    @Inject DeviceRepository mDeviceRepository;
+    @Inject FolderRepository mFolderRepository;
 
     private Runnable mUpdateListRunnable = new Runnable() {
         @Override
@@ -100,6 +89,8 @@ public class DeviceListFragment extends ListFragment implements SyncthingService
     @Override
     public void onResume() {
         super.onResume();
+        mDeviceRepository.refreshAsync();
+        mFolderRepository.refreshAsync();
         if (mLastVisibleToUser) {
             startUpdateListHandler();
         }
@@ -128,6 +119,13 @@ public class DeviceListFragment extends ListFragment implements SyncthingService
         setHasOptionsMenu(true);
         setEmptyText(getString(R.string.no_devices_configured));
         getListView().setOnItemClickListener(this);
+        mDeviceRepository.observeDevices(getViewLifecycleOwner(), false, this::applyDevices);
+        mFolderRepository.observeFolders(getViewLifecycleOwner(), folders -> {
+            if (mAdapter != null) {
+                mAdapter.setFolders(folders);
+                mAdapter.notifyDataSetChanged();
+            }
+        });
     }
 
     /**
@@ -156,27 +154,33 @@ public class DeviceListFragment extends ListFragment implements SyncthingService
         if (activity == null || getView() == null || activity.isFinishing()) {
             return;
         }
-        if (mConfigRouter == null) {
-            mConfigRouter = new ConfigRouter(activity);
+        List<DeviceConfigDto> allDevices = mDeviceRepository.getDevices().getValue();
+        if (allDevices == null) {
+            return;
         }
-        List<Device> devices;
+        String cachedLocalId = mPreferences.getString(Constants.PREF_LOCAL_DEVICE_ID, null);
+        boolean localIdKnown = mDeviceRepository.getCachedLocalDevice() != null
+                || (cachedLocalId != null && !cachedLocalId.isEmpty());
+        // Avoid flashing "no devices" while the local device ID is still resolving.
+        if (!localIdKnown && !allDevices.isEmpty()) {
+            return;
+        }
+        applyDevices(mDeviceRepository.getCachedDevices(false));
+    }
+
+    private void applyDevices(List<DeviceConfigDto> devices) {
+        SyncthingActivity activity = (SyncthingActivity) getActivity();
+        if (activity == null || getView() == null || activity.isFinishing()) {
+            return;
+        }
         RestApi restApi = activity.getApi();
-        try {
-            devices = mConfigRouter.getDevices(restApi, false);
-        } catch (OpenConfigException e) {
-            Log.e(TAG, "Failed to parse existing config. You will need support from here ...");
-            return;
-        }
-        if (devices == null) {
-            return;
-        }
         if (mServiceState == SyncthingService.State.ACTIVE &&
                 restApi != null &&
-                restApi.isConfigLoaded()) {
+                restApi.isApiAvailable()) {
             /**
              * Syncthing is running and REST API is available.
              * Force a cache-miss to query status of all devices asynchronously.
-            */
+             */
             restApi.getRemoteDeviceStatus("");
         }
 
@@ -184,12 +188,12 @@ public class DeviceListFragment extends ListFragment implements SyncthingService
             mAdapter = new DevicesAdapter(activity);
             setListAdapter(mAdapter);
         }
-        mAdapter.setRestApi(mConfigRouter, restApi);
+        mAdapter.setRestApi(restApi);
+        mAdapter.setFolders(mFolderRepository.getCachedFolders());
 
         // Prevent scroll position reset due to list update from clear().
         mAdapter.setNotifyOnChange(false);
         mAdapter.clear();
-        Collections.sort(devices, DEVICES_COMPARATOR);
         mAdapter.addAll(devices);
         mAdapter.notifyDataSetChanged();
         setListShown(true);
@@ -199,7 +203,7 @@ public class DeviceListFragment extends ListFragment implements SyncthingService
     public void onItemClick(AdapterView<?> adapterView, View view, int i, long l) {
         Intent intent = new Intent(getActivity(), DeviceActivity.class);
         intent.putExtra(DeviceActivity.EXTRA_IS_CREATE, false);
-        intent.putExtra(DeviceActivity.EXTRA_DEVICE_ID, mAdapter.getItem(i).deviceID);
+        intent.putExtra(DeviceActivity.EXTRA_DEVICE_ID, mAdapter.getItem(i).getDeviceID());
         startActivity(intent);
     }
 

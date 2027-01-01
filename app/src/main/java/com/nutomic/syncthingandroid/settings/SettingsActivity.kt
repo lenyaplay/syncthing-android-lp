@@ -27,6 +27,7 @@ import com.nutomic.syncthingandroid.SyncthingApp
 import com.nutomic.syncthingandroid.activities.LogActivity
 import com.nutomic.syncthingandroid.activities.SyncthingActivity
 import com.nutomic.syncthingandroid.http.retrofit.DeviceRepository
+import com.nutomic.syncthingandroid.http.retrofit.FolderRepository
 import com.nutomic.syncthingandroid.http.retrofit.GuiRepository
 import com.nutomic.syncthingandroid.http.retrofit.IgnoredConfigRepository
 import com.nutomic.syncthingandroid.http.retrofit.OptionsRepository
@@ -69,6 +70,7 @@ class SettingsActivity : SyncthingActivity() {
             optionsRepository = optionsRepository,
             guiRepository = guiRepository,
             deviceRepository = deviceRepository,
+            folderRepository = folderRepository,
             ignoredConfigRepository = ignoredConfigRepository,
             connectionState = syncthingClientHolder.connectionState,
         )
@@ -91,6 +93,7 @@ class SettingsActivity : SyncthingActivity() {
     @Inject lateinit var optionsRepository: OptionsRepository
     @Inject lateinit var guiRepository: GuiRepository
     @Inject lateinit var deviceRepository: DeviceRepository
+    @Inject lateinit var folderRepository: FolderRepository
     @Inject lateinit var ignoredConfigRepository: IgnoredConfigRepository
     lateinit var prefFlow: MutableStateFlow<Preferences>
 

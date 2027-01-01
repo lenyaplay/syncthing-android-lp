@@ -4,6 +4,11 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
 import androidx.core.content.edit
+import androidx.core.util.Consumer
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.nutomic.syncthingandroid.ApplicationScope
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.CreateDeviceConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto
@@ -18,10 +23,13 @@ import com.nutomic.syncthingandroid.service.SyncthingRunnable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,7 +38,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onStart
@@ -45,13 +52,14 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Reads and updates Syncthing device configs and caches the local device in [localDevice].
+ * Reads and updates Syncthing device configs and caches the local device in [localDevice] and all
+ * devices in [devices].
  *
  * - Reads use REST when [SyncthingConnectionState.Online] and fall back to local `config.xml`
  *   otherwise (or on I/O / HTTP 5xx).
  * - Writes go via REST when `Online`, directly to `config.xml` when `Offline`, and fail with
  *   [SyncthingTransitioningException] while `Transitioning` (with optimistic update + rollback for
- *   [localDevice]).
+ *   [localDevice] and [devices]).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @Singleton
@@ -64,9 +72,12 @@ class DeviceRepository(
     private val appScope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val rawConfigMutator: RawConfigMutator = RawConfigMutator(clientHolder, appScope),
+    observeState: Boolean = true,
 ) {
     private val _localDevice = MutableStateFlow<DeviceConfigDto?>(null)
     val localDevice: StateFlow<DeviceConfigDto?> = _localDevice.asStateFlow()
+    private val _devices = MutableStateFlow<List<DeviceConfigDto>?>(null)
+    val devices: StateFlow<List<DeviceConfigDto>?> = _devices.asStateFlow()
     private val _discoveredDevices = MutableStateFlow<Map<String, DiscoveredDeviceDto>>(emptyMap())
     val discoveredDevices: StateFlow<Map<String, DiscoveredDeviceDto>> =
         _discoveredDevices.asStateFlow()
@@ -75,8 +86,23 @@ class DeviceRepository(
             extraBufferCapacity = 1,
             onBufferOverflow = BufferOverflow.DROP_OLDEST,
         )
+    private class InFlightReload<T>(
+        val state: SyncthingConnectionState,
+        val gen: Long,
+        val version: Long,
+        val deferred: Deferred<Result<T>>,
+    )
+
     private val writeMutex = Mutex()
+    private val reloadLock = Any()
+    private var inFlightDevicesReload: InFlightReload<List<DeviceConfigDto>>? = null
+    private var inFlightLocalDeviceReload: InFlightReload<DeviceConfigDto>? = null
     private val writeVersion = AtomicLong(0L)
+    private val cacheGeneration = AtomicLong(0L)
+    private val devicesReloadSeq = AtomicLong(0L)
+    private var lastAppliedDevicesReloadSeq = 0L
+    private val localDeviceReloadSeq = AtomicLong(0L)
+    private var lastAppliedLocalDeviceReloadSeq = 0L
     private val discoveryRequestSeq = AtomicLong(0L)
     private var lastAppliedDiscoverySeq = 0L
     private val inFlightWrites = AtomicInteger(0)
@@ -122,33 +148,49 @@ class DeviceRepository(
         appScope = appScope,
         ioDispatcher = Dispatchers.IO,
         rawConfigMutator = rawConfigMutator,
+        observeState = true,
     )
 
     init {
-        appScope.launch {
-            clientHolder.connectionState.collectLatest { state ->
-                if (state is SyncthingConnectionState.Online) {
-                    fetchAndCacheDiscoveredDevices(state.systemApi)
-                }
-            }
-        }
-        appScope.launch {
-            clientHolder.connectionState
-                .filter { it !is SyncthingConnectionState.Transitioning }
-                .collectLatest {
-                    reloadLocalDevice()
-                }
-        }
-        appScope.launch {
-            localConfig.configReplaced.collectLatest {
-                invalidateCache()
-                when (val state = clientHolder.connectionState.value) {
-                    is SyncthingConnectionState.Online -> {
-                        reloadLocalDevice()
+        if (observeState) {
+            appScope.launch {
+                clientHolder.connectionState.collectLatest { state ->
+                    if (state is SyncthingConnectionState.Online) {
                         fetchAndCacheDiscoveredDevices(state.systemApi)
                     }
-                    is SyncthingConnectionState.Offline -> reloadLocalDevice()
-                    is SyncthingConnectionState.Transitioning -> Unit
+                }
+            }
+            appScope.launch {
+                clientHolder.connectionState.collectLatest { state ->
+                    cacheGeneration.incrementAndGet()
+                    if (state is SyncthingConnectionState.Transitioning) {
+                        return@collectLatest
+                    }
+                    coroutineScope {
+                        launch { reloadLocalDevice() }
+                        launch { reloadDevices() }
+                    }
+                }
+            }
+            appScope.launch {
+                localConfig.configReplaced.collectLatest {
+                    invalidateCache()
+                    when (val state = clientHolder.connectionState.value) {
+                        is SyncthingConnectionState.Online -> {
+                            coroutineScope {
+                                launch { reloadLocalDevice() }
+                                launch { reloadDevices() }
+                                launch { fetchAndCacheDiscoveredDevices(state.systemApi) }
+                            }
+                        }
+                        is SyncthingConnectionState.Offline -> {
+                            coroutineScope {
+                                launch { reloadLocalDevice() }
+                                launch { reloadDevices() }
+                            }
+                        }
+                        is SyncthingConnectionState.Transitioning -> Unit
+                    }
                 }
             }
         }
@@ -157,20 +199,206 @@ class DeviceRepository(
     private suspend fun invalidateCache() {
         writeMutex.withLock {
             writeVersion.incrementAndGet()
+            cacheGeneration.incrementAndGet()
+            lastAppliedDevicesReloadSeq = devicesReloadSeq.incrementAndGet()
+            lastAppliedLocalDeviceReloadSeq = localDeviceReloadSeq.incrementAndGet()
             lastAppliedDiscoverySeq = discoveryRequestSeq.incrementAndGet()
             _localDevice.value = null
+            _devices.value = null
             _discoveredDevices.value = emptyMap()
         }
     }
 
-    suspend fun reloadLocalDevice(): Result<DeviceConfigDto> {
+    fun getCachedLocalDevice(): DeviceConfigDto? = _localDevice.value
+
+    fun getCachedDevices(includeLocal: Boolean): List<DeviceConfigDto> {
+        val snapshot = _devices.value ?: return emptyList()
+        if (includeLocal) return snapshot
+        val localId = knownLocalDeviceIdOrNull() ?: return emptyList()
+        return snapshot.filterNot { it.deviceID == localId }
+    }
+
+    fun observeDevices(
+        owner: LifecycleOwner,
+        includeLocal: Boolean,
+        onDevices: Consumer<List<DeviceConfigDto>>,
+    ) {
+        owner.lifecycleScope.launch {
+            owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                withContext(Dispatchers.Main.immediate) {
+                    if (includeLocal) {
+                        devices.collect { list ->
+                            if (list != null) {
+                                onDevices.accept(list)
+                            }
+                        }
+                    } else {
+                        combine(devices, localDevice) { list, local ->
+                            if (list == null) {
+                                null
+                            } else {
+                                val localId = local?.deviceID ?: knownLocalDeviceIdOrNull()
+                                if (localId == null) {
+                                    null
+                                } else {
+                                    list.filterNot { it.deviceID == localId }
+                                }
+                            }
+                        }.distinctUntilChanged().collect { filtered ->
+                            if (filtered != null) {
+                                onDevices.accept(filtered)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun loadLocalDevice(
+        owner: LifecycleOwner,
+        onResult: Consumer<DeviceConfigDto?>,
+    ) {
+        owner.lifecycleScope.launch {
+            val loaded = reloadLocalDevice().getOrNull()
+            withContext(Dispatchers.Main.immediate) {
+                onResult.accept(loaded)
+            }
+        }
+    }
+
+    private fun knownLocalDeviceIdOrNull(): String? =
+        _localDevice.value?.deviceID ?: getCachedLocalDeviceId()?.takeIf { it.isNotBlank() }
+
+    suspend fun reloadDevices(force: Boolean = false): Result<List<DeviceConfigDto>> {
+        val stateAtStart = clientHolder.connectionState.value
+        if (stateAtStart is SyncthingConnectionState.Transitioning) {
+            return Result.failure(SyncthingTransitioningException(stateAtStart))
+        }
         val versionBefore = writeVersion.get()
+        val genBefore = cacheGeneration.get()
+        val entry =
+            synchronized(reloadLock) {
+                val existing = inFlightDevicesReload
+                if (
+                    !force &&
+                        inFlightWrites.get() == 0 &&
+                        existing != null &&
+                        existing.deferred.isActive &&
+                        existing.state === stateAtStart &&
+                        existing.gen == genBefore &&
+                        existing.version == versionBefore
+                ) {
+                    existing
+                } else {
+                    val seq = devicesReloadSeq.incrementAndGet()
+                    val createdDeferred =
+                        appScope.async(start = CoroutineStart.LAZY) {
+                            fetchAndStoreDevices(stateAtStart, genBefore, versionBefore, seq)
+                        }
+                    val created =
+                        InFlightReload(stateAtStart, genBefore, versionBefore, createdDeferred)
+                    inFlightDevicesReload = created
+                    createdDeferred.invokeOnCompletion {
+                        synchronized(reloadLock) {
+                            if (inFlightDevicesReload === created) {
+                                inFlightDevicesReload = null
+                            }
+                        }
+                    }
+                    created
+                }
+            }
+        entry.deferred.start()
+        return entry.deferred.await()
+    }
+
+    private suspend fun fetchAndStoreDevices(
+        stateAtStart: SyncthingConnectionState,
+        genBefore: Long,
+        versionBefore: Long,
+        seq: Long,
+    ): Result<List<DeviceConfigDto>> {
+        val result = fetchAllDevices(stateAtStart).map { it.sortedWith(DEVICES_COMPARATOR) }
+        result.onSuccess { loaded ->
+            if (
+                clientHolder.connectionState.value === stateAtStart &&
+                    cacheGeneration.get() == genBefore &&
+                    inFlightWrites.get() == 0 &&
+                    writeVersion.get() == versionBefore
+            ) {
+                writeMutex.withLock {
+                    if (
+                        seq > lastAppliedDevicesReloadSeq &&
+                            clientHolder.connectionState.value === stateAtStart &&
+                            cacheGeneration.get() == genBefore &&
+                            inFlightWrites.get() == 0 &&
+                            writeVersion.get() == versionBefore
+                    ) {
+                        lastAppliedDevicesReloadSeq = seq
+                        _devices.value = loaded
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    suspend fun reloadLocalDevice(force: Boolean = false): Result<DeviceConfigDto> {
+        val stateAtStart = clientHolder.connectionState.value
+        if (stateAtStart is SyncthingConnectionState.Transitioning) {
+            return Result.failure(SyncthingTransitioningException(stateAtStart))
+        }
+        val versionBefore = writeVersion.get()
+        val genBefore = cacheGeneration.get()
+        val entry =
+            synchronized(reloadLock) {
+                val existing = inFlightLocalDeviceReload
+                if (
+                    !force &&
+                        inFlightWrites.get() == 0 &&
+                        existing != null &&
+                        existing.deferred.isActive &&
+                        existing.state === stateAtStart &&
+                        existing.gen == genBefore &&
+                        existing.version == versionBefore
+                ) {
+                    existing
+                } else {
+                    val seq = localDeviceReloadSeq.incrementAndGet()
+                    val createdDeferred =
+                        appScope.async(start = CoroutineStart.LAZY) {
+                            fetchAndStoreLocalDevice(stateAtStart, genBefore, versionBefore, seq)
+                        }
+                    val created =
+                        InFlightReload(stateAtStart, genBefore, versionBefore, createdDeferred)
+                    inFlightLocalDeviceReload = created
+                    createdDeferred.invokeOnCompletion {
+                        synchronized(reloadLock) {
+                            if (inFlightLocalDeviceReload === created) {
+                                inFlightLocalDeviceReload = null
+                            }
+                        }
+                    }
+                    created
+                }
+            }
+        entry.deferred.start()
+        return entry.deferred.await()
+    }
+
+    private suspend fun fetchAndStoreLocalDevice(
+        stateAtStart: SyncthingConnectionState,
+        genBefore: Long,
+        versionBefore: Long,
+        seq: Long,
+    ): Result<DeviceConfigDto> {
         val localId =
             getLocalDeviceId().getOrElse {
                 return Result.failure(it)
             }
         val result =
-            getDevice(localId)
+            fetchDeviceForState(localId, stateAtStart)
                 .fold(
                     onSuccess = { device ->
                         if (device != null) {
@@ -184,10 +412,22 @@ class DeviceRepository(
                     onFailure = { Result.failure(it) },
                 )
         result.onSuccess { loaded ->
-            // Skip writing stale GET result if a patch or cache invalidation ran concurrently.
-            if (inFlightWrites.get() == 0 && writeVersion.get() == versionBefore) {
+            // Skip writing stale GET result if a state transition, patch, invalidation, or newer reload ran concurrently.
+            if (
+                clientHolder.connectionState.value === stateAtStart &&
+                    cacheGeneration.get() == genBefore &&
+                    inFlightWrites.get() == 0 &&
+                    writeVersion.get() == versionBefore
+            ) {
                 writeMutex.withLock {
-                    if (inFlightWrites.get() == 0 && writeVersion.get() == versionBefore) {
+                    if (
+                        seq > lastAppliedLocalDeviceReloadSeq &&
+                            clientHolder.connectionState.value === stateAtStart &&
+                            cacheGeneration.get() == genBefore &&
+                            inFlightWrites.get() == 0 &&
+                            writeVersion.get() == versionBefore
+                    ) {
+                        lastAppliedLocalDeviceReloadSeq = seq
                         _localDevice.value = loaded
                     }
                 }
@@ -293,8 +533,7 @@ class DeviceRepository(
             .await()
     }
 
-    suspend fun getAllDevices(): Result<List<DeviceConfigDto>> =
-        fetchAllDevices().map { it.sortedWith(DEVICES_COMPARATOR) }
+    suspend fun getAllDevices(): Result<List<DeviceConfigDto>> = reloadDevices()
 
     /**
      * Loads all remote devices (strictly excluding the local device).
@@ -304,7 +543,7 @@ class DeviceRepository(
      */
     suspend fun getRemoteDevices(): Result<List<DeviceConfigDto>> {
         val devices =
-            fetchAllDevices().getOrElse {
+            reloadDevices().getOrElse {
                 return Result.failure(it)
             }
         val localId =
@@ -324,16 +563,22 @@ class DeviceRepository(
         if (deviceId.isBlank()) {
             return Result.failure(IllegalArgumentException("Device ID is blank"))
         }
+        return fetchDeviceForState(deviceId, clientHolder.connectionState.value)
+    }
 
+    private suspend fun fetchDeviceForState(
+        deviceId: String,
+        stateAtStart: SyncthingConnectionState,
+    ): Result<DeviceConfigDto?> {
         val configApi =
-            when (val state = clientHolder.connectionState.value) {
-                is SyncthingConnectionState.Online -> state.configApi
+            when (stateAtStart) {
+                is SyncthingConnectionState.Online -> stateAtStart.configApi
                 is SyncthingConnectionState.Offline ->
                     return localConfig.getDevices().map { devices ->
                         devices.firstOrNull { it.deviceID == deviceId }
                     }
                 is SyncthingConnectionState.Transitioning ->
-                    return Result.failure(SyncthingTransitioningException(state))
+                    return Result.failure(SyncthingTransitioningException(stateAtStart))
             }
 
         return runRestWithFallback(
@@ -342,10 +587,12 @@ class DeviceRepository(
             shouldFallbackOnHttp = { it.code() in 500..599 },
             canFallback = {
                 val current = clientHolder.connectionState.value
-                if (current is SyncthingConnectionState.Transitioning) {
-                    SyncthingTransitioningException(current)
-                } else {
-                    null
+                when {
+                    current is SyncthingConnectionState.Transitioning ->
+                        SyncthingTransitioningException(current)
+                    current !== stateAtStart ->
+                        IllegalStateException("Connection state changed")
+                    else -> null
                 }
             },
             fallback = {
@@ -371,14 +618,28 @@ class DeviceRepository(
                             IllegalStateException("Device '${device.deviceID}' already exists"),
                         )
                     }
-                    when (val state = clientHolder.connectionState.value) {
-                        is SyncthingConnectionState.Online ->
-                            rawConfigMutator.withOnlineWriteLock(state) {
-                                addDeviceOnlineLocked(state, device)
+                    val state = clientHolder.connectionState.value
+                    if (state is SyncthingConnectionState.Transitioning) {
+                        return@withLock Result.failure(SyncthingTransitioningException(state))
+                    }
+                    inFlightWrites.incrementAndGet()
+                    writeVersion.incrementAndGet()
+                    try {
+                        val result =
+                            when (state) {
+                                is SyncthingConnectionState.Online ->
+                                    rawConfigMutator.withOnlineWriteLock(state) {
+                                        addDeviceOnlineLocked(state, device)
+                                    }
+                                is SyncthingConnectionState.Offline -> localConfig.addDevice(device)
                             }
-                        is SyncthingConnectionState.Offline -> localConfig.addDevice(device)
-                        is SyncthingConnectionState.Transitioning ->
-                            Result.failure(SyncthingTransitioningException(state))
+                        if (result.isSuccess && _devices.value != null && clientHolder.connectionState.value === state) {
+                            refreshDevicesAfterWriteLocked(state)
+                        }
+                        result
+                    } finally {
+                        writeVersion.incrementAndGet()
+                        inFlightWrites.decrementAndGet()
                     }
                 }
             }
@@ -431,14 +692,16 @@ class DeviceRepository(
                         _localDevice.value?.deviceID
                             ?: getCachedLocalDeviceId()?.takeIf { it.isNotBlank() }
                     val isConfirmedLocal = knownLocalId == device.deviceID
-                    val guardLocalReload = knownLocalId == null || isConfirmedLocal
-                    if (guardLocalReload) {
-                        inFlightWrites.incrementAndGet()
-                        writeVersion.incrementAndGet()
-                    }
+                    inFlightWrites.incrementAndGet()
+                    writeVersion.incrementAndGet()
                     val previousLocal = _localDevice.value
+                    val previousDevices = _devices.value
                     if (isConfirmedLocal) {
                         _localDevice.value = device
+                    }
+                    if (previousDevices != null) {
+                        val updated = previousDevices.filterNot { it.deviceID == device.deviceID } + device
+                        _devices.value = updated.sortedWith(DEVICES_COMPARATOR)
                     }
 
                     try {
@@ -453,15 +716,18 @@ class DeviceRepository(
                                 is SyncthingConnectionState.Offline ->
                                     localConfig.updateDevice(device)
                             }
-                        if (result.isFailure && isConfirmedLocal) {
-                            _localDevice.value = previousLocal
+                        if (result.isFailure) {
+                            if (isConfirmedLocal) {
+                                _localDevice.value = previousLocal
+                            }
+                            if (previousDevices != null) {
+                                _devices.value = previousDevices
+                            }
                         }
                         result
                     } finally {
-                        if (guardLocalReload) {
-                            writeVersion.incrementAndGet()
-                            inFlightWrites.decrementAndGet()
-                        }
+                        writeVersion.incrementAndGet()
+                        inFlightWrites.decrementAndGet()
                     }
                 }
             }
@@ -494,14 +760,29 @@ class DeviceRepository(
                             IllegalArgumentException("Cannot delete local device"),
                         )
                     }
-                    when (val state = clientHolder.connectionState.value) {
-                        is SyncthingConnectionState.Online ->
-                            rawConfigMutator.withOnlineWriteLock(state) {
-                                executeRestWrite { state.configApi.deleteDevice(deviceId) }
+                    val state = clientHolder.connectionState.value
+                    if (state is SyncthingConnectionState.Transitioning) {
+                        return@withLock Result.failure(SyncthingTransitioningException(state))
+                    }
+                    inFlightWrites.incrementAndGet()
+                    writeVersion.incrementAndGet()
+                    try {
+                        val result =
+                            when (state) {
+                                is SyncthingConnectionState.Online ->
+                                    rawConfigMutator.withOnlineWriteLock(state) {
+                                        executeRestWrite { state.configApi.deleteDevice(deviceId) }
+                                    }
+                                is SyncthingConnectionState.Offline ->
+                                    localConfig.deleteDevice(deviceId)
                             }
-                        is SyncthingConnectionState.Offline -> localConfig.deleteDevice(deviceId)
-                        is SyncthingConnectionState.Transitioning ->
-                            Result.failure(SyncthingTransitioningException(state))
+                        if (result.isSuccess && _devices.value != null && clientHolder.connectionState.value === state) {
+                            _devices.value = _devices.value.orEmpty().filterNot { it.deviceID == deviceId }
+                        }
+                        result
+                    } finally {
+                        writeVersion.incrementAndGet()
+                        inFlightWrites.decrementAndGet()
                     }
                 }
             }
@@ -548,7 +829,12 @@ class DeviceRepository(
     }
 
     fun refreshAsync() {
-        appScope.launch { reloadLocalDevice() }
+        appScope.launch {
+            coroutineScope {
+                launch { reloadLocalDevice() }
+                launch { reloadDevices() }
+            }
+        }
     }
 
     private suspend fun applyDevicePatchLocked(
@@ -564,14 +850,19 @@ class DeviceRepository(
             _localDevice.value?.deviceID
                 ?: getCachedLocalDeviceId()?.takeIf { it.isNotBlank() }
         val isConfirmedLocal = knownLocalId == deviceId
-        val guardLocalReload = knownLocalId == null || isConfirmedLocal
-        if (guardLocalReload) {
-            inFlightWrites.incrementAndGet()
-            writeVersion.incrementAndGet()
-        }
+        inFlightWrites.incrementAndGet()
+        writeVersion.incrementAndGet()
         val previousLocal = if (isConfirmedLocal) _localDevice.value else null
+        val previousDevices = _devices.value
         if (previousLocal != null) {
             _localDevice.value = previousLocal.applyPatch(patch)
+        }
+        if (previousDevices != null) {
+            val patched =
+                previousDevices.map { d ->
+                    if (d.deviceID == deviceId) d.applyPatch(patch) else d
+                }
+            _devices.value = patched.sortedWith(DEVICES_COMPARATOR)
         }
 
         return try {
@@ -584,14 +875,27 @@ class DeviceRepository(
                     is SyncthingConnectionState.Offline -> localConfig.patchDevice(deviceId, patch)
                 }
 
-            if (result.isFailure && previousLocal != null) {
-                _localDevice.value = previousLocal
+            if (result.isFailure) {
+                if (previousLocal != null) {
+                    _localDevice.value = previousLocal
+                }
+                if (previousDevices != null) {
+                    _devices.value = previousDevices
+                }
             }
             result
         } finally {
-            if (guardLocalReload) {
-                writeVersion.incrementAndGet()
-                inFlightWrites.decrementAndGet()
+            writeVersion.incrementAndGet()
+            inFlightWrites.decrementAndGet()
+        }
+    }
+
+    private suspend fun refreshDevicesAfterWriteLocked(state: SyncthingConnectionState) {
+        if (clientHolder.connectionState.value !== state) return
+        val refreshed = fetchAllDevices(state).map { it.sortedWith(DEVICES_COMPARATOR) }
+        refreshed.onSuccess { loaded ->
+            if (clientHolder.connectionState.value === state) {
+                _devices.value = loaded
             }
         }
     }
@@ -613,23 +917,27 @@ class DeviceRepository(
             }
         }
 
-    private suspend fun fetchAllDevices(): Result<List<DeviceConfigDto>> {
+    private suspend fun fetchAllDevices(
+        stateAtStart: SyncthingConnectionState = clientHolder.connectionState.value,
+    ): Result<List<DeviceConfigDto>> {
         val configApi =
-            when (val state = clientHolder.connectionState.value) {
-                is SyncthingConnectionState.Online -> state.configApi
+            when (stateAtStart) {
+                is SyncthingConnectionState.Online -> stateAtStart.configApi
                 is SyncthingConnectionState.Offline -> return localConfig.getDevices()
                 is SyncthingConnectionState.Transitioning ->
-                    return Result.failure(SyncthingTransitioningException(state))
+                    return Result.failure(SyncthingTransitioningException(stateAtStart))
             }
         return runRestWithFallback(
             restCall = { Result.success(configApi.getDevices()) },
             shouldFallbackOnHttp = { it.code() in 500..599 },
             canFallback = {
                 val current = clientHolder.connectionState.value
-                if (current is SyncthingConnectionState.Transitioning) {
-                    SyncthingTransitioningException(current)
-                } else {
-                    null
+                when {
+                    current is SyncthingConnectionState.Transitioning ->
+                        SyncthingTransitioningException(current)
+                    current !== stateAtStart ->
+                        IllegalStateException("Connection state changed")
+                    else -> null
                 }
             },
             fallback = { localConfig.getDevices() },

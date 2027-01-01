@@ -17,8 +17,8 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
 
 import com.nutomic.syncthingandroid.R;
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto;
 import com.nutomic.syncthingandroid.model.CachedFolderStatus;
-import com.nutomic.syncthingandroid.model.Folder;
 import com.nutomic.syncthingandroid.model.FolderStatus;
 import com.nutomic.syncthingandroid.service.Constants;
 import com.nutomic.syncthingandroid.service.RestApi;
@@ -34,7 +34,7 @@ import static android.view.View.VISIBLE;
 /**
  * Generates item views for folder items.
  */
-public class FoldersAdapter extends ArrayAdapter<Folder> {
+public class FoldersAdapter extends ArrayAdapter<FolderConfigDto> {
 
     // private static final String TAG = "FoldersAdapter";
 
@@ -93,16 +93,16 @@ public class FoldersAdapter extends ArrayAdapter<Folder> {
             holder = (ViewHolder) convertView.getTag();
         }
 
-        Folder folder = getItem(position);
-        holder.label.setText(TextUtils.isEmpty(folder.label) ? folder.id : folder.label);
-        holder.directory.setText(getShortPathForUI(folder.path));
+        FolderConfigDto folder = getItem(position);
+        holder.label.setText(TextUtils.isEmpty(folder.getLabel()) ? folder.getId() : folder.getLabel());
+        holder.directory.setText(getShortPathForUI(folder.getPath()));
         holder.override.setOnClickListener(view -> { onClickOverride(view, folder); });
         holder.revert.setOnClickListener(view -> { onClickRevert(view, folder); });
-        holder.openFolder.setOnClickListener(view -> { FileUtils.openFolder(mContext, folder.path); });
+        holder.openFolder.setOnClickListener(view -> { FileUtils.openFolder(mContext, folder.getPath()); });
 
         // Update folder icon.
         int drawableId = R.drawable.baseline_folder_24;
-        switch (folder.type) {
+        switch (folder.getType()) {
             case Constants.FOLDER_TYPE_RECEIVE_ENCRYPTED:
                 drawableId = R.drawable.outline_lock_24;
                 break;
@@ -120,8 +120,8 @@ public class FoldersAdapter extends ArrayAdapter<Folder> {
         return convertView;
     }
 
-    private void updateFolderStatusView(ViewHolder holder, Folder folder) {
-        if (mRestApi == null || !mRestApi.isConfigLoaded()) {
+    private void updateFolderStatusView(ViewHolder holder, FolderConfigDto folder) {
+        if (mRestApi == null || !mRestApi.isApiAvailable()) {
             holder.conflicts.setVisibility(GONE);
             holder.lastItemFinishedItem.setVisibility(GONE);
             holder.lastItemFinishedTime.setVisibility(GONE);
@@ -130,12 +130,12 @@ public class FoldersAdapter extends ArrayAdapter<Folder> {
             holder.progressBar.setVisibility(GONE);
             holder.revert.setVisibility(GONE);
             holder.state.setVisibility(GONE);
-            setTextOrHide(holder.invalid, folder.invalid);
+            holder.invalid.setVisibility(GONE);
             return;
         }
 
         // mRestApi is available.
-        final Map.Entry<FolderStatus, CachedFolderStatus> folderEntry = mRestApi.getFolderStatus(folder.id);
+        final Map.Entry<FolderStatus, CachedFolderStatus> folderEntry = mRestApi.getFolderStatus(folder.getId());
         final FolderStatus folderStatus = folderEntry.getKey();
         final CachedFolderStatus cachedFolderStatus = folderEntry.getValue();
 
@@ -143,18 +143,18 @@ public class FoldersAdapter extends ArrayAdapter<Folder> {
 
         long neededItems = folderStatus.needFiles + folderStatus.needDirectories + folderStatus.needSymlinks + folderStatus.needDeletes;
         boolean outOfSync = folderStatus.state.equals("idle") && neededItems > 0;
-        boolean overrideButtonVisible = folder.type.equals(Constants.FOLDER_TYPE_SEND_ONLY) && outOfSync;
+        boolean overrideButtonVisible = folder.getType().equals(Constants.FOLDER_TYPE_SEND_ONLY) && outOfSync;
         holder.override.setVisibility(overrideButtonVisible ? VISIBLE : GONE);
 
         holder.progressBar.setVisibility(folderStatus.state.equals("syncing") ? VISIBLE : GONE);
 
         boolean revertButtonVisible = false;
-        if (folder.type.equals(Constants.FOLDER_TYPE_RECEIVE_ONLY)) {
+        if (folder.getType().equals(Constants.FOLDER_TYPE_RECEIVE_ONLY)) {
             revertButtonVisible = (folderStatus.receiveOnlyTotalItems > 0);
-        } else if (folder.type.equals(Constants.FOLDER_TYPE_RECEIVE_ENCRYPTED)) {
+        } else if (folder.getType().equals(Constants.FOLDER_TYPE_RECEIVE_ENCRYPTED)) {
             revertButtonVisible = ((folderStatus.receiveOnlyTotalItems - folderStatus.receiveOnlyChangedDeletes) > 0);
         }
-        holder.revert.setText(mContext.getString(folder.type.equals(Constants.FOLDER_TYPE_RECEIVE_ONLY) ?
+        holder.revert.setText(mContext.getString(folder.getType().equals(Constants.FOLDER_TYPE_RECEIVE_ONLY) ?
                                     R.string.revert_local_changes :
                                     R.string.delete_unexpected_items
         ));
@@ -168,7 +168,7 @@ public class FoldersAdapter extends ArrayAdapter<Folder> {
             holder.state.setText(mContext.getString(R.string.state_failed_items, folderStatus.errors));
             holder.state.setTextColor(ContextCompat.getColor(mContext, R.color.text_red));
         } else {
-            if (folder.paused) {
+            if (folder.getPaused()) {
                 holder.state.setText(mContext.getString(R.string.state_paused));
                 holder.state.setTextColor(ContextCompat.getColor(mContext, R.color.text_purple));
             } else {
@@ -182,7 +182,7 @@ public class FoldersAdapter extends ArrayAdapter<Folder> {
                         holder.state.setTextColor(ContextCompat.getColor(mContext, R.color.text_blue));
                         break;
                     case "idle":
-                        if (folder.getDeviceCount() <= 1) {
+                        if (folder.getDevices().size() <= 1) {
                             // Special case: The folder is IDLE and UNSHARED.
                             holder.state.setText(R.string.state_unshared);
                             holder.state.setTextColor(ContextCompat.getColor(mContext, R.color.text_orange));
@@ -237,7 +237,7 @@ public class FoldersAdapter extends ArrayAdapter<Folder> {
         showConflictsUI(holder.conflicts, cachedFolderStatus.discoveredConflictFiles);
         showLastItemFinishedUI(holder.lastItemFinishedItem, holder.lastItemFinishedTime, cachedFolderStatus);
 
-        holder.items.setVisibility(folder.paused ? GONE : VISIBLE);
+        holder.items.setVisibility(folder.getPaused() ? GONE : VISIBLE);
         String itemsAndSize = "\u2211 ";
         itemsAndSize += mContext.getResources()
                 .getQuantityString(R.plurals.files, (int) folderStatus.inSyncFiles, folderStatus.inSyncFiles, folderStatus.globalFiles);
@@ -325,14 +325,14 @@ public class FoldersAdapter extends ArrayAdapter<Folder> {
         return "\u2756 " + Util.getPathEllipsis(shortenedPath);
     }
 
-    private void onClickOverride(View view, Folder folder) {
+    private void onClickOverride(View view, FolderConfigDto folder) {
         AlertDialog.Builder confirmDialog = new AlertDialog.Builder(mContext)
                 .setTitle(R.string.override_changes)
                 .setMessage(R.string.override_changes_question)
                 .setPositiveButton(android.R.string.ok, (dialogInterface, i) -> {
                     // Send "Override changes" through our service to the REST API.
                     Intent intent = new Intent(mContext, SyncthingService.class)
-                            .putExtra(SyncthingService.EXTRA_FOLDER_ID, folder.id);
+                            .putExtra(SyncthingService.EXTRA_FOLDER_ID, folder.getId());
                     intent.setAction(SyncthingService.ACTION_OVERRIDE_CHANGES);
                     mContext.startService(intent);
                 })
@@ -340,14 +340,14 @@ public class FoldersAdapter extends ArrayAdapter<Folder> {
         confirmDialog.show();
     }
 
-    private void onClickRevert(View view, Folder folder) {
+    private void onClickRevert(View view, FolderConfigDto folder) {
         AlertDialog.Builder confirmDialog = new AlertDialog.Builder(mContext)
                 .setTitle(R.string.revert_local_changes)
                 .setMessage(R.string.revert_local_changes_question)
                 .setPositiveButton(android.R.string.ok, (dialogInterface, i) -> {
                     // Send "Revert local changes" through our service to the REST API.
                     Intent intent = new Intent(mContext, SyncthingService.class)
-                            .putExtra(SyncthingService.EXTRA_FOLDER_ID, folder.id);
+                            .putExtra(SyncthingService.EXTRA_FOLDER_ID, folder.getId());
                     intent.setAction(SyncthingService.ACTION_REVERT_LOCAL_CHANGES);
                     mContext.startService(intent);
                 })

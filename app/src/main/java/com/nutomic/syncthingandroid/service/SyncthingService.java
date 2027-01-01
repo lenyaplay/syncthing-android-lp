@@ -777,7 +777,7 @@ public class SyncthingService extends Service {
             onServiceStateChange(State.ACTIVE);
         }
 
-        mRestApi.refreshPendingFolders();
+        mRestApi.syncConfigOnOnline();
 
         if (mEventProcessor == null) {
             mEventProcessor = new EventProcessor(SyncthingService.this, mRestApi);

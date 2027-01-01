@@ -13,6 +13,9 @@ import java.util.List;
 import java.util.Map;
 
 import android.text.TextUtils;
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto;
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto;
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderDeviceDto;
 
 /**
  * This class caches remote folder and device synchronization
@@ -58,7 +61,7 @@ public class RemoteCompletion {
      * Updates device and folder information in the cache model
      * after a config update.
      */
-    public void updateFromConfig(final List<Device> newDevices, final List<Folder> newFolders) {
+    public void updateFromConfig(final List<DeviceConfigDto> newDevices, final List<FolderConfigDto> newFolders) {
         synchronized(mDeviceFolderMapLock) {
             HashMap<String, RemoteCompletionInfo> folderMap;
 
@@ -67,8 +70,8 @@ public class RemoteCompletion {
             Boolean deviceFound;
             for (String deviceId : mDeviceFolderMap.keySet()) {
                 deviceFound = false;
-                for (Device device : newDevices) {
-                    if (device.deviceID.equals(deviceId)) {
+                for (DeviceConfigDto device : newDevices) {
+                    if (device.getDeviceID().equals(deviceId)) {
                         deviceFound = true;
                         break;
                     }
@@ -83,11 +86,11 @@ public class RemoteCompletion {
             }
 
             // Handle devices that were added to the config.
-            for (Device device : newDevices) {
-                if (!mDeviceFolderMap.containsKey(device.deviceID)) {
-                    LogV("updateFromConfig: Add device '" + getShortenedDeviceId(device.deviceID) + "' to cache model");
+            for (DeviceConfigDto device : newDevices) {
+                if (!mDeviceFolderMap.containsKey(device.getDeviceID())) {
+                    LogV("updateFromConfig: Add device '" + getShortenedDeviceId(device.getDeviceID()) + "' to cache model");
                     mDeviceFolderMap.put(
-                            device.deviceID,
+                            device.getDeviceID(),
                             new SimpleEntry(
                                     new Connection(),
                                     new HashMap<String, RemoteCompletionInfo>()
@@ -103,8 +106,8 @@ public class RemoteCompletion {
                 //                            Map.Entry   HashMap    String
                 for (String folderId : device.getValue().getValue().keySet()) {
                     folderFound = false;
-                    for (Folder folder : newFolders) {
-                        if (folder.id.equals(folderId)) {
+                    for (FolderConfigDto folder : newFolders) {
+                        if (folder.getId().equals(folderId)) {
                             folderFound = true;
                             break;
                         }
@@ -120,15 +123,16 @@ public class RemoteCompletion {
             }
 
             // Handle folders that were added to the config.
-            for (Folder folder : newFolders) {
-                for (Device device : newDevices) {
-                    if (folder.getDevice(device.deviceID) != null) {
-                        // folder is shared with device.
-                        folderMap = mDeviceFolderMap.get(device.deviceID).getValue();
-                        if (!folderMap.containsKey(folder.id)) {
-                            LogV("updateFromConfig: Add folder '" + folder.id +
-                                    "' shared with device '" + getShortenedDeviceId(device.deviceID) + "' to cache model.");
-                            folderMap.put(folder.id, new RemoteCompletionInfo());
+            for (FolderConfigDto folder : newFolders) {
+                for (FolderDeviceDto sharedDevice : folder.getDevices()) {
+                    Map.Entry<Connection, HashMap<String, RemoteCompletionInfo>> deviceEntry =
+                            mDeviceFolderMap.get(sharedDevice.getDeviceID());
+                    if (deviceEntry != null) {
+                        folderMap = deviceEntry.getValue();
+                        if (!folderMap.containsKey(folder.getId())) {
+                            LogV("updateFromConfig: Add folder '" + folder.getId() +
+                                    "' shared with device '" + getShortenedDeviceId(sharedDevice.getDeviceID()) + "' to cache model.");
+                            folderMap.put(folder.getId(), new RemoteCompletionInfo());
                         }
                     }
                 }

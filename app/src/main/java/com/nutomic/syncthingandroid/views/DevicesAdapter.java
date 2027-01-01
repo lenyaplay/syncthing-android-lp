@@ -18,16 +18,20 @@ import androidx.core.content.ContextCompat;
 import androidx.preference.PreferenceManager;
 
 import com.nutomic.syncthingandroid.R;
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto;
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto;
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderDeviceDto;
 import com.nutomic.syncthingandroid.model.Connection;
 import com.nutomic.syncthingandroid.model.Connections;
-import com.nutomic.syncthingandroid.model.Device;
-import com.nutomic.syncthingandroid.model.Folder;
 import com.nutomic.syncthingandroid.service.Constants;
 import com.nutomic.syncthingandroid.service.RestApi;
-import com.nutomic.syncthingandroid.util.ConfigRouter;
 import com.nutomic.syncthingandroid.util.Util;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import static android.view.View.GONE;
 import static android.view.View.VISIBLE;
@@ -35,7 +39,7 @@ import static android.view.View.VISIBLE;
 /**
  * Generates item views for device items.
  */
-public class DevicesAdapter extends ArrayAdapter<Device> {
+public class DevicesAdapter extends ArrayAdapter<DeviceConfigDto> {
 
     private static final String TAG = "DevicesAdapter";
 
@@ -47,17 +51,39 @@ public class DevicesAdapter extends ArrayAdapter<Device> {
 
     private final Context mContext;
 
-    private ConfigRouter mConfigRouter;
     private RestApi mRestApi;
+    private Map<String, List<String>> mSharedFoldersByDevice = Collections.emptyMap();
 
     public DevicesAdapter(Context context) {
         super(context, 0);
         mContext = context;
     }
 
-    public void setRestApi(ConfigRouter configRouter, RestApi restApi) {
-        mConfigRouter = configRouter;
+    public void setRestApi(RestApi restApi) {
         mRestApi = restApi;
+    }
+
+    public void setFolders(List<FolderConfigDto> folders) {
+        if (folders == null || folders.isEmpty()) {
+            mSharedFoldersByDevice = Collections.emptyMap();
+            return;
+        }
+        Map<String, List<String>> map = new HashMap<>();
+        for (FolderConfigDto folder : folders) {
+            String displayName = TextUtils.isEmpty(folder.getLabel())
+                    ? folder.getId()
+                    : folder.getLabel();
+            for (FolderDeviceDto sharedDevice : folder.getDevices()) {
+                String deviceId = sharedDevice.getDeviceID();
+                List<String> list = map.get(deviceId);
+                if (list == null) {
+                    list = new ArrayList<>();
+                    map.put(deviceId, list);
+                }
+                list.add(displayName);
+            }
+        }
+        mSharedFoldersByDevice = map;
     }
 
     static class ViewHolder {
@@ -94,7 +120,7 @@ public class DevicesAdapter extends ArrayAdapter<Device> {
             holder = (ViewHolder) convertView.getTag();
         }
 
-        Device device = getItem(position);
+        DeviceConfigDto device = getItem(position);
         holder.name.setText(device.getDisplayName());
 
         updateDeviceStatusView(holder, device);
@@ -103,10 +129,10 @@ public class DevicesAdapter extends ArrayAdapter<Device> {
     }
 
     @SuppressLint("SetTextI18n")
-    private void updateDeviceStatusView(ViewHolder holder, Device device) {
+    private void updateDeviceStatusView(ViewHolder holder, DeviceConfigDto device) {
         SharedPreferences sharedPreferences = PreferenceManager.getDefaultSharedPreferences(mContext);
         String deviceLastSeen = sharedPreferences.getString(
-            Constants.PREF_CACHE_DEVICE_LASTSEEN_PREFIX + device.deviceID, ""
+            Constants.PREF_CACHE_DEVICE_LASTSEEN_PREFIX + device.getDeviceID(), ""
         );
         final String TIMESTAMP_NEVER_SEEN = "1970-01-01T00:00:00Z";
         holder.lastSeen.setText(mContext.getString(R.string.device_last_seen,
@@ -114,8 +140,8 @@ public class DevicesAdapter extends ArrayAdapter<Device> {
                         mContext.getString(R.string.device_last_seen_never) : Util.formatDateTime(deviceLastSeen))
         );
 
-        List<Folder> sharedFolders = mConfigRouter.getSharedFolders(device.deviceID);
-        if (sharedFolders.size() == 0) {
+        List<String> sharedFolders = mSharedFoldersByDevice.get(device.getDeviceID());
+        if (sharedFolders == null || sharedFolders.isEmpty()) {
             holder.sharedFoldersTitle.setText(R.string.device_state_unused);
             holder.sharedFolders.setVisibility(GONE);
         } else {
@@ -124,7 +150,7 @@ public class DevicesAdapter extends ArrayAdapter<Device> {
             holder.sharedFolders.setText("\u2022 " + TextUtils.join("\n\u2022 ", sharedFolders));
         }
 
-        if (device.paused) {
+        if (device.getPaused()) {
             holder.progressBar.setVisibility(GONE);
             holder.rateInOutView.setVisibility(GONE);
             holder.status.setVisibility(VISIBLE);
@@ -133,7 +159,7 @@ public class DevicesAdapter extends ArrayAdapter<Device> {
             return;
         }
 
-        if  (mRestApi == null || !mRestApi.isConfigLoaded()) {
+        if (mRestApi == null || !mRestApi.isApiAvailable()) {
             // Syncthing is not running.
             holder.progressBar.setVisibility(GONE);
             holder.rateInOutView.setVisibility(GONE);
@@ -142,9 +168,9 @@ public class DevicesAdapter extends ArrayAdapter<Device> {
             return;
         }
 
-        final Connection conn = mRestApi.getRemoteDeviceStatus(device.deviceID);
-        final int completion = mRestApi.getRemoteDeviceCompletion(device.deviceID);
-        final double needBytes = mRestApi.getRemoteDeviceNeedBytes(device.deviceID);
+        final Connection conn = mRestApi.getRemoteDeviceStatus(device.getDeviceID());
+        final int completion = mRestApi.getRemoteDeviceCompletion(device.getDeviceID());
+        final double needBytes = mRestApi.getRemoteDeviceNeedBytes(device.getDeviceID());
 
         if (conn.connected) {
             holder.status.setVisibility(VISIBLE);

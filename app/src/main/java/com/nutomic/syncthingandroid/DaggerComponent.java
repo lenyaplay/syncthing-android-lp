@@ -13,6 +13,7 @@ import com.nutomic.syncthingandroid.fragments.FolderListFragment;
 import com.nutomic.syncthingandroid.fragments.StatusFragment;
 import com.nutomic.syncthingandroid.http.retrofit.NetworkModule;
 import com.nutomic.syncthingandroid.onboarding.OnboardingActivity;
+import com.nutomic.syncthingandroid.recentchanges.RecentChangesActivity;
 import com.nutomic.syncthingandroid.receiver.AppConfigReceiver;
 import com.nutomic.syncthingandroid.service.RunConditionMonitor;
 import com.nutomic.syncthingandroid.service.EventProcessor;
@@ -50,6 +51,8 @@ public interface DaggerComponent {
     void inject(OnboardingActivity onboardingActivity);
 
     void inject(PhotoShootActivity photoShootActivity);
+
+    void inject(RecentChangesActivity recentChangesActivity);
 
     void inject(RestApi restApi);
 

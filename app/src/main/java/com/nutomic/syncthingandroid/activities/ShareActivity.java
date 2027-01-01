@@ -28,12 +28,12 @@ import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 import com.google.common.io.Files;
 import com.nutomic.syncthingandroid.R;
 import com.nutomic.syncthingandroid.SyncthingApp;
-import com.nutomic.syncthingandroid.model.Folder;
+import com.nutomic.syncthingandroid.http.retrofit.FolderRepository;
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto;
 import com.nutomic.syncthingandroid.service.AppPrefs;
 import com.nutomic.syncthingandroid.service.Constants;
 import com.nutomic.syncthingandroid.service.SyncthingService;
 import com.nutomic.syncthingandroid.service.SyncthingServiceBinder;
-import com.nutomic.syncthingandroid.util.ConfigRouter;
 import com.nutomic.syncthingandroid.util.ConfigXml.OpenConfigException;
 import com.nutomic.syncthingandroid.util.Util;
 
@@ -73,7 +73,19 @@ public class ShareActivity extends SyncthingActivity
 
     public static final String PREF_FOLDER_SAVED_SUBDIRECTORY = "saved_sub_directory_";
 
-    private ConfigRouter mConfig;
+    private static final class FolderSpinnerItem {
+        final FolderConfigDto folder;
+
+        FolderSpinnerItem(FolderConfigDto folder) {
+            this.folder = folder;
+        }
+
+        @Override
+        public String toString() {
+            String label = folder.getLabel();
+            return TextUtils.isEmpty(label) ? folder.getId() : label;
+        }
+    }
 
     private Spinner mFoldersSpinner;
 
@@ -82,6 +94,7 @@ public class ShareActivity extends SyncthingActivity
     private TextView mSubDirectoryTextView;
 
     @Inject SharedPreferences mPreferences;
+    @Inject FolderRepository mFolderRepository;
 
     @Override
     public void onServiceConnected(ComponentName componentName, IBinder iBinder) {
@@ -94,33 +107,66 @@ public class ShareActivity extends SyncthingActivity
 
     @Override
     public void onServiceStateChange(SyncthingService.State currentState) {
-        List<Folder> folders = null;
-        try {
-            folders = mConfig.getFolders(getApi());
-        } catch (OpenConfigException e) {
-            Toast.makeText(this, getString(R.string.complete_welcome_wizard_first), Toast.LENGTH_LONG).show();
-            finish();
+        if (mFoldersSpinner.getAdapter() != null && mFoldersSpinner.getCount() > 0) {
             return;
         }
+        mFolderRepository.loadFolders(
+                this,
+                this::populateFoldersSpinner,
+                error -> {
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    if (error instanceof OpenConfigException) {
+                        Toast.makeText(this, getString(R.string.complete_welcome_wizard_first), Toast.LENGTH_LONG).show();
+                        finish();
+                        return;
+                    }
+                    List<FolderConfigDto> cached = mFolderRepository.getCachedFolders();
+                    if (!cached.isEmpty()) {
+                        populateFoldersSpinner(cached);
+                    } else {
+                        Log.w(TAG, "Failed to load folders for ShareActivity", error);
+                    }
+                }
+        );
+    }
 
-        // Get the index of the previously selected folder.
+    private void populateFoldersSpinner(List<FolderConfigDto> folders) {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        // Preserve current selection when refreshing; fall back to saved preference initially.
+        FolderConfigDto currentSelection = getSelectedFolder();
+        String preferredFolderId = currentSelection != null
+                ? currentSelection.getId()
+                : mPreferences.getString(PREF_PREVIOUSLY_SELECTED_SYNCTHING_FOLDER, "");
         int folderIndex = 0;
-        String savedFolderId = mPreferences
-                .getString(PREF_PREVIOUSLY_SELECTED_SYNCTHING_FOLDER, "");
-        for (Folder folder : folders) {
-            if (folder.id.equals(savedFolderId)) {
-                folderIndex = folders.indexOf(folder);
-                break;
+        List<FolderSpinnerItem> items = new ArrayList<>(folders.size());
+        for (int i = 0; i < folders.size(); i++) {
+            FolderConfigDto folder = folders.get(i);
+            items.add(new FolderSpinnerItem(folder));
+            if (folder.getId().equals(preferredFolderId)) {
+                folderIndex = i;
             }
         }
 
-        ArrayAdapter<Folder> adapter = new ArrayAdapter<>(
-                this, android.R.layout.simple_spinner_item, folders);
+        ArrayAdapter<FolderSpinnerItem> adapter = new ArrayAdapter<>(
+                this, android.R.layout.simple_spinner_item, items);
 
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        Spinner sItems = findViewById(R.id.folders);
-        sItems.setAdapter(adapter);
-        sItems.setSelection(folderIndex);
+        mFoldersSpinner.setAdapter(adapter);
+        if (!items.isEmpty()) {
+            mFoldersSpinner.setSelection(folderIndex);
+        }
+    }
+
+    private FolderConfigDto getSelectedFolder() {
+        Object selected = mFoldersSpinner.getSelectedItem();
+        if (selected instanceof FolderSpinnerItem) {
+            return ((FolderSpinnerItem) selected).folder;
+        }
+        return null;
     }
 
     @Override
@@ -136,7 +182,6 @@ public class ShareActivity extends SyncthingActivity
         super.onCreate(savedInstanceState);
         ((SyncthingApp) getApplication()).component().inject(this);
         ENABLE_VERBOSE_LOG = AppPrefs.getPrefVerboseLog(mPreferences);
-        mConfig = new ConfigRouter(ShareActivity.this);
         setContentView(R.layout.activity_share);
 
         getWindow().setSoftInputMode(SOFT_INPUT_STATE_ALWAYS_HIDDEN);
@@ -199,16 +244,16 @@ public class ShareActivity extends SyncthingActivity
             if (files.size() == 1) {
                 files.entrySet().iterator().next().setValue(mShareName.getText().toString());
             }
-            Folder folder = (Folder) mFoldersSpinner.getSelectedItem();
+            FolderConfigDto folder = getSelectedFolder();
             if (folder == null) {
                 Log.e(TAG, "onCreate-OnClickListener: folder == null");
                 return;
             }
-            if (folder.path == null) {
+            if (TextUtils.isEmpty(folder.getPath())) {
                 Log.e(TAG, "onCreate-OnClickListener: folder.path == null");
                 return;
             }
-            File directory = new File(folder.path, getSavedSubDirectory());
+            File directory = new File(folder.getPath(), getSavedSubDirectory());
             boolean allowOverwrite = mPreferences.getBoolean(Constants.PREF_ALLOW_OVERWRITE_FILES, false);
             CopyFilesTask mCopyFilesTask = new CopyFilesTask(this, files, folder, directory, allowOverwrite);
             mCopyFilesTask.execute();
@@ -227,26 +272,30 @@ public class ShareActivity extends SyncthingActivity
         });
 
         browseButton.setOnClickListener(view -> {
-            Folder folder = (Folder) mFoldersSpinner.getSelectedItem();
-            File initialDirectory = new File(folder.path, getSavedSubDirectory());
+            FolderConfigDto folder = getSelectedFolder();
+            if (folder == null) {
+                return;
+            }
+            File initialDirectory = new File(folder.getPath(), getSavedSubDirectory());
             Intent intent = FolderPickerActivity.createIntent(
                     getApplicationContext(),
-                    initialDirectory.getAbsolutePath(), folder.path
+                    initialDirectory.getAbsolutePath(), folder.getPath()
             );
             startActivityForResult(intent, FolderPickerActivity.DIRECTORY_REQUEST_CODE);
         });
 
         mCancelButton.setOnClickListener(view -> finish());
         mSubDirectoryTextView.setText(getSavedSubDirectory());
+        mFolderRepository.observeFolders(this, this::populateFoldersSpinner);
     }
 
     @Override
     protected void onPause() {
         super.onPause();
-        if (mFoldersSpinner.getSelectedItem() != null) {
-            Folder selectedFolder = (Folder) mFoldersSpinner.getSelectedItem();
+        FolderConfigDto selectedFolder = getSelectedFolder();
+        if (selectedFolder != null) {
             mPreferences.edit()
-                    .putString(PREF_PREVIOUSLY_SELECTED_SYNCTHING_FOLDER, selectedFolder.id)
+                    .putString(PREF_PREVIOUSLY_SELECTED_SYNCTHING_FOLDER, selectedFolder.getId())
                     .apply();
         }
     }
@@ -254,16 +303,22 @@ public class ShareActivity extends SyncthingActivity
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == FolderPickerActivity.DIRECTORY_REQUEST_CODE && resultCode == RESULT_OK) {
-            Folder selectedFolder = (Folder) mFoldersSpinner.getSelectedItem();
-            String folderDirectory = Util.formatPath(selectedFolder.path);
+        if (requestCode == FolderPickerActivity.DIRECTORY_REQUEST_CODE && resultCode == RESULT_OK && data != null) {
+            FolderConfigDto selectedFolder = getSelectedFolder();
+            if (selectedFolder == null) {
+                return;
+            }
+            String folderDirectory = Util.formatPath(selectedFolder.getPath());
             String subDirectory = data.getStringExtra(FolderPickerActivity.EXTRA_RESULT_DIRECTORY);
+            if (subDirectory == null) {
+                return;
+            }
             //Remove the parent directory from the string, so it is only the Sub directory that is displayed to the user.
             subDirectory = subDirectory.replace(folderDirectory, "");
             mSubDirectoryTextView.setText(subDirectory);
 
             mPreferences
-                    .edit().putString(PREF_FOLDER_SAVED_SUBDIRECTORY + selectedFolder.id, subDirectory)
+                    .edit().putString(PREF_FOLDER_SAVED_SUBDIRECTORY + selectedFolder.getId(), subDirectory)
                     .apply();
         }
     }
@@ -369,12 +424,12 @@ public class ShareActivity extends SyncthingActivity
      * Get the previously selected sub directory for the currently selected Syncthing folder.
      */
     private String getSavedSubDirectory() {
-        Folder selectedFolder = (Folder) mFoldersSpinner.getSelectedItem();
+        FolderConfigDto selectedFolder = getSelectedFolder();
         String savedSubDirectory = "";
 
         if (selectedFolder != null) {
             savedSubDirectory = mPreferences
-                    .getString(PREF_FOLDER_SAVED_SUBDIRECTORY + selectedFolder.id, "");
+                    .getString(PREF_FOLDER_SAVED_SUBDIRECTORY + selectedFolder.getId(), "");
         }
 
         return savedSubDirectory;
@@ -384,12 +439,12 @@ public class ShareActivity extends SyncthingActivity
         private WeakReference<ShareActivity> refShareActivity;
         private ProgressDialog mProgress;
         private final Map<Uri, String> mFiles;
-        private final Folder mFolder;
+        private final FolderConfigDto mFolder;
         private final File mDirectory;
         private final boolean mAllowOverwrite;
         private int mCopied = 0, mIgnored = 0;
 
-        CopyFilesTask(ShareActivity context, Map<Uri, String> files, Folder folder, File directory, boolean allowOverwrite) {
+        CopyFilesTask(ShareActivity context, Map<Uri, String> files, FolderConfigDto folder, File directory, boolean allowOverwrite) {
             refShareActivity = new WeakReference<>(context);
             this.mFiles = files;
             this.mFolder = folder;
@@ -462,9 +517,9 @@ public class ShareActivity extends SyncthingActivity
 
             Toast.makeText(shareActivity, mIgnored > 0 ?
                             shareActivity.getResources().getQuantityString(R.plurals.copy_success_partially, mCopied,
-                                    mCopied, mFolder.label, mIgnored) :
+                                    mCopied, mFolder.getLabel(), mIgnored) :
                             shareActivity.getResources().getQuantityString(R.plurals.copy_success, mCopied, mCopied,
-                                    mFolder.label),
+                                    mFolder.getLabel()),
                     Toast.LENGTH_LONG).show();
 
             shareActivity.afterCopyFilesTask();

@@ -49,7 +49,7 @@ public class Device {
 
     /**
      * Relevant fields for Folder.List<Device> "shared-with-device" model,
-     * handled by {@link ConfigRouter#updateFolder and ConfigXml#updateFolder}
+     * handled by {@link ConfigXml#updateFolder}
      *  deviceID
      *  introducedBy
      * Example Tag

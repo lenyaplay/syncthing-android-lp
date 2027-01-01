@@ -327,7 +327,7 @@ public class StatusFragment extends ListFragment implements SyncthingService.OnS
             Connection total = new Connection();
             RestApi restApi = getRestApiSafe();
             if  (restApi != null) {
-                if (restApi.isConfigLoaded()) {
+                if (restApi.isApiAvailable()) {
                     total = restApi.getTotalConnectionStatistic();
                 }
             }

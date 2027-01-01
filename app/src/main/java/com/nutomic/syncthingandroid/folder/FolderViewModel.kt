@@ -19,7 +19,6 @@ import com.nutomic.syncthingandroid.activities.ShareActivity
 import com.nutomic.syncthingandroid.http.retrofit.DeviceRepository
 import com.nutomic.syncthingandroid.http.retrofit.FolderRepository
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto
-import com.nutomic.syncthingandroid.model.Folder
 import com.nutomic.syncthingandroid.service.Constants
 import com.nutomic.syncthingandroid.util.FileUtils
 import com.nutomic.syncthingandroid.util.Util
@@ -895,7 +894,7 @@ class FolderViewModel(
              * tries to configure a sendOnly folder. To fix this, we'll precreate the marker using
              * java code.
              */
-            val FOLDER_MARKER_DIR_NAME = Folder().markerName
+            val FOLDER_MARKER_DIR_NAME = Constants.FILENAME_STFOLDER
             val strFolderMarkerPath = absolutePath + File.separator + FOLDER_MARKER_DIR_NAME
 
             /**
