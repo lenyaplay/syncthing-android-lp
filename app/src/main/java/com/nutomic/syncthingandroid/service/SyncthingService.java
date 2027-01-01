@@ -20,6 +20,7 @@ import com.nutomic.syncthingandroid.http.SyncthingTrustManager;
 import com.nutomic.syncthingandroid.http.retrofit.CustomRunConditionsApplier;
 import com.nutomic.syncthingandroid.http.retrofit.IgnoredConfigRepository;
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder;
+import com.nutomic.syncthingandroid.http.retrofit.VersioningCleanupManager;
 import com.nutomic.syncthingandroid.http.retrofit.data.local.LocalConfigDataSource;
 import com.nutomic.syncthingandroid.model.Folder;
 import com.nutomic.syncthingandroid.util.CertificateValidator;
@@ -267,6 +268,8 @@ public class SyncthingService extends Service {
     IgnoredConfigRepository mIgnoredConfigRepository;
     @Inject
     CustomRunConditionsApplier mCustomRunConditionsApplier;
+    @Inject
+    VersioningCleanupManager mVersioningCleanupManager;
 
     private final Runnable mDeferredRestart = this::handleRestartAction;
     private final Runnable mDeferredResetDatabase = this::handleResetDatabaseAction;
@@ -675,8 +678,7 @@ public class SyncthingService extends Service {
             mRestApi = new RestApi(this,
                 mConfig.getWebGuiUrl(),
                 mConfig.getApiKey(),
-                this::onApiAvailable,
-                () -> onServiceStateChange(mCurrentState));
+                this::onApiAvailable);
             Log.i(TAG, "Web GUI will be available at " + mConfig.getWebGuiUrl());
         }
 
@@ -805,6 +807,9 @@ public class SyncthingService extends Service {
         }
         if (mCustomRunConditionsApplier != null) {
             mCustomRunConditionsApplier.clearPending();
+        }
+        if (mVersioningCleanupManager != null) {
+            mVersioningCleanupManager.cancelPendingTimer();
         }
         if (mNotificationHandler != null) {
             mNotificationHandler.setAppShutdownInProgress(true);
@@ -1099,6 +1104,16 @@ public class SyncthingService extends Service {
         boolean failSuccess = true;
         Log.d(TAG, "exportConfig BEGIN");
 
+        if (mVersioningCleanupManager != null) {
+            Throwable restoreError =
+                mVersioningCleanupManager.restorePendingForStoppedBinaryBlocking();
+            if (restoreError != null) {
+                Log.w(TAG,
+                    "exportConfig: Failed to restore pending versioning cleanup intervals",
+                    restoreError);
+            }
+        }
+
         // Create export dir if non-existant.
         File targetZip = getBackupZipFile();
         targetZip.getParentFile().mkdirs();
@@ -1296,6 +1311,9 @@ public class SyncthingService extends Service {
             Log.e(TAG, "importConfig: Failed to cleanup invalid folder databases", e);
         }
 
+        if (mVersioningCleanupManager != null) {
+            mVersioningCleanupManager.invalidatePendingForReplacedConfig();
+        }
         mLocalConfigDataSource.notifyConfigReplaced();
         return failSuccess;
     }
@@ -1700,6 +1718,7 @@ public class SyncthingService extends Service {
                             break;
                         // Cached information which is not available on SettingsActivity.
                         case Constants.PREF_APP_START_COUNTER:
+                        case Constants.PREF_PENDING_VERSIONING_CLEANUP_RESTORE:
                         case Constants.PREF_BTNSTATE_FORCE_START_STOP:
                         case Constants.PREF_DEBUG_FACILITIES_AVAILABLE:
                         case Constants.PREF_EVENT_PROCESSOR_LAST_SYNC_ID:

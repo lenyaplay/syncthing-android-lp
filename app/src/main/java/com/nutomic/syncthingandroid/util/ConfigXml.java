@@ -956,6 +956,69 @@ public class ConfigXml {
         return changed;
     }
 
+    /**
+     * Updates {@code <versioning><cleanupIntervalS>} on direct child {@code <folder>} elements
+     * in a single pass, only when a direct child {@code <versioning>} element exists and has a
+     * non-empty {@code type} attribute.
+     *
+     * @return {@code true} if at least one element's value changed.
+     */
+    public boolean applyVersioningCleanupIntervals(Map<String, Integer> folderIntervals) {
+        if (folderIntervals == null || folderIntervals.isEmpty()) {
+            return false;
+        }
+        boolean changed = false;
+        NodeList childNodes = mConfig.getDocumentElement().getChildNodes();
+        for (int i = 0; i < childNodes.getLength(); i++) {
+            Node node = childNodes.item(i);
+            if (node.getNodeType() != Node.ELEMENT_NODE || !"folder".equals(node.getNodeName())) {
+                continue;
+            }
+            Element folderElement = (Element) node;
+            String id = getAttributeOrDefault(folderElement, "id", "");
+            Integer interval = folderIntervals.get(id);
+            if (interval == null) {
+                continue;
+            }
+            Element versioningElement = null;
+            NodeList folderChildren = folderElement.getChildNodes();
+            for (int j = 0; j < folderChildren.getLength(); j++) {
+                Node child = folderChildren.item(j);
+                if (child.getNodeType() == Node.ELEMENT_NODE && "versioning".equals(child.getNodeName())) {
+                    versioningElement = (Element) child;
+                    break;
+                }
+            }
+            if (versioningElement == null) {
+                continue;
+            }
+            String versioningType = getAttributeOrDefault(versioningElement, "type", "");
+            if (versioningType.trim().isEmpty()) {
+                continue;
+            }
+            Element cleanupElement = null;
+            NodeList versioningChildren = versioningElement.getChildNodes();
+            for (int j = 0; j < versioningChildren.getLength(); j++) {
+                Node child = versioningChildren.item(j);
+                if (child.getNodeType() == Node.ELEMENT_NODE && "cleanupIntervalS".equals(child.getNodeName())) {
+                    cleanupElement = (Element) child;
+                    break;
+                }
+            }
+            String intervalText = Integer.toString(interval);
+            if (cleanupElement == null) {
+                cleanupElement = mConfig.createElement("cleanupIntervalS");
+                cleanupElement.setTextContent(intervalText);
+                versioningElement.appendChild(cleanupElement);
+                changed = true;
+            } else if (!intervalText.equals(cleanupElement.getTextContent())) {
+                cleanupElement.setTextContent(intervalText);
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
     public List<Device> getDevices(Boolean includeLocal) {
         String localDeviceID = Boolean.TRUE.equals(includeLocal) ? "" : getLocalDeviceIDfromPref();
         List<Device> devices = new ArrayList<>();

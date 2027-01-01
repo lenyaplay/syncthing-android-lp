@@ -80,6 +80,16 @@ interface LocalConfigDataSource {
                 Map<String, Boolean>,
             >,
     ): Result<Boolean>
+
+    /**
+     * Atomically loads `config.xml`, invokes [diffProvider] with the current folders, checks
+     * [canWrite] immediately before saving (while holding the config lock), and persists any
+     * changed `<versioning><cleanupIntervalS>` values in a single read-modify-write cycle.
+     */
+    suspend fun applyVersioningCleanupIntervalsAtomic(
+        canWrite: () -> Boolean = { true },
+        diffProvider: (folders: List<FolderConfigDto>) -> Map<String, Int>,
+    ): Result<Boolean>
 }
 
 /**
@@ -227,6 +237,41 @@ class ConfigXmlDataSource(
                         return@synchronized
                     }
                     if (configXml.applyPausedStates(folderPauses, devicePauses)) {
+                        configXml.saveChangesOrThrow()
+                    }
+                    applied = true
+                }
+                Result.success(applied)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+    }
+
+    override suspend fun applyVersioningCleanupIntervalsAtomic(
+        canWrite: () -> Boolean,
+        diffProvider: (folders: List<FolderConfigDto>) -> Map<String, Int>,
+    ): Result<Boolean> = mutex.withLock {
+        withContext(ioDispatcher) {
+            try {
+                var applied = false
+                synchronized(ConfigXml.FILE_LOCK) {
+                    if (!canWrite()) {
+                        return@synchronized
+                    }
+                    val configXml = openReadOnlyConfig()
+                    val folders = configXml.folders.map { it.toFolderConfigDto() }
+                    val updates = diffProvider(folders)
+                    if (updates.isEmpty()) {
+                        applied = true
+                        return@synchronized
+                    }
+                    if (!canWrite()) {
+                        return@synchronized
+                    }
+                    if (configXml.applyVersioningCleanupIntervals(updates)) {
                         configXml.saveChangesOrThrow()
                     }
                     applied = true

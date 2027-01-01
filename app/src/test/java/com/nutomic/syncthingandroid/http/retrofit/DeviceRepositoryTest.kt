@@ -367,5 +367,27 @@ class DeviceRepositoryTest {
             applyPausedStates(folderPauses, devicePauses)
             return Result.success(true)
         }
+
+        override suspend fun applyVersioningCleanupIntervalsAtomic(
+            canWrite: () -> Boolean,
+            diffProvider: (folders: List<FolderConfigDto>) -> Map<String, Int>,
+        ): Result<Boolean> {
+            if (!canWrite()) return Result.success(false)
+            val updates = diffProvider(folders.toList())
+            if (updates.isEmpty()) return Result.success(true)
+            if (!canWrite()) return Result.success(false)
+            folders =
+                folders
+                    .map { f ->
+                        val next = updates[f.id]
+                        if (next != null && f.versioning.type.isNotBlank()) {
+                            f.copy(versioning = f.versioning.copy(cleanupIntervalS = next))
+                        } else {
+                            f
+                        }
+                    }
+                    .toMutableList()
+            return Result.success(true)
+        }
     }
 }

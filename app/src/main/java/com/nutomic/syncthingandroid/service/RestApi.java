@@ -5,8 +5,6 @@ import static com.nutomic.syncthingandroid.service.Constants.ENABLE_TEST_DATA;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.os.Handler;
-import android.os.Looper;
 import android.text.TextUtils;
 import android.util.Log;
 
@@ -106,10 +104,6 @@ public class RestApi {
         return lhsLabel.compareTo(rhsLabel);
     };
 
-    public interface OnConfigChangedListener {
-        void onConfigChanged();
-    }
-
     public interface OnResultListener1<T> {
         void onResult(T t);
     }
@@ -189,15 +183,13 @@ public class RestApi {
     public RestApi(Context context,
                    URL url,
                    String apiKey,
-                   OnApiAvailableListener apiListener,
-                   OnConfigChangedListener configListener) {
+                   OnApiAvailableListener apiListener) {
         ((SyncthingApp) context.getApplicationContext()).component().inject(this);
         ENABLE_VERBOSE_LOG = AppPrefs.getPrefVerboseLog(context);
         mContext = context;
         mUrl = url;
         mApiKey = apiKey;
         mOnApiAvailableListener = apiListener;
-        mOnConfigChangedListener = configListener;
         mLocalCompletion = new LocalCompletion(ENABLE_VERBOSE_LOG);
         mRemoteCompletion = new RemoteCompletion(ENABLE_VERBOSE_LOG);
         mGson = getGson();
@@ -208,8 +200,6 @@ public class RestApi {
     }
 
     private final OnApiAvailableListener mOnApiAvailableListener;
-
-    private final OnConfigChangedListener mOnConfigChangedListener;
 
     /**
      * Gets local device ID, syncthing version and config, then calls all OnApiAvailableListeners.
@@ -269,38 +259,7 @@ public class RestApi {
             LogV("Reading config from REST completed.");
             // Tell SyncthingService it can transition to State.ACTIVE.
             mOnApiAvailableListener.onApiAvailable();
-
-            triggerVersioningCleanupIfNecessary();
         }
-    }
-
-    private void triggerVersioningCleanupIfNecessary() {
-        SharedPreferences sharedPreferences =
-            PreferenceManager.getDefaultSharedPreferences(mContext);
-        int startupCounter = sharedPreferences.getInt(Constants.PREF_APP_START_COUNTER, 0) + 1;
-        startupCounter = (startupCounter == Integer.MAX_VALUE) ? 1 : startupCounter;
-        sharedPreferences.edit().putInt(Constants.PREF_APP_START_COUNTER, startupCounter).apply();
-        boolean shouldRunWorkaround = (startupCounter % 10 == 0);
-        if (!shouldRunWorkaround) {
-            LogV(
-                "Skipping versioning cleanup because it is only triggered every 10th startup to " +
-                    "save resources.");
-            return;
-        }
-
-        // Temporarily lower cleanupIntervalS for every folder to force cleanup after startup.
-        setVersioningCleanupIntervalS(2);
-        final Handler resetCleanupIntervalHandler = new Handler(Looper.getMainLooper());
-        resetCleanupIntervalHandler.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                if (hasShutdown) {
-                    LogV("Skipping setVersioningCleanupIntervalS(3600) due to hasShutdown == true");
-                    return;
-                }
-                setVersioningCleanupIntervalS(3600);
-            }
-        }, 10000);
     }
 
     public void reloadConfig() {
@@ -529,36 +488,6 @@ public class RestApi {
                 throw new RuntimeException("Failed to parse web interface URL", e);
             }
         }
-    }
-
-    /**
-     * Sends current config to Syncthing.
-     * Will result in a "ConfigSaved" event.
-     * EventProcessor will trigger this.reloadConfig().
-     */
-    public void sendConfig() {
-        sendConfig(null);
-    }
-
-    /**
-     * Same as {@link #sendConfig()}. The listener is called once Syncthing has
-     * saved the config to config.xml.
-     */
-    public void sendConfig(@Nullable ApiRequest.OnSuccessListener listener) {
-        String jsonConfig;
-        synchronized (mConfigLock) {
-            jsonConfig = mGson.toJson(mConfig);
-        }
-//        LogVMultipleLines("sendConfig: config=" + jsonToPrettyFormat(jsonConfig));
-        new PostRequest(mContext, mVolleyQueue,
-            mUrl,
-            PostRequest.URI_SYSTEM_CONFIG,
-            mApiKey,
-            null,
-            jsonConfig,
-            listener);
-        mUrl = getWebGuiUrl();
-        mOnConfigChangedListener.onConfigChanged();
     }
 
     /**
@@ -1325,17 +1254,6 @@ public class RestApi {
             },
             error -> {
             });
-    }
-
-    private void setVersioningCleanupIntervalS(Integer cleanupIntervalS) {
-        synchronized (mConfigLock) {
-            for (Folder folder : mConfig.folders) {
-                folder.versioning.cleanupIntervalS = cleanupIntervalS;
-            }
-            LogV("Set VersioningCleanupIntervalS to " + cleanupIntervalS);
-            sendConfig();
-        }
-        return;
     }
 
     private void onTotalSyncCompletionChange() {
