@@ -1,8 +1,9 @@
 package com.nutomic.syncthingandroid.events
 
 import com.nutomic.syncthingandroid.events.handlers.ConfigSavedEventHandler
+import com.nutomic.syncthingandroid.events.handlers.DiskSpaceErrorNotificationHandler
 import com.nutomic.syncthingandroid.events.handlers.MediaStoreEventHandler
-import com.nutomic.syncthingandroid.events.handlers.PendingAndErrorNotificationHandler
+import com.nutomic.syncthingandroid.events.handlers.PendingOffersEventHandler
 import com.nutomic.syncthingandroid.events.handlers.SyncStatusEventHandler
 import dagger.Module
 import dagger.Provides
@@ -18,13 +19,15 @@ object EventModule {
     fun provideSyncthingEventHandlers(
         configSavedEventHandler: ConfigSavedEventHandler,
         syncStatusEventHandler: SyncStatusEventHandler,
-        pendingAndErrorNotificationHandler: PendingAndErrorNotificationHandler,
+        pendingOffersEventHandler: PendingOffersEventHandler,
+        diskSpaceErrorNotificationHandler: DiskSpaceErrorNotificationHandler,
         mediaStoreEventHandler: MediaStoreEventHandler,
     ): List<@JvmSuppressWildcards SyncthingEventHandler> =
         listOf(
             configSavedEventHandler,
             syncStatusEventHandler,
-            pendingAndErrorNotificationHandler,
+            pendingOffersEventHandler,
+            diskSpaceErrorNotificationHandler,
             mediaStoreEventHandler,
         )
 }

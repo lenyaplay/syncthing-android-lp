@@ -3,7 +3,6 @@ package com.nutomic.syncthingandroid.http.retrofit.data.remote
 import com.nutomic.syncthingandroid.ApplicationScope
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderStatusDto
-import com.nutomic.syncthingandroid.http.retrofit.data.dto.PendingFoldersDto
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -76,27 +75,6 @@ class SyncthingApiBridge @Inject constructor(@ApplicationScope private val appSc
                 withContext(Dispatchers.Main) {
                     onSuccess(status, config)
                 }
-            } catch (e: Exception) {
-                withContext(Dispatchers.Main) {
-                    onError(e)
-                }
-            }
-        }
-    }
-
-    fun getPendingFolders(
-        deviceId: String? = null,
-        clusterApi: SyncthingClusterApi,
-        onSuccess: (PendingFoldersDto) -> Unit,
-        onError: (Exception) -> Unit
-    ) {
-        appScope.launch {
-            try {
-                withContext(Dispatchers.Main) {
-                    onSuccess(clusterApi.getPendingFolders(deviceId))
-                }
-            } catch (e: CancellationException) {
-                throw e
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) {
                     onError(e)

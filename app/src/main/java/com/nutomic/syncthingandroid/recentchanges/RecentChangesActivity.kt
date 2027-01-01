@@ -1,10 +1,8 @@
 package com.nutomic.syncthingandroid.recentchanges
 
-import android.content.ComponentName
 import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Bundle
-import android.os.IBinder
 import android.util.Log
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -22,32 +20,29 @@ import com.nutomic.syncthingandroid.R
 import com.nutomic.syncthingandroid.SyncthingApp
 import com.nutomic.syncthingandroid.activities.SyncthingActivity
 import com.nutomic.syncthingandroid.http.retrofit.DeviceRepository
+import com.nutomic.syncthingandroid.http.retrofit.DiskEventsRepository
 import com.nutomic.syncthingandroid.http.retrofit.FolderRepository
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingConnectionState
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto
-import com.nutomic.syncthingandroid.model.DiskEvent
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.DiskEventDto
 import com.nutomic.syncthingandroid.service.Constants.PREF_LOCAL_DEVICE_ID
 import com.nutomic.syncthingandroid.service.Constants.PREF_SHOW_EXACT_TIMES
-import com.nutomic.syncthingandroid.service.RestApi
-import com.nutomic.syncthingandroid.service.SyncthingService
-import com.nutomic.syncthingandroid.service.SyncthingServiceBinder
 import com.nutomic.syncthingandroid.theme.ApplicationTheme
 import com.nutomic.syncthingandroid.util.FileUtils
 import javax.inject.Inject
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Locale
-import java.util.concurrent.atomic.AtomicReference
-import kotlin.coroutines.resume
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Shows the list of recent changes to files and folders reported by the local Syncthing instance.
  */
-class RecentChangesActivity : SyncthingActivity(), SyncthingService.OnServiceStateChangeListener {
+class RecentChangesActivity : SyncthingActivity() {
 
     private var changes by mutableStateOf<List<RecentChange>>(emptyList())
 
@@ -61,6 +56,8 @@ class RecentChangesActivity : SyncthingActivity(), SyncthingService.OnServiceSta
     private lateinit var preferences: SharedPreferences
     @Inject lateinit var deviceRepository: DeviceRepository
     @Inject lateinit var folderRepository: FolderRepository
+    @Inject lateinit var diskEventsRepository: DiskEventsRepository
+    @Inject lateinit var clientHolder: SyncthingClientHolder
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -90,44 +87,29 @@ class RecentChangesActivity : SyncthingActivity(), SyncthingService.OnServiceSta
     }
 
     /**
-     * Keeps the list current while the screen is in the foreground, without ever showing the refresh
-     * indicator — new changes just appear.
+     * Keeps the list current while the screen is in the foreground and Syncthing is online,
+     * without ever showing the refresh indicator — new changes just appear.
      *
-     * This polls on an interval rather than holding a long-poll open (which is how the web GUI stays
-     * live). Two things make a subscription impractical here: `RestApi.getDiskEvents` has no `since`
-     * parameter, so a loop would re-fetch the same buffered events and spin as fast as the server
-     * could answer; and Volley's `DefaultRetryPolicy` uses a 5s socket timeout, so it abandons and
-     * retries a blocked long-poll several times per call — the server explicitly notes such requests
-     * "should not be retried". Short `timeout=1` queries on a timer are far more predictable.
-     *
-     * `repeatOnLifecycle(STARTED)` stops polling when the screen is not visible.
+     * Uses short `timeout=1` Retrofit queries via [DiskEventsRepository] on a timer because
+     * `/rest/events/disk` does not take a `since` parameter. `repeatOnLifecycle(STARTED)` stops
+     * polling when the screen is not visible, and `collectLatest` cancels polling immediately on
+     * leaving `Online`.
      */
     private fun startBackgroundPolling() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                while (true) {
-                    delay(POLL_INTERVAL)
-                    refresh(showProgress = false)
+                clientHolder.connectionState.collectLatest { state ->
+                    if (state !is SyncthingConnectionState.Online) {
+                        return@collectLatest
+                    }
+                    refresh(showProgress = true)
+                    while (true) {
+                        delay(POLL_INTERVAL)
+                        refresh(showProgress = false)
+                    }
                 }
             }
         }
-    }
-
-    override fun onServiceConnected(componentName: ComponentName, binder: IBinder) {
-        super.onServiceConnected(componentName, binder)
-        (binder as SyncthingServiceBinder).service.registerOnServiceStateChangeListener(this)
-    }
-
-    override fun onServiceStateChange(newState: SyncthingService.State) {
-        Log.v(TAG, "onServiceStateChange($newState)")
-        if (newState == SyncthingService.State.ACTIVE) {
-            refresh()
-        }
-    }
-
-    override fun onDestroy() {
-        service?.unregisterOnServiceStateChangeListener(this)
-        super.onDestroy()
     }
 
     /**
@@ -136,11 +118,11 @@ class RecentChangesActivity : SyncthingActivity(), SyncthingService.OnServiceSta
      */
     private fun refresh(showProgress: Boolean = true) {
         if (refreshInFlight) return
-        val api = activeApi ?: return
+        if (clientHolder.onlineOrNull?.eventsApi == null) return
 
         refreshInFlight = true
         if (showProgress) isRefreshing = true
-        // Scoped to the lifecycle, so a pending request is cancelled if the screen goes away.
+        // Scoped to the lifecycle, so a pending Retrofit request is cancelled if the screen goes away.
         lifecycleScope.launch {
             try {
                 val devices =
@@ -153,10 +135,14 @@ class RecentChangesActivity : SyncthingActivity(), SyncthingService.OnServiceSta
                             ?.takeIf { it.isNotBlank() }
                         ?: deviceRepository.getLocalDeviceId().getOrNull().orEmpty()
                 Log.v(TAG, "Querying disk events")
-                api.awaitDiskEvents(DISK_EVENT_LIMIT)?.let { diskEvents ->
-                    changes = diskEvents
-                        .toRecentChanges(devices, localDeviceId, getString(R.string.this_device))
-                }
+                diskEventsRepository.getDiskEvents(DISK_EVENT_LIMIT)
+                    .onSuccess { diskEvents ->
+                        changes = diskEvents
+                            .toRecentChanges(devices, localDeviceId, getString(R.string.this_device))
+                    }
+                    .onFailure { error ->
+                        Log.w(TAG, "Failed to fetch disk events", error)
+                    }
             } finally {
                 refreshInFlight = false
                 isRefreshing = false
@@ -198,10 +184,6 @@ class RecentChangesActivity : SyncthingActivity(), SyncthingService.OnServiceSta
         preferences.edit { putBoolean(PREF_SHOW_EXACT_TIMES, showExactTimes) }
     }
 
-    /** The [RestApi], but only once the service is actually running. */
-    private val activeApi: RestApi?
-        get() = api?.takeIf { service?.currentState == SyncthingService.State.ACTIVE }
-
     companion object {
         private const val TAG = "RecentChangesActivity"
         private const val DISK_EVENT_LIMIT = 100
@@ -210,52 +192,6 @@ class RecentChangesActivity : SyncthingActivity(), SyncthingService.OnServiceSta
         private val POLL_INTERVAL = 5.seconds
     }
 }
-
-private val REQUEST_TIMEOUT = 30.seconds
-
-/**
- * Suspending wrapper around [RestApi.getDiskEvents].
- *
- * Returns null if the request does not finish within [REQUEST_TIMEOUT]. The timeout is not optional:
- * `ApiRequest.connect` passes an error listener that swallows failures (`error -> {}`), so a failed
- * request never invokes the success callback and would otherwise leave this coroutine suspended
- * forever.
- *
- * ### Why the continuation is held behind an [AtomicReference]
- *
- * Cancelling this coroutine (e.g. the user presses back, destroying the Activity and its
- * `lifecycleScope`) does **not** cancel the underlying HTTP request. `ApiRequest.connect` adds the
- * request to a `static` Volley queue and keeps no handle to it, and `getDiskEvents` returns nothing
- * we could cancel with. The request therefore runs to completion and its result is discarded.
- *
- * That matters because Volley keeps the success listener alive until the request finishes, and a
- * listener capturing the continuation directly would retain this chain:
- *
- * ```
- * static sVolleyQueue -> StringRequest -> listener -> continuation -> coroutine
- *     -> lifecycleScope -> Activity (and its whole Compose tree)
- * ```
- *
- * With `DefaultRetryPolicy(5000, 5, DEFAULT_BACKOFF_MULT)` that is up to ~30s (5s × 6 attempts) of a
- * destroyed Activity being unreachable-but-retained. Clearing the reference on cancellation breaks
- * the chain immediately, so the Activity is collectable as soon as it is destroyed. The `getAndSet`
- * also guarantees the continuation is resumed at most once, whichever thread delivers first.
- *
- * **This only fixes the retention, not the wasted work.** Genuinely aborting the request would mean
- * plumbing a Volley request tag through `ApiRequest`/`GetRequest`/`RestApi` so the queue could
- * `cancelAll(tag)` — shared code used by every screen — and even then Volley's cancel only suppresses
- * *delivery*, it does not abort an in-flight socket. Since this is a loopback call to the local
- * Syncthing process it normally returns in milliseconds, so that was judged not worth the blast
- * radius. Revisit if these requests ever go off-device.
- */
-private suspend fun RestApi.awaitDiskEvents(limit: Int): List<DiskEvent>? =
-    withTimeoutOrNull(REQUEST_TIMEOUT) {
-        suspendCancellableCoroutine { continuation ->
-            val pending = AtomicReference(continuation)
-            continuation.invokeOnCancellation { pending.set(null) }
-            getDiskEvents(limit) { diskEvents -> pending.getAndSet(null)?.resume(diskEvents) }
-        }
-    }
 
 enum class ChangeType {
     FILE, DIR, UNKNOWN;
@@ -302,7 +238,7 @@ data class RecentChange(
     val canOpen: Boolean get() = action != ChangeAction.DELETED && type != ChangeType.UNKNOWN
 }
 
-private fun List<DiskEvent>.toRecentChanges(
+private fun List<DiskEventDto>.toRecentChanges(
     devices: List<DeviceConfigDto>,
     localDeviceId: String,
     thisDeviceLabel: String,
@@ -310,17 +246,18 @@ private fun List<DiskEvent>.toRecentChanges(
     // Reused across the whole list rather than rebuilt per row. SimpleDateFormat is not thread-safe,
     // which is fine: this only ever runs on the main dispatcher.
     val timestampParser = SimpleDateFormat(RFC3339_PATTERN, Locale.US)
-    return withoutUselessEvents().map { event ->
+    return withoutUselessEvents().mapNotNull { event ->
+        val data = event.data ?: return@mapNotNull null
         RecentChange(
-            filename = fileNameOf(event.data.path),
-            folderPath = "[${event.data.label}]${File.separator}${parentPathOf(event.data.path)}",
-            modifiedByName = resolveDeviceName(event.data.modifiedBy, devices, localDeviceId, thisDeviceLabel),
+            filename = fileNameOf(data.path),
+            folderPath = "[${data.label}]${File.separator}${parentPathOf(data.path)}",
+            modifiedByName = resolveDeviceName(data.modifiedBy, devices, localDeviceId, thisDeviceLabel),
             timeMillis = timestampParser.parseEpochMillisOrNull(event.time),
             rawTime = event.time,
-            type = ChangeType.of(event.data.type),
-            action = ChangeAction.of(event.data.action),
-            folderId = event.data.folderID,
-            rawPath = event.data.path,
+            type = ChangeType.of(data.type),
+            action = ChangeAction.of(data.action),
+            folderId = data.folderID,
+            rawPath = data.path,
         )
     }
 }
@@ -358,16 +295,17 @@ private val OFFSET_WITH_COLON = Regex("([+-]\\d{2}):(\\d{2})$")
  * number of events (times path depth) instead of comparing every event against every other.
  *
  */
-internal fun List<DiskEvent>.withoutUselessEvents(): List<DiskEvent> {
+internal fun List<DiskEventDto>.withoutUselessEvents(): List<DiskEventDto> {
     val valid = filter { it.data != null }
 
     val lastDeletedAt = HashMap<String, Long>()
     val lastDirDeletedAt = HashMap<String, Long>()
     for (event in valid) {
-        if (ChangeAction.of(event.data.action) != ChangeAction.DELETED) continue
-        lastDeletedAt.keepHighest(event.data.path, event.id)
-        if (ChangeType.of(event.data.type) == ChangeType.DIR) {
-            lastDirDeletedAt.keepHighest(event.data.path, event.id)
+        val data = event.data ?: continue
+        if (ChangeAction.of(data.action) != ChangeAction.DELETED) continue
+        lastDeletedAt.keepHighest(data.path, event.id)
+        if (ChangeType.of(data.type) == ChangeType.DIR) {
+            lastDirDeletedAt.keepHighest(data.path, event.id)
         }
     }
     if (lastDeletedAt.isEmpty()) return valid
@@ -375,8 +313,9 @@ internal fun List<DiskEvent>.withoutUselessEvents(): List<DiskEvent> {
     fun deletedAfter(map: Map<String, Long>, path: String, id: Long) = (map[path] ?: -1L) > id
 
     return valid.filterNot { event ->
-        val path = event.data.path
-        val supersededByDelete = ChangeAction.of(event.data.action) == ChangeAction.ADDED &&
+        val data = event.data ?: return@filterNot true
+        val path = data.path
+        val supersededByDelete = ChangeAction.of(data.action) == ChangeAction.ADDED &&
             deletedAfter(lastDeletedAt, path, event.id)
 
         supersededByDelete ||

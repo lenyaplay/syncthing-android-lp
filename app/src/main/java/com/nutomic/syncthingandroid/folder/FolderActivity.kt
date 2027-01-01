@@ -31,6 +31,7 @@ import com.nutomic.syncthingandroid.http.retrofit.FolderRepository
 import com.nutomic.syncthingandroid.service.Constants
 import com.nutomic.syncthingandroid.service.RunConditionMonitor.ACTION_SYNC_TRIGGER_FIRED
 import com.nutomic.syncthingandroid.service.RunConditionMonitor.EXTRA_BEGIN_ACTIVE_TIME_WINDOW
+import com.nutomic.syncthingandroid.service.SyncthingService
 import com.nutomic.syncthingandroid.service.SyncthingServiceBinder
 import com.nutomic.syncthingandroid.util.FileUtils
 import com.nutomic.syncthingandroid.util.FileUtils.ExternalStorageDirType
@@ -148,17 +149,27 @@ class FolderActivity : SyncthingActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        service
-            ?.notificationHandler
-            ?.cancelConsentNotification(intent.getIntExtra(EXTRA_NOTIFICATION_ID, 0))
+        cancelConsentNotificationFrom(service)
     }
 
     override fun onServiceConnected(componentName: ComponentName, iBinder: IBinder) {
         super.onServiceConnected(componentName, iBinder)
         val syncthingService = (iBinder as SyncthingServiceBinder).service
-        syncthingService.notificationHandler.cancelConsentNotification(
-            intent.getIntExtra(EXTRA_NOTIFICATION_ID, 0),
-        )
+        cancelConsentNotificationFrom(syncthingService)
+    }
+
+    private fun cancelConsentNotificationFrom(syncthingService: SyncthingService?) {
+        val handler = syncthingService?.notificationHandler ?: return
+        val tag = intent.getStringExtra(EXTRA_NOTIFICATION_TAG)
+        if (!tag.isNullOrEmpty()) {
+            handler.cancelConsentNotification(tag)
+        } else {
+            val deviceId = intent.getStringExtra(EXTRA_DEVICE_ID)
+            val folderId = intent.getStringExtra(EXTRA_FOLDER_ID)
+            if (!deviceId.isNullOrEmpty() && !folderId.isNullOrEmpty()) {
+                handler.cancelPendingFolderNotification(deviceId, folderId)
+            }
+        }
     }
 
     private fun readLaunchArgs(): FolderLaunchArgs =
@@ -299,7 +310,7 @@ class FolderActivity : SyncthingActivity() {
         const val EXTRA_FOLDER_ID = ".activities.FolderActivity.FOLDER_ID"
         const val EXTRA_FOLDER_LABEL = ".activities.FolderActivity.FOLDER_LABEL"
         const val EXTRA_IS_CREATE = ".activities.FolderActivity.IS_CREATE"
-        const val EXTRA_NOTIFICATION_ID = ".activities.FolderActivity.NOTIFICATION_ID"
+        const val EXTRA_NOTIFICATION_TAG = ".activities.FolderActivity.NOTIFICATION_TAG"
         const val EXTRA_RECEIVE_ENCRYPTED = ".activities.FolderActivity.RECEIVE_ENCRYPTED"
         const val FOLDER_ADD_CODE = 402
 

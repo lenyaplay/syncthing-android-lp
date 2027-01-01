@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
+import androidx.annotation.Nullable;
 import androidx.annotation.StringRes;
 import androidx.core.app.NotificationCompat;
 import android.util.Log;
@@ -16,6 +17,7 @@ import android.util.Log;
 import com.nutomic.syncthingandroid.R;
 import com.nutomic.syncthingandroid.device.DeviceActivity;
 import com.nutomic.syncthingandroid.folder.FolderActivity;
+import com.nutomic.syncthingandroid.http.retrofit.SyncSummary;
 import com.nutomic.syncthingandroid.activities.LogActivity;
 import com.nutomic.syncthingandroid.activities.MainActivity;
 import com.nutomic.syncthingandroid.onboarding.OnboardingActivity;
@@ -30,6 +32,7 @@ public class NotificationHandler {
     private static final int ID_STOP_BACKGROUND_WARNING = 3;
     private static final int ID_CRASH = 9;
     private static final int ID_MISSING_PERM = 10;
+    private static final int ID_CONSENT = 100;
     private static final String CHANNEL_PERSISTENT = "01_syncthing_persistent";
     private static final String CHANNEL_INFO = "02_syncthing_notifications";
     private static final String CHANNEL_PERSISTENT_WAITING = "03_syncthing_persistent_waiting";
@@ -41,7 +44,6 @@ public class NotificationHandler {
     private final NotificationChannel mPersistentChannelWaiting;
     private final NotificationChannel mInfoChannel;
 
-    private String mLastNotificationText = null;
     private Boolean lastStartForegroundService = false;
     private Boolean appShutdownInProgress = false;
 
@@ -96,17 +98,14 @@ public class NotificationHandler {
     }
 
     /**
-     * Shows, updates or hides the notification.
+     * Shows, updates or hides the persistent notification using the service's current state and
+     * [SyncSummary].
      */
     public void updatePersistentNotification(SyncthingService service) {
-        // Persist previous notification details.
-        updatePersistentNotification(service, true, 0, 0);
+        updatePersistentNotification(service, service.getCurrentSyncSummary());
     }
 
-    public void updatePersistentNotification(SyncthingService service,
-                                                    Boolean persistNotificationDetails,
-                                                    int onlineDeviceCount,
-                                                    int totalSyncCompletion) {
+    public void updatePersistentNotification(SyncthingService service, SyncSummary syncSummary) {
         boolean startServiceOnBoot = mPreferences.getBoolean(Constants.PREF_START_SERVICE_ON_BOOT, false);
         State currentServiceState = service.getCurrentState();
         boolean syncthingRunning = currentServiceState == SyncthingService.State.ACTIVE ||
@@ -143,50 +142,11 @@ public class NotificationHandler {
             }
         }
 
-        // Prepare notification builder.
-        String text;
-        switch (currentServiceState) {
-            case ERROR:
-            case INIT:
-                text = mContext.getString(R.string.syncthing_terminated);
-                break;
-            case DISABLED:
-                text = mContext.getString(R.string.syncthing_disabled);
-                break;
-            case STARTING:
-                text = mContext.getString(R.string.syncthing_starting);
-                break;
-            case ACTIVE:
-                if (mLastNotificationText == null || !persistNotificationDetails) {
-                    if (totalSyncCompletion == -1) {
-                        mLastNotificationText = mContext.getString(
-                                R.string.syncthing_active_details,
-                                mContext.getString(R.string.no_remote_devices_connected)
-                        );
-                    } else if (totalSyncCompletion == 100) {
-                        mLastNotificationText = mContext.getString(
-                                R.string.syncthing_active_details,
-                                mContext.getResources().getQuantityString(
-                                        R.plurals.device_online_up_to_date,
-                                        onlineDeviceCount,
-                                        onlineDeviceCount
-                                )
-                        );
-                    } else {
-                        mLastNotificationText = mContext.getResources().getQuantityString(
-                                R.plurals.syncthing_active_syncing_device_online,
-                                onlineDeviceCount,
-                                totalSyncCompletion,
-                                onlineDeviceCount
-                        );
-                    }
-                }
-                text = mLastNotificationText;
-                break;
-            default:
-                text = mContext.getString(R.string.syncthing_terminated);
-                break;
-        }
+        // Prepare notification builder using pure rendering from (serviceState, syncSummary).
+        String text = PersistentNotificationTextRenderer.render(
+                mContext,
+                currentServiceState,
+                syncSummary != null ? syncSummary : new SyncSummary());
 
         /**
          * Reason for two separate IDs: if one of the notification channels is hidden then
@@ -256,39 +216,53 @@ public class NotificationHandler {
         mNotificationManager.notify(ID_CRASH, n);
     }
 
-    /**
-     * Calculate a deterministic ID between 1000 and 2000 to avoid duplicate
-     * notification ids for different device, folder consent popups triggered
-     * by {@link EventProcessor}.
-     */
-    public int getNotificationIdFromText(String text) {
-        return 1000 + text.hashCode() % 1000;
+    public static String pendingDeviceTag(String deviceId) {
+        return "pending_device:" + deviceId;
+    }
+
+    public static String pendingFolderTag(String deviceId, String folderId) {
+        return "pending_folder:" + deviceId + ":" + folderId;
     }
 
     /**
-     * Closes a notification. Required after the user hit an action button.
+     * Returns a strictly positive deterministic PendingIntent requestCode for a consent
+     * notification tag (avoiding negative `hashCode() % 1000` collisions with persistent IDs).
      */
-    public void cancelConsentNotification(int notificationId) {
-        if (notificationId == 0) {
+    public static int stableRequestCode(String tag) {
+        return 1000 + (tag.hashCode() & 0x7FFFFFFF) % 100000;
+    }
+
+    public void cancelPendingDeviceNotification(String deviceId) {
+        if (deviceId == null || deviceId.isEmpty()) {
             return;
         }
-        Log.v(TAG, "Cancelling notification with id " + notificationId);
-        mNotificationManager.cancel(notificationId);
+        cancelConsentNotification(pendingDeviceTag(deviceId));
+    }
+
+    public void cancelPendingFolderNotification(String deviceId, String folderId) {
+        if (deviceId == null || deviceId.isEmpty() || folderId == null || folderId.isEmpty()) {
+            return;
+        }
+        cancelConsentNotification(pendingFolderTag(deviceId, folderId));
     }
 
     /**
-     * Used by {@link EventProcessor}
+     * Closes a tag-based consent notification. Required after the user acts on it or when
+     * Syncthing removes the pending offer.
      */
-    public void showConsentNotification(int notificationId,
+    public void cancelConsentNotification(@Nullable String tag) {
+        if (tag == null || tag.isEmpty()) {
+            return;
+        }
+        Log.v(TAG, "Cancelling consent notification with tag " + tag);
+        mNotificationManager.cancel(tag, ID_CONSENT);
+    }
+
+    public void showConsentNotification(String tag,
                                         String text,
                                         PendingIntent piAccept,
                                         PendingIntent piIgnore) {
-        /**
-         * As we know the id for a specific notification text,
-         * we'll dismiss this notification as it may be outdated.
-         * This is also valid if the notification does not exist.
-         */
-        mNotificationManager.cancel(notificationId);
+        mNotificationManager.cancel(tag, ID_CONSENT);
         Notification n = getNotificationBuilder(mInfoChannel)
                 .setContentTitle(mContext.getString(R.string.app_name))
                 .setContentText(text)
@@ -300,7 +274,7 @@ public class NotificationHandler {
                 .setSmallIcon(R.drawable.ic_stat_notify)
                 .setAutoCancel(true)
                 .build();
-        mNotificationManager.notify(notificationId, n);
+        mNotificationManager.notify(tag, ID_CONSENT, n);
     }
 
     public void showStoragePermissionRevokedNotification() {
@@ -327,31 +301,34 @@ public class NotificationHandler {
             Log.e(TAG, "showDeviceConnectNotification: deviceId == null");
             return;
         }
+        String safeName = deviceName != null ? deviceName : "";
+        String shortId = deviceId.length() >= 7 ? deviceId.substring(0, 7) : deviceId;
         String title = mContext.getString(R.string.device_rejected,
-                deviceName.isEmpty() ? deviceId.substring(0, 7) : deviceName);
-        int notificationId = getNotificationIdFromText(title);
+                safeName.isEmpty() ? shortId : safeName);
+        String tag = pendingDeviceTag(deviceId);
+        int requestCode = stableRequestCode(tag);
 
         // Prepare "accept" action.
         Intent intentAccept = new Intent(mContext, DeviceActivity.class)
-                .putExtra(DeviceActivity.EXTRA_NOTIFICATION_ID, notificationId)
+                .putExtra(DeviceActivity.EXTRA_NOTIFICATION_TAG, tag)
                 .putExtra(DeviceActivity.EXTRA_IS_CREATE, true)
                 .putExtra(DeviceActivity.EXTRA_DEVICE_ID, deviceId)
-                .putExtra(DeviceActivity.EXTRA_DEVICE_NAME, deviceName);
-        PendingIntent piAccept = PendingIntent.getActivity(mContext, notificationId,
+                .putExtra(DeviceActivity.EXTRA_DEVICE_NAME, safeName);
+        PendingIntent piAccept = PendingIntent.getActivity(mContext, requestCode,
             intentAccept, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
 
         // Prepare "ignore" action.
         Intent intentIgnore = new Intent(mContext, SyncthingService.class)
-                .putExtra(SyncthingService.EXTRA_NOTIFICATION_ID, notificationId)
+                .putExtra(SyncthingService.EXTRA_NOTIFICATION_TAG, tag)
                 .putExtra(SyncthingService.EXTRA_DEVICE_ID, deviceId)
-                .putExtra(SyncthingService.EXTRA_DEVICE_NAME, deviceName)
-                .putExtra(SyncthingService.EXTRA_DEVICE_ADDRESS, deviceAddress);
+                .putExtra(SyncthingService.EXTRA_DEVICE_NAME, safeName)
+                .putExtra(SyncthingService.EXTRA_DEVICE_ADDRESS, deviceAddress != null ? deviceAddress : "");
         intentIgnore.setAction(SyncthingService.ACTION_IGNORE_DEVICE);
-        PendingIntent piIgnore = PendingIntent.getService(mContext, notificationId,
+        PendingIntent piIgnore = PendingIntent.getService(mContext, requestCode,
             intentIgnore, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
 
         // Show notification.
-        showConsentNotification(notificationId, title, piAccept, piIgnore);
+        showConsentNotification(tag, title, piAccept, piIgnore);
     }
 
     public void showFolderShareNotification(String deviceId,
@@ -368,32 +345,35 @@ public class NotificationHandler {
             Log.e(TAG, "showFolderShareNotification: folderId == null");
             return;
         }
-        String title = mContext.getString(R.string.folder_rejected, deviceName,
-                folderLabel.isEmpty() ? folderId : folderLabel + " (" + folderId + ")");
-        int notificationId = getNotificationIdFromText(title);
+        String safeLabel = folderLabel != null ? folderLabel : "";
+        String safeDeviceName = deviceName != null ? deviceName : deviceId;
+        String title = mContext.getString(R.string.folder_rejected, safeDeviceName,
+                safeLabel.isEmpty() ? folderId : safeLabel + " (" + folderId + ")");
+        String tag = pendingFolderTag(deviceId, folderId);
+        int requestCode = stableRequestCode(tag);
 
         // Prepare "accept" action.
         Intent intentAccept = new Intent(mContext, FolderActivity.class)
-                .putExtra(FolderActivity.EXTRA_NOTIFICATION_ID, notificationId)
-                .putExtra(FolderActivity.EXTRA_IS_CREATE, isNewFolder)
+                .putExtra(FolderActivity.EXTRA_NOTIFICATION_TAG, tag)
+                .putExtra(FolderActivity.EXTRA_IS_CREATE, Boolean.TRUE.equals(isNewFolder))
                 .putExtra(FolderActivity.EXTRA_DEVICE_ID, deviceId)
                 .putExtra(FolderActivity.EXTRA_FOLDER_ID, folderId)
-                .putExtra(FolderActivity.EXTRA_FOLDER_LABEL, folderLabel)
-                .putExtra(FolderActivity.EXTRA_RECEIVE_ENCRYPTED, receiveEncrypted);
-        PendingIntent piAccept = PendingIntent.getActivity(mContext, notificationId,
+                .putExtra(FolderActivity.EXTRA_FOLDER_LABEL, safeLabel)
+                .putExtra(FolderActivity.EXTRA_RECEIVE_ENCRYPTED, Boolean.TRUE.equals(receiveEncrypted));
+        PendingIntent piAccept = PendingIntent.getActivity(mContext, requestCode,
             intentAccept, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
 
         // Prepare "ignore" action.
         Intent intentIgnore = new Intent(mContext, SyncthingService.class)
-                .putExtra(SyncthingService.EXTRA_NOTIFICATION_ID, notificationId)
+                .putExtra(SyncthingService.EXTRA_NOTIFICATION_TAG, tag)
                 .putExtra(SyncthingService.EXTRA_DEVICE_ID, deviceId)
                 .putExtra(SyncthingService.EXTRA_FOLDER_ID, folderId)
-                .putExtra(SyncthingService.EXTRA_FOLDER_LABEL, folderLabel);
+                .putExtra(SyncthingService.EXTRA_FOLDER_LABEL, safeLabel);
         intentIgnore.setAction(SyncthingService.ACTION_IGNORE_FOLDER);
-        PendingIntent piIgnore = PendingIntent.getService(mContext, notificationId,
+        PendingIntent piIgnore = PendingIntent.getService(mContext, requestCode,
             intentIgnore, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
 
         // Show notification.
-        showConsentNotification(notificationId, title, piAccept, piIgnore);
+        showConsentNotification(tag, title, piAccept, piIgnore);
     }
 }

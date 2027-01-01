@@ -25,6 +25,7 @@ import com.nutomic.syncthingandroid.http.retrofit.DeviceRepository
 import com.nutomic.syncthingandroid.http.retrofit.FolderRepository
 import com.nutomic.syncthingandroid.http.retrofit.OptionsRepository
 import com.nutomic.syncthingandroid.service.Constants
+import com.nutomic.syncthingandroid.service.SyncthingService
 import com.nutomic.syncthingandroid.service.SyncthingServiceBinder
 import com.nutomic.syncthingandroid.util.Util
 import javax.inject.Inject
@@ -92,17 +93,23 @@ class DeviceActivity : SyncthingActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        service
-            ?.notificationHandler
-            ?.cancelConsentNotification(intent.getIntExtra(EXTRA_NOTIFICATION_ID, 0))
+        cancelConsentNotificationFrom(service)
     }
 
     override fun onServiceConnected(componentName: ComponentName, iBinder: IBinder) {
         super.onServiceConnected(componentName, iBinder)
         val syncthingService = (iBinder as SyncthingServiceBinder).service
-        syncthingService.notificationHandler.cancelConsentNotification(
-            intent.getIntExtra(EXTRA_NOTIFICATION_ID, 0),
-        )
+        cancelConsentNotificationFrom(syncthingService)
+    }
+
+    private fun cancelConsentNotificationFrom(syncthingService: SyncthingService?) {
+        val handler = syncthingService?.notificationHandler ?: return
+        val tag = intent.getStringExtra(EXTRA_NOTIFICATION_TAG)
+        if (!tag.isNullOrEmpty()) {
+            handler.cancelConsentNotification(tag)
+        } else {
+            intent.getStringExtra(EXTRA_DEVICE_ID)?.let(handler::cancelPendingDeviceNotification)
+        }
     }
 
     private fun readLaunchArgs(): DeviceLaunchArgs =
@@ -169,7 +176,7 @@ class DeviceActivity : SyncthingActivity() {
     }
 
     companion object {
-        const val EXTRA_NOTIFICATION_ID = ".activities.DeviceActivity.NOTIFICATION_ID"
+        const val EXTRA_NOTIFICATION_TAG = ".activities.DeviceActivity.NOTIFICATION_TAG"
         const val EXTRA_DEVICE_ID = ".activities.DeviceActivity.DEVICE_ID"
         const val EXTRA_DEVICE_NAME = ".activities.DeviceActivity.DEVICE_NAME"
         const val EXTRA_IS_CREATE = ".activities.DeviceActivity.IS_CREATE"

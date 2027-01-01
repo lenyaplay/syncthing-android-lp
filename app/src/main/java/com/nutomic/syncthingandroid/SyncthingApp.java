@@ -5,6 +5,7 @@ import android.os.StrictMode;
 
 import androidx.preference.PreferenceManager;
 
+import com.nutomic.syncthingandroid.events.PendingOffersNotificationSyncer;
 import com.nutomic.syncthingandroid.events.SyncthingEventProcessor;
 import com.nutomic.syncthingandroid.util.RecentTasksController;
 
@@ -18,6 +19,9 @@ public class SyncthingApp extends Application {
     @Inject
     SyncthingEventProcessor mEventProcessor;
 
+    @Inject
+    PendingOffersNotificationSyncer mPendingOffersNotificationSyncer;
+
     // SharedPreferences keeps weak listener references, so retain the controller for this process.
     private RecentTasksController mRecentTasksController;
 
@@ -28,6 +32,7 @@ public class SyncthingApp extends Application {
         DaggerDaggerComponent.factory().create(this, new SyncthingModule(this)).inject(this);
 
         mEventProcessor.start();
+        mPendingOffersNotificationSyncer.start();
 
         mRecentTasksController = new RecentTasksController(this,
                 PreferenceManager.getDefaultSharedPreferences(this));

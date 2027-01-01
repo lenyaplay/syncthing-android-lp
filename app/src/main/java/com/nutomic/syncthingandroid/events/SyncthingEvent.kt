@@ -103,7 +103,8 @@ sealed interface SyncthingEvent {
     data class PendingDevicesChanged(
         override val id: Long,
         override val time: String,
-        val added: List<PendingDeviceEntry>,
+        val added: List<PendingDeviceEntry> = emptyList(),
+        val removed: List<String> = emptyList(),
     ) : SyncthingEvent
 
     data class PendingFolderEntry(
@@ -113,10 +114,16 @@ sealed interface SyncthingEvent {
         val receiveEncrypted: Boolean,
     )
 
+    data class PendingFolderRemovedEntry(
+        val deviceId: String,
+        val folderId: String,
+    )
+
     data class PendingFoldersChanged(
         override val id: Long,
         override val time: String,
-        val added: List<PendingFolderEntry>,
+        val added: List<PendingFolderEntry> = emptyList(),
+        val removed: List<PendingFolderRemovedEntry> = emptyList(),
     ) : SyncthingEvent
 
     data class RemoteIndexUpdated(

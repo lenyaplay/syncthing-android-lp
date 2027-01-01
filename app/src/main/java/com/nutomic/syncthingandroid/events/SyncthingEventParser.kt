@@ -171,9 +171,8 @@ class SyncthingEventParser @Inject constructor(
         dto: SyncthingEventDto,
     ): SyncthingEvent.PendingDevicesChanged? {
         val data = dto.data as? JsonObject ?: return null
-        val addedArray = data["added"] as? JsonArray ?: return null
         val added =
-            addedArray.mapNotNull { element ->
+            (data["added"] as? JsonArray)?.mapNotNull { element ->
                 val obj = element as? JsonObject ?: return@mapNotNull null
                 val deviceId =
                     obj.stringOrNull("deviceID")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
@@ -182,17 +181,29 @@ class SyncthingEventParser @Inject constructor(
                     name = obj.stringOrNull("name").orEmpty(),
                     address = obj.stringOrNull("address").orEmpty(),
                 )
-            }
-        return SyncthingEvent.PendingDevicesChanged(dto.id, dto.time, added)
+            }.orEmpty()
+        val removed =
+            (data["removed"] as? JsonArray)?.mapNotNull { element ->
+                val obj = element as? JsonObject ?: return@mapNotNull null
+                obj.stringOrNull("deviceID")?.takeIf { it.isNotBlank() }
+            }.orEmpty()
+        if (added.isEmpty() && removed.isEmpty()) {
+            return null
+        }
+        return SyncthingEvent.PendingDevicesChanged(
+            id = dto.id,
+            time = dto.time,
+            added = added,
+            removed = removed,
+        )
     }
 
     private fun parsePendingFoldersChanged(
         dto: SyncthingEventDto,
     ): SyncthingEvent.PendingFoldersChanged? {
         val data = dto.data as? JsonObject ?: return null
-        val addedArray = data["added"] as? JsonArray ?: return null
         val added =
-            addedArray.mapNotNull { element ->
+            (data["added"] as? JsonArray)?.mapNotNull { element ->
                 val obj = element as? JsonObject ?: return@mapNotNull null
                 val deviceId =
                     obj.stringOrNull("deviceID")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
@@ -204,8 +215,28 @@ class SyncthingEventParser @Inject constructor(
                     folderLabel = obj.stringOrNull("folderLabel").orEmpty(),
                     receiveEncrypted = obj.booleanOrNull("receiveEncrypted") ?: false,
                 )
-            }
-        return SyncthingEvent.PendingFoldersChanged(dto.id, dto.time, added)
+            }.orEmpty()
+        val removed =
+            (data["removed"] as? JsonArray)?.mapNotNull { element ->
+                val obj = element as? JsonObject ?: return@mapNotNull null
+                val deviceId =
+                    obj.stringOrNull("deviceID")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val folderId =
+                    obj.stringOrNull("folderID")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                SyncthingEvent.PendingFolderRemovedEntry(
+                    deviceId = deviceId,
+                    folderId = folderId,
+                )
+            }.orEmpty()
+        if (added.isEmpty() && removed.isEmpty()) {
+            return null
+        }
+        return SyncthingEvent.PendingFoldersChanged(
+            id = dto.id,
+            time = dto.time,
+            added = added,
+            removed = removed,
+        )
     }
 
     private fun parseRemoteIndexUpdated(dto: SyncthingEventDto): SyncthingEvent.RemoteIndexUpdated? {

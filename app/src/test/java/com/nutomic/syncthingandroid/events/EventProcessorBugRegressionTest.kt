@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
 import com.google.common.truth.Truth.assertThat
+import com.nutomic.syncthingandroid.R
+import com.nutomic.syncthingandroid.events.handlers.DiskSpaceErrorNotificationHandler
 import com.nutomic.syncthingandroid.events.handlers.FolderSyncCompletionHandler
 import com.nutomic.syncthingandroid.events.handlers.MediaStoreEventHandler
 import com.nutomic.syncthingandroid.http.retrofit.FolderCompletionOutcome
@@ -11,6 +13,7 @@ import com.nutomic.syncthingandroid.http.retrofit.FolderRepository
 import com.nutomic.syncthingandroid.http.retrofit.SyncStatusRepository
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingConnectionState
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.DiskEventDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.SyncthingEventDto
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingClusterApi
@@ -18,11 +21,13 @@ import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingConfigApi
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingDbApi
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingEventsApi
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingSystemApi
+import com.nutomic.syncthingandroid.service.NotificationHandler
 import com.nutomic.syncthingandroid.util.ConflictFilesFinder
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
+import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -89,6 +94,21 @@ class EventProcessorBugRegressionTest {
             eventsApi = eventsApi,
         )
 
+    private fun fakeEventsApi(
+        onGetEvents: suspend (since: Long, limit: Int?, timeout: Int, events: String?) -> List<SyncthingEventDto>,
+    ): SyncthingEventsApi =
+        object : SyncthingEventsApi {
+            override suspend fun getEvents(
+                since: Long,
+                limit: Int?,
+                timeout: Int,
+                events: String?,
+            ): List<SyncthingEventDto> = onGetEvents(since, limit, timeout, events)
+
+            override suspend fun getDiskEvents(limit: Int, timeout: Int): List<DiskEventDto> =
+                emptyList()
+        }
+
     /**
      * Guards legacy Bug #1: a failure on the initial `/rest/events` poll previously hit an empty
      * `onError()` and permanently stopped polling until service restart.
@@ -101,28 +121,21 @@ class EventProcessorBugRegressionTest {
         val done = CompletableDeferred<Unit>()
 
         val eventsApi =
-            object : SyncthingEventsApi {
-                override suspend fun getEvents(
-                    since: Long,
-                    limit: Int?,
-                    timeout: Int,
-                    events: String?,
-                ): List<SyncthingEventDto> {
-                    return when (calls.incrementAndGet()) {
-                        1 -> throw IOException("transient failure")
-                        2 ->
-                            listOf(
-                                SyncthingEventDto(
-                                    id = 42L,
-                                    type = "ConfigSaved",
-                                    time = "2027-01-01T00:00:00Z",
-                                    data = buildJsonObject {},
-                                ),
-                            )
-                        else -> {
-                            done.complete(Unit)
-                            CompletableDeferred<List<SyncthingEventDto>>().await()
-                        }
+            fakeEventsApi { _, _, _, _ ->
+                when (calls.incrementAndGet()) {
+                    1 -> throw IOException("transient failure")
+                    2 ->
+                        listOf(
+                            SyncthingEventDto(
+                                id = 42L,
+                                type = "ConfigSaved",
+                                time = "2027-01-01T00:00:00Z",
+                                data = buildJsonObject {},
+                            ),
+                        )
+                    else -> {
+                        done.complete(Unit)
+                        CompletableDeferred<List<SyncthingEventDto>>().await()
                     }
                 }
             }
@@ -209,30 +222,17 @@ class EventProcessorBugRegressionTest {
         val newPollStarted = CompletableDeferred<Unit>()
 
         val eventsApiA =
-            object : SyncthingEventsApi {
-                override suspend fun getEvents(
-                    since: Long,
-                    limit: Int?,
-                    timeout: Int,
-                    events: String?,
-                ): List<SyncthingEventDto> {
-                    stalePollStarted.complete(Unit)
-                    return stalePollDeferred.await()
-                }
+            fakeEventsApi { _, _, _, _ ->
+                stalePollStarted.complete(Unit)
+                stalePollDeferred.await()
             }
         val eventsApiB =
-            object : SyncthingEventsApi {
-                override suspend fun getEvents(
-                    since: Long,
-                    limit: Int?,
-                    timeout: Int,
-                    events: String?,
-                ): List<SyncthingEventDto> {
-                    if (!newPollStarted.isCompleted) {
-                        newPollStarted.complete(Unit)
-                        return listOf(SyncthingEventDto(id = 1L, type = "ConfigSaved", time = "B"))
-                    }
-                    return CompletableDeferred<List<SyncthingEventDto>>().await()
+            fakeEventsApi { _, _, _, _ ->
+                if (!newPollStarted.isCompleted) {
+                    newPollStarted.complete(Unit)
+                    listOf(SyncthingEventDto(id = 1L, type = "ConfigSaved", time = "B"))
+                } else {
+                    CompletableDeferred<List<SyncthingEventDto>>().await()
                 }
             }
 
@@ -452,36 +452,22 @@ class EventProcessorBugRegressionTest {
         val sessionBDone = CompletableDeferred<Unit>()
 
         val eventsApiA =
-            object : SyncthingEventsApi {
-                override suspend fun getEvents(
-                    since: Long,
-                    limit: Int?,
-                    timeout: Int,
-                    events: String?,
-                ): List<SyncthingEventDto> {
-                    seenSincesA.add(since)
-                    return when (since) {
-                        0L ->
-                            listOf(
-                                SyncthingEventDto(id = 5L, type = "Ping"),
-                                SyncthingEventDto(id = 12L, type = "DeviceConnected", data = null),
-                            )
-                        else -> CompletableDeferred<List<SyncthingEventDto>>().await()
-                    }
+            fakeEventsApi { since, _, _, _ ->
+                seenSincesA.add(since)
+                when (since) {
+                    0L ->
+                        listOf(
+                            SyncthingEventDto(id = 5L, type = "Ping"),
+                            SyncthingEventDto(id = 12L, type = "DeviceConnected", data = null),
+                        )
+                    else -> CompletableDeferred<List<SyncthingEventDto>>().await()
                 }
             }
         val eventsApiB =
-            object : SyncthingEventsApi {
-                override suspend fun getEvents(
-                    since: Long,
-                    limit: Int?,
-                    timeout: Int,
-                    events: String?,
-                ): List<SyncthingEventDto> {
-                    seenSincesB.add(since)
-                    sessionBDone.complete(Unit)
-                    return CompletableDeferred<List<SyncthingEventDto>>().await()
-                }
+            fakeEventsApi { since, _, _, _ ->
+                seenSincesB.add(since)
+                sessionBDone.complete(Unit)
+                CompletableDeferred<List<SyncthingEventDto>>().await()
             }
 
         val scope = TestScope(dispatcher)
@@ -516,24 +502,17 @@ class EventProcessorBugRegressionTest {
     fun pollLoop_dispatchesHandlersInOrderAndIsolatesHandlerFailures() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val log = mutableListOf<String>()
+        var served = false
         val eventsApi =
-            object : SyncthingEventsApi {
-                private var served = false
-
-                override suspend fun getEvents(
-                    since: Long,
-                    limit: Int?,
-                    timeout: Int,
-                    events: String?,
-                ): List<SyncthingEventDto> {
-                    if (!served) {
-                        served = true
-                        return listOf(
-                            SyncthingEventDto(id = 1L, type = "ConfigSaved"),
-                            SyncthingEventDto(id = 2L, type = "FolderPaused", data = buildJsonObject { put("id", "f1") }),
-                        )
-                    }
-                    return CompletableDeferred<List<SyncthingEventDto>>().await()
+            fakeEventsApi { _, _, _, _ ->
+                if (!served) {
+                    served = true
+                    listOf(
+                        SyncthingEventDto(id = 1L, type = "ConfigSaved"),
+                        SyncthingEventDto(id = 2L, type = "FolderPaused", data = buildJsonObject { put("id", "f1") }),
+                    )
+                } else {
+                    CompletableDeferred<List<SyncthingEventDto>>().await()
                 }
             }
 
@@ -631,5 +610,39 @@ class EventProcessorBugRegressionTest {
         scope.runCurrent()
         assertThat(jobB.isActive).isTrue()
         assertThat(jobB.isCancelled).isFalse()
+    }
+
+    /**
+     * Guards Decision #4: `DiskSpaceErrorNotificationHandler` must include the folder path when
+     * reporting `no space left on device` even if `folder.type` is blank.
+     */
+    @Test
+    fun diskSpaceErrorHandler_usesFolderPathEvenWhenFolderTypeIsBlank() = runTest {
+        val sep = java.io.File.separator
+        val folderRepository = mockk<FolderRepository>()
+        val folder = FolderConfigDto(id = "f1", path = "${sep}storage${sep}photos", type = "")
+        every { folderRepository.folders } returns MutableStateFlow(listOf(folder))
+        every { folderRepository.getCachedFolderById("f1") } returns folder
+
+        val notificationHandler = mockk<NotificationHandler>(relaxed = true)
+        val handler = DiskSpaceErrorNotificationHandler(notificationHandler, folderRepository)
+
+        handler.handle(
+            SyncthingEvent.ItemFinished(
+                id = 7L,
+                time = "t",
+                action = "update",
+                error = "write failed: no space left on device",
+                folderId = "f1",
+                item = "pic.jpg",
+            ),
+        )
+
+        verify(exactly = 1) {
+            notificationHandler.showCrashedNotification(
+                R.string.notification_out_of_disk_space,
+                "photos${sep}pic.jpg",
+            )
+        }
     }
 }

@@ -9,10 +9,8 @@ import android.util.Log;
 
 import androidx.preference.PreferenceManager;
 
-import com.annimon.stream.Stream;
 import com.google.common.base.Optional;
 import com.google.common.collect.ImmutableMap;
-import com.google.common.reflect.TypeToken;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
@@ -37,10 +35,7 @@ import com.nutomic.syncthingandroid.model.CompletionInfo;
 import com.nutomic.syncthingandroid.model.Connection;
 import com.nutomic.syncthingandroid.model.Connections;
 import com.nutomic.syncthingandroid.model.DeviceStat;
-import com.nutomic.syncthingandroid.model.DiscoveredDevice;
-import com.nutomic.syncthingandroid.model.DiskEvent;
 import com.nutomic.syncthingandroid.model.FolderStatus;
-import com.nutomic.syncthingandroid.model.PendingDevice;
 import com.nutomic.syncthingandroid.model.SystemStatus;
 import com.nutomic.syncthingandroid.util.FileUtils;
 
@@ -227,53 +222,6 @@ public class RestApi {
         }
         Log.d(TAG, "onConfigSnapshotsLoaded: folders=" + folders.size() + ", devices=" + devices.size());
 
-        new GetRequest(mContext,
-            mVolleyQueue,
-            mUrl,
-            GetRequest.URI_PENDING_DEVICES,
-            mApiKey,
-            null,
-            result -> {
-                if (hasShutdown) {
-                    return;
-                }
-                if (mNotificationHandler == null) {
-                    Log.e(TAG, "ORCC: URI_PENDING_DEVICES, mNotificationHandler == null");
-                    return;
-                }
-                if (result == null) {
-                    Log.e(TAG, "ORCC: URI_PENDING_DEVICES, result == null");
-                    return;
-                }
-                JsonObject jsonObject = new JsonParser().parse(result).getAsJsonObject();
-                if (jsonObject == null) {
-                    Log.e(TAG, "ORCC: URI_PENDING_DEVICES, jsonObject == null");
-                    return;
-                }
-                Set<Map.Entry<String, JsonElement>> entries = jsonObject.entrySet();
-                for (Map.Entry<String, JsonElement> deviceEntry : entries) {
-                    final String resultDeviceId = deviceEntry.getKey();
-                    if (resultDeviceId == null) {
-                        continue;
-                    }
-                    final PendingDevice pendingDevice = mGson.fromJson(deviceEntry.getValue(),
-                        PendingDevice.class);
-                    if (pendingDevice.time == null) {
-                        continue;
-                    }
-                    Log.d(TAG,
-                        "ORCC: resultDeviceId = " + resultDeviceId + "('" + pendingDevice.name +
-                            "')");
-                    mNotificationHandler.showDeviceConnectNotification(resultDeviceId,
-                        pendingDevice.name,
-                        pendingDevice.address);
-                }
-            },
-            error -> {
-            });
-
-        refreshPendingFolders(folders, devices);
-
         // Update cached device and folder information.
         mSyncStatusRepository.updateFromConfig(folders, devices);
 
@@ -427,68 +375,6 @@ public class RestApi {
     }
 
     /**
-     * Fetches pending folder share offers via {@link SyncthingClientHolder#getClusterApi()} and
-     * shows notifications for each offer. Safe to call when offline or before API is available.
-     */
-    public void refreshPendingFolders() {
-        refreshPendingFolders(
-            mFolderRepository.getCachedFolders(),
-            mDeviceRepository.getCachedDevices(false)
-        );
-    }
-
-    private void refreshPendingFolders(
-        List<FolderConfigDto> folders,
-        List<DeviceConfigDto> devices
-    ) {
-        final var api = syncthingClientHolder.getClusterApi();
-        if (api == null || !isApiAvailable()) {
-            return;
-        }
-        apiBridge.getPendingFolders(null, api,
-            (pendingFoldersDto) -> {
-                if (hasShutdown) {
-                    return Unit.INSTANCE;
-                }
-                for (var folderEntry : pendingFoldersDto.entrySet()) {
-                    String folderId = folderEntry.getKey();
-                    var offeredBy = folderEntry.getValue().getOfferedBy();
-                    for (var offerEntry : offeredBy.entrySet()) {
-                        String deviceId = offerEntry.getKey();
-                        var offer = offerEntry.getValue();
-                        Log.d(TAG,
-                            "ORCC: folderId=" + folderId + ", label='" + offer.getLabel() +
-                                "', " +
-                                "deviceId=" + deviceId);
-                        DeviceConfigDto matchingDevice = Stream.of(devices)
-                            .filter(d -> deviceId != null
-                                && !Objects.equals(mLocalDeviceId, d.getDeviceID())
-                                && deviceId.equals(d.getDeviceID()))
-                            .findFirst()
-                            .orElse(null);
-                        if (matchingDevice == null) {
-                            continue;
-                        }
-                        boolean isNewFolder = Stream.of(folders)
-                            .noneMatch(f -> f.getId().equals(folderId));
-                        mNotificationHandler.showFolderShareNotification(
-                            deviceId,
-                            matchingDevice.getDisplayName(),
-                            folderId,
-                            offer.getLabel(),
-                            offer.getReceiveEncrypted(),
-                            isNewFolder);
-                    }
-                }
-                return Unit.INSTANCE;
-            },
-            error -> {
-                Log.e(TAG, "refreshPendingFolders", error);
-                return Unit.INSTANCE;
-            });
-    }
-
-    /**
      * Requests and parses information about current system status and resource usage.
      */
     public void getSystemStatus(OnResultListener1<SystemStatus> listener) {
@@ -515,33 +401,6 @@ public class RestApi {
     public boolean isApiAvailable() {
         return mApiAvailable && !hasShutdown;
     }
-
-    /**
-     * Requests locally discovered devices.
-     */
-    public void getDiscoveredDevices(OnResultListener1<Map<String, DiscoveredDevice>> listener) {
-        new GetRequest(mContext,
-            mVolleyQueue,
-            mUrl,
-            GetRequest.URI_SYSTEM_DISCOVERY,
-            mApiKey,
-            null,
-            result -> {
-                Map<String, DiscoveredDevice> discoveredDevices = mGson.fromJson(result,
-                    new TypeToken<Map<String, DiscoveredDevice>>() {
-                    }.getType());
-                if (ENABLE_TEST_DATA) {
-                    DiscoveredDevice fakeDiscoveredDevice = new DiscoveredDevice();
-                    fakeDiscoveredDevice.addresses = new String[]{"tcp4://192.168.178.10:40004"};
-                    discoveredDevices.put(TestData.DEVICE_A_ID, fakeDiscoveredDevice);
-                    discoveredDevices.put(TestData.DEVICE_B_ID, fakeDiscoveredDevice);
-                }
-                listener.onResult(discoveredDevices);
-            },
-            error -> {
-            });
-    }
-
 
     /**
      * Returns status information about the device with the given id from cache.
@@ -676,43 +535,6 @@ public class RestApi {
      */
     public int getTotalSyncCompletion() {
         return mSyncStatusRepository.getTotalSyncCompletion();
-    }
-
-    /**
-     * Requests and parses information about recent changes.
-     * Fetches the most recent disk events.
-     * <p>
-     * "timeout=1" is important. /rest/events/disk is a long-poll endpoint: when no disk events are
-     * buffered it blocks for the server default of 60s before returning an empty array, which made
-     * the Recent changes screen appear to hang on open. The web GUI gets away without this
-     * because it
-     * only ever calls the endpoint in the background and renders cached results, never blocking the
-     * user. We fetch on screen open, so we want a query rather than a subscription.
-     * <p>
-     * As a bonus this keeps each request well inside Volley's 5s socket timeout, so it is no longer
-     * retried 5 times per call (see the "should not be retried" note in the server's getEvents).
-     */
-    public void getDiskEvents(int limit, OnResultListener1<List<DiskEvent>> listener) {
-        new GetRequest(mContext, mVolleyQueue,
-            mUrl,
-            GetRequest.URI_EVENTS_DISK,
-            mApiKey,
-            ImmutableMap.of("limit", Integer.toString(limit), "timeout", "1"),
-            result -> {
-                List<DiskEvent> diskEvents = new ArrayList<>();
-                try {
-                    JsonArray jsonDiskEvents = new JsonParser().parse(result).getAsJsonArray();
-                    for (int i = jsonDiskEvents.size() - 1; i >= 0; i--) {
-                        JsonElement jsonDiskEvent = jsonDiskEvents.get(i);
-                        diskEvents.add(mGson.fromJson(jsonDiskEvent, DiskEvent.class));
-                    }
-                    listener.onResult(diskEvents);
-                } catch (Exception e) {
-                    Log.e(TAG, "getDiskEvents: Parsing REST API result failed. result=" + result);
-                }
-            },
-            error -> {
-            });
     }
 
     /**

@@ -20,6 +20,7 @@ import com.nutomic.syncthingandroid.http.SyncthingTrustManager;
 import com.nutomic.syncthingandroid.http.retrofit.CustomRunConditionsApplier;
 import com.nutomic.syncthingandroid.http.retrofit.IgnoredConfigRepository;
 import com.nutomic.syncthingandroid.http.retrofit.SyncStatusRepository;
+import com.nutomic.syncthingandroid.http.retrofit.SyncSummary;
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder;
 import com.nutomic.syncthingandroid.http.retrofit.VersioningCleanupManager;
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto;
@@ -123,7 +124,7 @@ public class SyncthingService extends Service {
     /**
      * Extra used together with ACTION_IGNORE_DEVICE, ACTION_IGNORE_FOLDER.
      */
-    public static final String EXTRA_NOTIFICATION_ID = ".SyncthingService.EXTRA_NOTIFICATION_ID";
+    public static final String EXTRA_NOTIFICATION_TAG = ".SyncthingService.EXTRA_NOTIFICATION_TAG";
 
     /**
      * Extra used together with ACTION_IGNORE_DEVICE
@@ -250,8 +251,8 @@ public class SyncthingService extends Service {
     private @Nullable RestApi mRestApi = null;
 
     private @Nullable Job mSyncSummaryJob = null;
-    private int mLastOnlineDeviceCount = 0;
-    private int mLastTotalSyncCompletion = -1;
+    private int mLastOnlineDeviceCount = -1;
+    private int mLastTotalSyncCompletion = -2;
 
     private @Nullable RunConditionMonitor mRunConditionMonitor = null;
 
@@ -337,9 +338,7 @@ public class SyncthingService extends Service {
             }
             mNotificationHandler.updatePersistentNotification(
                     SyncthingService.this,
-                    false,
-                    onlineDeviceCount,
-                    totalSyncCompletion);
+                    summary);
             mLastOnlineDeviceCount = onlineDeviceCount;
             mLastTotalSyncCompletion = totalSyncCompletion;
         });
@@ -409,19 +408,30 @@ public class SyncthingService extends Service {
                 mRunConditionMonitor.updateShouldRunDecision();
             }
         } else if (ACTION_IGNORE_DEVICE.equals(intent.getAction())) {
+            String deviceId = intent.getStringExtra(EXTRA_DEVICE_ID);
             mIgnoredConfigRepository.ignoreDeviceAsync(
-                intent.getStringExtra(EXTRA_DEVICE_ID),
+                deviceId,
                 intent.getStringExtra(EXTRA_DEVICE_NAME),
                 intent.getStringExtra(EXTRA_DEVICE_ADDRESS));
-            mNotificationHandler.cancelConsentNotification(intent.getIntExtra(EXTRA_NOTIFICATION_ID,
-                0));
+            String tag = intent.getStringExtra(EXTRA_NOTIFICATION_TAG);
+            if (tag != null && !tag.isEmpty()) {
+                mNotificationHandler.cancelConsentNotification(tag);
+            } else {
+                mNotificationHandler.cancelPendingDeviceNotification(deviceId);
+            }
         } else if (ACTION_IGNORE_FOLDER.equals(intent.getAction())) {
+            String deviceId = intent.getStringExtra(EXTRA_DEVICE_ID);
+            String folderId = intent.getStringExtra(EXTRA_FOLDER_ID);
             mIgnoredConfigRepository.ignoreFolderAsync(
-                intent.getStringExtra(EXTRA_DEVICE_ID),
-                intent.getStringExtra(EXTRA_FOLDER_ID),
+                deviceId,
+                folderId,
                 intent.getStringExtra(EXTRA_FOLDER_LABEL));
-            mNotificationHandler.cancelConsentNotification(intent.getIntExtra(EXTRA_NOTIFICATION_ID,
-                0));
+            String tag = intent.getStringExtra(EXTRA_NOTIFICATION_TAG);
+            if (tag != null && !tag.isEmpty()) {
+                mNotificationHandler.cancelConsentNotification(tag);
+            } else {
+                mNotificationHandler.cancelPendingFolderNotification(deviceId, folderId);
+            }
         } else if (ACTION_OVERRIDE_CHANGES.equals(intent.getAction()) && mCurrentState == State.ACTIVE) {
             mRestApi.overrideChanges(intent.getStringExtra(EXTRA_FOLDER_ID));
         } else if (ACTION_REVERT_LOCAL_CHANGES.equals(intent.getAction()) && mCurrentState == State.ACTIVE) {
@@ -1000,8 +1010,8 @@ public class SyncthingService extends Service {
         Log.i(TAG, "onServiceStateChange: from " + mCurrentState + " to " + newState);
         mCurrentState = newState;
         if (newState != State.ACTIVE) {
-            mLastOnlineDeviceCount = 0;
-            mLastTotalSyncCompletion = -1;
+            mLastOnlineDeviceCount = -1;
+            mLastTotalSyncCompletion = -2;
         }
         mMulticastLockController.setSyncthingRunning(newState == State.STARTING || newState == State.ACTIVE);
         mHandler.post(() -> {
@@ -1020,6 +1030,13 @@ public class SyncthingService extends Service {
 
     public State getCurrentState() {
         return mCurrentState;
+    }
+
+    public SyncSummary getCurrentSyncSummary() {
+        if (mSyncStatusRepository == null) {
+            return new SyncSummary();
+        }
+        return mSyncStatusRepository.getSyncSummary().getValue();
     }
 
     public NotificationHandler getNotificationHandler() {
