@@ -17,10 +17,10 @@ import com.nutomic.syncthingandroid.R;
 import com.nutomic.syncthingandroid.SyncthingApp;
 import com.nutomic.syncthingandroid.http.PollWebGuiAvailableTask;
 import com.nutomic.syncthingandroid.http.SyncthingTrustManager;
+import com.nutomic.syncthingandroid.http.retrofit.CustomRunConditionsApplier;
 import com.nutomic.syncthingandroid.http.retrofit.IgnoredConfigRepository;
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder;
 import com.nutomic.syncthingandroid.http.retrofit.data.local.LocalConfigDataSource;
-import com.nutomic.syncthingandroid.model.Device;
 import com.nutomic.syncthingandroid.model.Folder;
 import com.nutomic.syncthingandroid.util.CertificateValidator;
 import com.nutomic.syncthingandroid.util.ConfigXml;
@@ -265,6 +265,8 @@ public class SyncthingService extends Service {
     LocalConfigDataSource mLocalConfigDataSource;
     @Inject
     IgnoredConfigRepository mIgnoredConfigRepository;
+    @Inject
+    CustomRunConditionsApplier mCustomRunConditionsApplier;
 
     private final Runnable mDeferredRestart = this::handleRestartAction;
     private final Runnable mDeferredResetDatabase = this::handleResetDatabaseAction;
@@ -273,7 +275,7 @@ public class SyncthingService extends Service {
 
     private final ExecutorService mMaintenanceExecutor = Executors.newSingleThreadExecutor();
     private boolean mMaintenanceInProgress = false;
-    private boolean mDestroyed = false;
+    private volatile boolean mDestroyed = false;
     /**
      * Object that must be locked upon accessing mCurrentState
      */
@@ -551,94 +553,44 @@ public class SyncthingService extends Service {
     }
 
     /**
-     * After sync preconditions changed, we need to inform {@link RestApi} to pause or
-     * unpause devices and folders as defined in per-object sync preferences.
+     * After sync preconditions changed, apply per-object custom run conditions via
+     * {@link CustomRunConditionsApplier}.
+     *
+     * <ul>
+     *   <li>{@link State#ACTIVE} or {@link State#STARTING}: delegate asynchronously (REST PATCH
+     *       when online, deferred until Online/Offline while transitioning so config.xml is never
+     *       mutated under a starting binary).</li>
+     *   <li>{@link State#DISABLED} or {@link State#INIT}: apply synchronously to config.xml before
+     *       {@link #launchStartupTask} starts the native binary.</li>
+     * </ul>
      */
     private void applyCustomRunConditions(RunConditionMonitor runConditionMonitor) {
-        if (mMaintenanceInProgress) {
+        if (mDestroyed || mMaintenanceInProgress) {
             return;
         }
+        State currentState;
         synchronized (mStateLock) {
-            if (mRestApi != null && mCurrentState == State.ACTIVE) {
-                // Forward event because syncthing is running.
-                mRestApi.applyCustomRunConditions(runConditionMonitor);
-                return;
-            }
+            currentState = mCurrentState;
+        }
+        if (currentState == State.ACTIVE || currentState == State.STARTING) {
+            mCustomRunConditionsApplier.applyAsync(runConditionMonitor::checkObjectSyncConditions);
+            return;
+        }
+        if (currentState != State.DISABLED && currentState != State.INIT) {
+            return;
         }
 
-        Boolean configChanged = false;
-        ConfigXml configXml;
-
-        // Read, modify, and save config under ConfigXml.FILE_LOCK so offline run conditions cannot
-        // race ConfigXmlDataSource read/modify/write on config.xml.tmp.
-        synchronized (ConfigXml.FILE_LOCK) {
-            configXml = new ConfigXml(this);
-            try {
-                configXml.loadConfig();
-            } catch (ConfigXml.OpenConfigException e) {
-                mNotificationHandler.showCrashedNotification(R.string.config_read_failed,
-                    "applyCustomRunConditions:OpenConfigException");
-                synchronized (mStateLock) {
-                    onServiceStateChange(State.ERROR);
-                }
-                stopSelf();
-                return;
+        Throwable error = mCustomRunConditionsApplier.applyOfflineForStoppedBinaryBlockingOrError(
+            runConditionMonitor::checkObjectSyncConditions);
+        if (error instanceof ConfigXml.OpenConfigException) {
+            mNotificationHandler.showCrashedNotification(R.string.config_read_failed,
+                "applyCustomRunConditions:OpenConfigException");
+            synchronized (mStateLock) {
+                onServiceStateChange(State.ERROR);
             }
-
-            // Check if the folders are available from config.
-            List<Folder> folders = configXml.getFolders();
-            if (folders != null) {
-                for (Folder folder : folders) {
-                    Boolean folderCustomSyncConditionsEnabled =
-                        mPreferences.getBoolean(Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(
-                            Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id), false);
-                    if (folderCustomSyncConditionsEnabled) {
-                        Boolean syncConditionsMet = runConditionMonitor.checkObjectSyncConditions(
-                            Constants.PREF_OBJECT_PREFIX_FOLDER + folder.id);
-                        LogV("applyCustomRunConditions: f(" + folder.label + ")=" + (syncConditionsMet ? "1" : "0"));
-                        if (folder.paused != !syncConditionsMet) {
-                            configXml.setFolderPause(folder.id, !syncConditionsMet);
-                            Log.d(TAG,
-                                "applyCustomRunConditions: f(" + folder.label + ")=" + (syncConditionsMet ? ">1" : ">0"));
-                            configChanged = true;
-                        }
-                    }
-                }
-            } else {
-                Log.d(TAG, "applyCustomRunConditions: folders == null");
-                return;
-            }
-
-            // Check if the devices are available from config.
-            List<Device> devices = configXml.getDevices(false);
-            if (devices != null) {
-                for (Device device : devices) {
-                    Boolean deviceCustomSyncConditionsEnabled =
-                        mPreferences.getBoolean(Constants.DYN_PREF_OBJECT_CUSTOM_SYNC_CONDITIONS(
-                            Constants.PREF_OBJECT_PREFIX_DEVICE + device.deviceID), false);
-                    if (deviceCustomSyncConditionsEnabled) {
-                        Boolean syncConditionsMet = runConditionMonitor.checkObjectSyncConditions(
-                            Constants.PREF_OBJECT_PREFIX_DEVICE + device.deviceID);
-                        LogV("applyCustomRunConditions: d(" + device.name + ")=" + (syncConditionsMet ? "1" : "0"));
-                        if (device.paused != !syncConditionsMet) {
-                            configXml.setDevicePause(device.deviceID, !syncConditionsMet);
-                            Log.d(TAG,
-                                "applyCustomRunConditions: d(" + device.name + ")=" + (syncConditionsMet ? ">1" : ">0"));
-                            configChanged = true;
-                        }
-                    }
-                }
-            } else {
-                Log.d(TAG, "applyCustomRunConditions: devices == null");
-                return;
-            }
-
-            if (configChanged) {
-                LogV("applyCustomRunConditions: Saving changed config ...");
-                configXml.saveChanges();
-            } else {
-                LogV("applyCustomRunConditions: No action was necessary.");
-            }
+            stopSelf();
+        } else if (error != null) {
+            Log.w(TAG, "applyCustomRunConditions: Failed to apply offline", error);
         }
     }
 
@@ -660,9 +612,11 @@ public class SyncthingService extends Service {
             return;
         }
 
-        // Transition out of Offline before loading config.xml so repositories cannot race startup
-        // writes or observe a stale GUI port between loadConfig() and PollWebGuiAvailableTask.
-        mSyncthingClientHolder.markStarting();
+        // Transition out of Offline under ConfigXml.FILE_LOCK so an in-flight offline config
+        // write cannot race startup and overwrite config.xml underneath the starting binary.
+        synchronized (ConfigXml.FILE_LOCK) {
+            mSyncthingClientHolder.markStarting();
+        }
 
         mConfig = new ConfigXml(this);
         try {
@@ -841,12 +795,16 @@ public class SyncthingService extends Service {
     @Override
     public void onDestroy() {
         Log.d(TAG, "onDestroy");
+        mDestroyed = true;
         if (mRunConditionMonitor != null) {
             /**
              * Shut down the OnShouldRunChangedListener so we won't get interrupted by run
              * condition events that occur during shutdown.
              */
             mRunConditionMonitor.shutdown();
+        }
+        if (mCustomRunConditionsApplier != null) {
+            mCustomRunConditionsApplier.clearPending();
         }
         if (mNotificationHandler != null) {
             mNotificationHandler.setAppShutdownInProgress(true);
@@ -856,7 +814,6 @@ public class SyncthingService extends Service {
             // are in State.INIT requiring an immediate shutdown of this service class.
             Log.i(TAG, "Shutting down syncthing binary due to missing storage permission.");
         }
-        mDestroyed = true;
         mMaintenanceExecutor.shutdown();
         mSyncthingClientHolder.setRestartHandler(null);
         mHandler.removeCallbacks(mDeferredRestart);
@@ -1087,7 +1044,25 @@ public class SyncthingService extends Service {
                             mMaintenanceInProgress = false;
                             if (!mDestroyed) {
                                 if (reevaluateRunConditions && mLastDeterminedShouldRun && mRunConditionMonitor != null) {
-                                    applyCustomRunConditions(mRunConditionMonitor);
+                                    Throwable error = mCustomRunConditionsApplier
+                                        .applyOfflineForStoppedBinaryBlockingOrError(
+                                            mRunConditionMonitor::checkObjectSyncConditions);
+                                    if (error instanceof ConfigXml.OpenConfigException) {
+                                        mNotificationHandler.showCrashedNotification(
+                                            R.string.config_read_failed,
+                                            "runWithSyncthingStopped:OpenConfigException");
+                                        synchronized (mStateLock) {
+                                            onServiceStateChange(State.ERROR);
+                                        }
+                                        mSyncthingClientHolder.markOffline();
+                                        stopSelf();
+                                        listener.onResult(result);
+                                        return;
+                                    } else if (error != null) {
+                                        Log.w(TAG,
+                                            "runWithSyncthingStopped: Failed to apply custom run conditions",
+                                            error);
+                                    }
                                 }
                                 if (mLastDeterminedShouldRun) {
                                     launchStartupTask(SyncthingRunnable.Command.main);

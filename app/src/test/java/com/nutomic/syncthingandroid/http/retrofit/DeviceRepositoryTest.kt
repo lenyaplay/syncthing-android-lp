@@ -283,6 +283,7 @@ class DeviceRepositoryTest {
         override val configReplaced: Flow<Unit> = _configReplaced.asSharedFlow()
 
         var devices: MutableList<DeviceConfigDto> = mutableListOf()
+        var folders: MutableList<FolderConfigDto> = mutableListOf()
         var onGetDevices: (suspend () -> Unit)? = null
         var onUpdateDevice: (suspend () -> Unit)? = null
         var updateDeviceResult: Result<Unit> = Result.success(Unit)
@@ -309,7 +310,7 @@ class DeviceRepositoryTest {
         ): Result<Unit> = Result.success(Unit)
 
         override suspend fun getFolders(): Result<List<FolderConfigDto>> =
-            Result.success(emptyList())
+            Result.success(folders.toList())
 
         override suspend fun addFolder(folder: CreateFolderConfigDto): Result<Unit> =
             Result.success(Unit)
@@ -334,6 +335,37 @@ class DeviceRepositoryTest {
             deletedDeviceIds += deviceId
             devices.removeAll { it.deviceID == deviceId }
             return Result.success(Unit)
+        }
+
+        override suspend fun applyPausedStates(
+            folderPauses: Map<String, Boolean>,
+            devicePauses: Map<String, Boolean>,
+        ): Result<Unit> {
+            folders =
+                folders
+                    .map { f -> folderPauses[f.id]?.let { f.copy(paused = it) } ?: f }
+                    .toMutableList()
+            devices =
+                devices
+                    .map { d -> devicePauses[d.deviceID]?.let { d.copy(paused = it) } ?: d }
+                    .toMutableList()
+            return Result.success(Unit)
+        }
+
+        override suspend fun applyPausedStatesAtomic(
+            canWrite: () -> Boolean,
+            diffProvider:
+                (folders: List<FolderConfigDto>, devices: List<DeviceConfigDto>) -> Pair<
+                    Map<String, Boolean>,
+                    Map<String, Boolean>,
+                >,
+        ): Result<Boolean> {
+            if (!canWrite()) return Result.success(false)
+            val (folderPauses, devicePauses) = diffProvider(folders.toList(), devices.toList())
+            if (folderPauses.isEmpty() && devicePauses.isEmpty()) return Result.success(true)
+            if (!canWrite()) return Result.success(false)
+            applyPausedStates(folderPauses, devicePauses)
+            return Result.success(true)
         }
     }
 }

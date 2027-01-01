@@ -51,15 +51,21 @@ public class RunConditionMonitor {
     public static final String EXTRA_BEGIN_ACTIVE_TIME_WINDOW =
         ".service.RunConditionMonitor.BEGIN_ACTIVE_TIME_WINDOW";
 
+    private volatile boolean mShutdown = false;
     private @Nullable Object mSyncStatusObserverHandle = null;
     private final SyncStatusObserver mSyncStatusObserver = new SyncStatusObserver() {
         @Override
         public void onStatusChanged(int which) {
+            if (mShutdown) {
+                return;
+            }
             Handler mainLooper = new Handler(Looper.getMainLooper());
             Runnable updateShouldRunDecisionRunnable = new Runnable() {
                 @Override
                 public void run() {
-                    updateShouldRunDecision();
+                    if (!mShutdown) {
+                        updateShouldRunDecision();
+                    }
                 }
             };
             mainLooper.post(updateShouldRunDecisionRunnable);
@@ -94,8 +100,8 @@ public class RunConditionMonitor {
     private @Nullable UpdateShouldRunDecisionReceiver mUpdateShouldRunDecisionReceiver = null;
     private Resources res;
     private String mRunDecisionExplanation = "";
-    private boolean mOnExternalPower;
-    private int mBatteryPercentage = -1;
+    private volatile boolean mOnExternalPower;
+    private volatile int mBatteryPercentage = -1;
 
     /**
      * Only relevant if the user has enabled turning Syncthing on by
@@ -213,6 +219,9 @@ public class RunConditionMonitor {
 
     public void shutdown() {
         LogV("Shutting down");
+        mShutdown = true;
+        mOnShouldRunChangedListener = null;
+        mOnSyncPreconditionChangedListener = null;
         JobUtils.cancelAllScheduledJobs(mContext);
         if (mSyncStatusObserverHandle != null) {
             ContentResolver.removeStatusChangeListener(mSyncStatusObserverHandle);
@@ -374,6 +383,9 @@ public class RunConditionMonitor {
      * We then need to decide if syncthing should run.
      */
     public void updateShouldRunDecision() {
+        if (mShutdown) {
+            return;
+        }
         if (!Constants.isRunningOnEmulator()) {
             triggeredSyncDurationS = Integer.parseInt(mPreferences.getString(Constants.PREF_SYNC_DURATION_MINUTES, "5")) * 60;
             triggeredSyncSleepIntervalS = Integer.parseInt(mPreferences.getString(Constants.PREF_SLEEP_INTERVAL_MINUTES, "60")) * 60;

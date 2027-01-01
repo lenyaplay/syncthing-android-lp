@@ -61,6 +61,25 @@ interface LocalConfigDataSource {
     suspend fun updateDevice(device: DeviceConfigDto): Result<Unit>
 
     suspend fun deleteDevice(deviceId: String): Result<Unit>
+
+    suspend fun applyPausedStates(
+        folderPauses: Map<String, Boolean>,
+        devicePauses: Map<String, Boolean>,
+    ): Result<Unit>
+
+    /**
+     * Atomically loads `config.xml`, invokes [diffProvider] with the current folders and devices,
+     * checks [canWrite] immediately before saving (while holding the config lock), and persists any
+     * changed `<paused>` flags in a single read-modify-write cycle.
+     */
+    suspend fun applyPausedStatesAtomic(
+        canWrite: () -> Boolean = { true },
+        diffProvider:
+            (folders: List<FolderConfigDto>, devices: List<DeviceConfigDto>) -> Pair<
+                Map<String, Boolean>,
+                Map<String, Boolean>,
+            >,
+    ): Result<Boolean>
 }
 
 /**
@@ -167,6 +186,58 @@ class ConfigXmlDataSource(
     override suspend fun deleteDevice(deviceId: String): Result<Unit> = mutate { configXml ->
         configXml.removeDevice(deviceId)
         true
+    }
+
+    override suspend fun applyPausedStates(
+        folderPauses: Map<String, Boolean>,
+        devicePauses: Map<String, Boolean>,
+    ): Result<Unit> {
+        if (folderPauses.isEmpty() && devicePauses.isEmpty()) {
+            return Result.success(Unit)
+        }
+        return mutate { configXml ->
+            configXml.applyPausedStates(folderPauses, devicePauses)
+        }
+    }
+
+    override suspend fun applyPausedStatesAtomic(
+        canWrite: () -> Boolean,
+        diffProvider:
+            (folders: List<FolderConfigDto>, devices: List<DeviceConfigDto>) -> Pair<
+                Map<String, Boolean>,
+                Map<String, Boolean>,
+            >,
+    ): Result<Boolean> = mutex.withLock {
+        withContext(ioDispatcher) {
+            try {
+                var applied = false
+                synchronized(ConfigXml.FILE_LOCK) {
+                    if (!canWrite()) {
+                        return@synchronized
+                    }
+                    val configXml = openReadOnlyConfig()
+                    val folders = configXml.folders.map { it.toFolderConfigDto() }
+                    val devices = configXml.getDevices(true).map { it.toDeviceConfigDto() }
+                    val (folderPauses, devicePauses) = diffProvider(folders, devices)
+                    if (folderPauses.isEmpty() && devicePauses.isEmpty()) {
+                        applied = true
+                        return@synchronized
+                    }
+                    if (!canWrite()) {
+                        return@synchronized
+                    }
+                    if (configXml.applyPausedStates(folderPauses, devicePauses)) {
+                        configXml.saveChangesOrThrow()
+                    }
+                    applied = true
+                }
+                Result.success(applied)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
     }
 
     private suspend fun <T> read(block: (ConfigXml) -> T): Result<T> = mutex.withLock {

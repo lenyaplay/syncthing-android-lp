@@ -922,15 +922,38 @@ public class ConfigXml {
         }
     }
 
-    public void setFolderPause(String folderId, Boolean paused) {
-        NodeList nodeFolders = mConfig.getDocumentElement().getElementsByTagName("folder");
-        for (int i = 0; i < nodeFolders.getLength(); i++) {
-            Element r = (Element) nodeFolders.item(i);
-            if (getAttributeOrDefault(r, "id", "").equals(folderId)) {
-                setConfigElement(r, "paused", paused);
-                break;
+    /**
+     * Updates {@code <paused>} on direct child {@code <folder>} and {@code <device>} elements
+     * in a single pass, ignoring nested tags such as {@code <defaults><folder>} or
+     * {@code <folder><device>}.
+     *
+     * @return {@code true} if at least one element's value changed.
+     */
+    public boolean applyPausedStates(
+            Map<String, Boolean> folderPauses,
+            Map<String, Boolean> devicePauses) {
+        boolean changed = false;
+        NodeList childNodes = mConfig.getDocumentElement().getChildNodes();
+        for (int i = 0; i < childNodes.getLength(); i++) {
+            Node node = childNodes.item(i);
+            String nodeName = node.getNodeName();
+            if ("folder".equals(nodeName) && folderPauses != null && !folderPauses.isEmpty()) {
+                Element element = (Element) node;
+                String id = getAttributeOrDefault(element, "id", "");
+                Boolean paused = folderPauses.get(id);
+                if (paused != null) {
+                    changed = setConfigElement(element, "paused", paused) || changed;
+                }
+            } else if ("device".equals(nodeName) && devicePauses != null && !devicePauses.isEmpty()) {
+                Element element = (Element) node;
+                String id = getAttributeOrDefault(element, "id", "");
+                Boolean paused = devicePauses.get(id);
+                if (paused != null) {
+                    changed = setConfigElement(element, "paused", paused) || changed;
+                }
             }
         }
+        return changed;
     }
 
     public List<Device> getDevices(Boolean includeLocal) {
@@ -1530,6 +1553,9 @@ public class ConfigXml {
                     changed = true;
                 }
             }
+            if (patch.getPaused() != null) {
+                changed = setConfigElement(elementDevice, "paused", patch.getPaused()) || changed;
+            }
             if (patch.getIgnoredFolders() != null) {
                 List<IgnoredFolderDto> nextIgnored = patch.getIgnoredFolders();
                 NodeList existingNodes = elementDevice.getElementsByTagName("ignoredFolder");
@@ -1564,22 +1590,6 @@ public class ConfigXml {
             return changed;
         }
         throw new IllegalStateException("Device not found in config.xml: " + deviceId);
-    }
-
-    public void setDevicePause(String deviceId, Boolean paused) {
-        // Prevent enumerating "<device>" tags below "<folder>" nodes by enumerating child nodes
-        // manually.
-        NodeList childNodes = mConfig.getDocumentElement().getChildNodes();
-        for (int i = 0; i < childNodes.getLength(); i++) {
-            Node node = childNodes.item(i);
-            if (node.getNodeName().equals("device")) {
-                Element r = (Element) node;
-                if (getAttributeOrDefault(r, "id", "").equals(deviceId)) {
-                    setConfigElement(r, "paused", paused);
-                    break;
-                }
-            }
-        }
     }
 
     /**

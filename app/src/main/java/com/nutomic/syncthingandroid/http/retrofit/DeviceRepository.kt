@@ -650,5 +650,6 @@ class DeviceRepository(
 private fun DeviceConfigDto.applyPatch(patch: PatchDeviceConfigDto): DeviceConfigDto =
     copy(
         name = patch.name ?: name,
+        paused = patch.paused ?: paused,
         ignoredFolders = patch.ignoredFolders ?: ignoredFolders,
     )

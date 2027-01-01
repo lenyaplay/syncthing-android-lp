@@ -413,12 +413,12 @@ class FolderRepository(
          * (`httprouter` splits `/`, Go `path.Clean` redirects `.`/`..`, and control chars break URLs).
          */
         internal fun isPathSegmentSafe(folderId: String): Boolean =
-            folderId != "." &&
+            folderId.isNotEmpty() &&
+                folderId != "." &&
                 folderId != ".." &&
                 '/' !in folderId &&
                 '\\' !in folderId &&
-                '\r' !in folderId &&
-                '\n' !in folderId
+                folderId.none { it < ' ' || it == '\u007F' }
     }
 }
 
