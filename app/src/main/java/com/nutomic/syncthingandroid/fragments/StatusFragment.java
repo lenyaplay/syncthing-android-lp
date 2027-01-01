@@ -17,16 +17,17 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ArrayAdapter;
 
-import com.google.common.base.Optional;
 import com.nutomic.syncthingandroid.R;
 import com.nutomic.syncthingandroid.SyncthingApp;
 import com.nutomic.syncthingandroid.activities.MainActivity;
 import com.nutomic.syncthingandroid.activities.SyncthingActivity;
+import com.nutomic.syncthingandroid.http.retrofit.SyncStatusRepository;
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder;
+import com.nutomic.syncthingandroid.http.retrofit.SystemRepository;
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.SystemStatusDto;
 import com.nutomic.syncthingandroid.model.Connection;
-import com.nutomic.syncthingandroid.model.SystemStatus;
 import com.nutomic.syncthingandroid.service.AppPrefs;
 import com.nutomic.syncthingandroid.service.Constants;
-import com.nutomic.syncthingandroid.service.RestApi;
 import com.nutomic.syncthingandroid.service.SyncthingService;
 import com.nutomic.syncthingandroid.settings.SettingsActivity;
 import com.nutomic.syncthingandroid.util.Util;
@@ -53,6 +54,9 @@ public class StatusFragment extends ListFragment implements SyncthingService.OnS
     private Boolean ENABLE_VERBOSE_LOG = false;
 
     @Inject SharedPreferences mPreferences;
+    @Inject SyncthingClientHolder mClientHolder;
+    @Inject SyncStatusRepository mSyncStatusRepository;
+    @Inject SystemRepository mSystemRepository;
 
     private Runnable mRestApiQueryRunnable = new Runnable() {
         @Override
@@ -279,33 +283,30 @@ public class StatusFragment extends ListFragment implements SyncthingService.OnS
             updateStatus();
             return;
         }
-        RestApi restApi = mainActivity.getApi();
-        if (restApi == null) {
+        if (!mClientHolder.isOnline()) {
             return;
         }
-        // LogV("Invoking REST status queries");
 
-        // Force a cache-miss to query status of all devices asynchronously.
-        restApi.getRemoteDeviceStatus("");
+        // Trigger a deduplicated refresh of device connections and stats.
+        mSyncStatusRepository.refreshRemoteDeviceStatusAsync();
 
         // onReceiveSystemStatus will call {@link #updateStatus}.
-        restApi.getSystemStatus(this::onReceiveSystemStatus);
+        mSystemRepository.getSystemStatusAsync(this::onReceiveSystemStatus);
     }
 
     /**
-     * Populates status holders with status received via {@link RestApi#getSystemStatus}.
+     * Populates status holders with status received via {@link SystemRepository#getSystemStatusAsync}.
      */
-    private void onReceiveSystemStatus(SystemStatus systemStatus) {
+    private void onReceiveSystemStatus(SystemStatusDto systemStatus) {
         if (getActivity() == null) {
             return;
         }
         NumberFormat percentFormat = NumberFormat.getPercentInstance();
         percentFormat.setMaximumFractionDigits(2);
-        int announceTotal = systemStatus.discoveryMethods;
-        int announceConnected =
-                announceTotal - Optional.fromNullable(systemStatus.discoveryErrors).transform(Map::size).or(0);
+        int announceTotal = systemStatus.getDiscoveryMethods();
+        int announceConnected = announceTotal - systemStatus.getDiscoveryErrors().size();
         synchronized (mStatusHolderLock) {
-            mRamUsage = Util.readableFileSize(mActivity, systemStatus.sys);
+            mRamUsage = Util.readableFileSize(mActivity, systemStatus.getSys());
             mAnnounceServer = (announceTotal == 0) ?
                     "" :
                     String.format(Locale.getDefault(), "%1$d/%2$d", announceConnected, announceTotal);
@@ -313,9 +314,9 @@ public class StatusFragment extends ListFragment implements SyncthingService.OnS
             /**
              * Calculate readable uptime.
              */
-            long uptimeDays = TimeUnit.SECONDS.toDays(systemStatus.uptime);
-            long uptimeHours = TimeUnit.SECONDS.toHours(systemStatus.uptime) - TimeUnit.DAYS.toHours(uptimeDays);
-            long uptimeMinutes = TimeUnit.SECONDS.toMinutes(systemStatus.uptime) - TimeUnit.HOURS.toMinutes(uptimeHours) - TimeUnit.DAYS.toMinutes(uptimeDays);
+            long uptimeDays = TimeUnit.SECONDS.toDays(systemStatus.getUptime());
+            long uptimeHours = TimeUnit.SECONDS.toHours(systemStatus.getUptime()) - TimeUnit.DAYS.toHours(uptimeDays);
+            long uptimeMinutes = TimeUnit.SECONDS.toMinutes(systemStatus.getUptime()) - TimeUnit.HOURS.toMinutes(uptimeHours) - TimeUnit.DAYS.toMinutes(uptimeDays);
             if (uptimeDays > 0) {
                 mUptime = String.format(Locale.getDefault(), "%dd %02dh %02dm", uptimeDays, uptimeHours, uptimeMinutes);
             } else if (uptimeHours > 0) {
@@ -324,13 +325,9 @@ public class StatusFragment extends ListFragment implements SyncthingService.OnS
                 mUptime = String.format(Locale.getDefault(), "%dm", uptimeMinutes);
             }
 
-            Connection total = new Connection();
-            RestApi restApi = getRestApiSafe();
-            if  (restApi != null) {
-                if (restApi.isApiAvailable()) {
-                    total = restApi.getTotalConnectionStatistic();
-                }
-            }
+            Connection total = (mServiceState == SyncthingService.State.ACTIVE && mClientHolder.isOnline())
+                    ? mSyncStatusRepository.getTotalConnectionStatistic()
+                    : new Connection();
 
             /**
              * "Hide" rates on the UI if they are lower than 1 KByte/sec. We don't like to
@@ -356,20 +353,6 @@ public class StatusFragment extends ListFragment implements SyncthingService.OnS
         LocalBroadcastManager localBroadcastManager = LocalBroadcastManager.getInstance(mActivity);
         Intent intent = new Intent(ACTION_UPDATE_SHOULDRUN_DECISION);
         localBroadcastManager.sendBroadcast(intent);
-    }
-
-    private RestApi getRestApiSafe() {
-        MainActivity mainActivity = (MainActivity) getActivity();
-        if (mainActivity == null) {
-            return null;
-        }
-        if (mainActivity.isFinishing()) {
-            return null;
-        }
-        if (mServiceState != SyncthingService.State.ACTIVE) {
-            return null;
-        }
-        return mainActivity.getApi();
     }
 
     private void LogV(String logMessage) {

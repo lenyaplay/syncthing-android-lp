@@ -18,13 +18,13 @@ import androidx.core.content.ContextCompat;
 import androidx.preference.PreferenceManager;
 
 import com.nutomic.syncthingandroid.R;
+import com.nutomic.syncthingandroid.http.retrofit.SyncStatusRepository;
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder;
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto;
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto;
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderDeviceDto;
 import com.nutomic.syncthingandroid.model.Connection;
-import com.nutomic.syncthingandroid.model.Connections;
 import com.nutomic.syncthingandroid.service.Constants;
-import com.nutomic.syncthingandroid.service.RestApi;
 import com.nutomic.syncthingandroid.util.Util;
 
 import java.util.ArrayList;
@@ -50,17 +50,18 @@ public class DevicesAdapter extends ArrayAdapter<DeviceConfigDto> {
     private static final long ACTIVE_SYNC_BITS_PER_SECOND_THRESHOLD = 50 * 1024 * 8;
 
     private final Context mContext;
-
-    private RestApi mRestApi;
+    private final SyncthingClientHolder mClientHolder;
+    private final SyncStatusRepository mSyncStatusRepository;
     private Map<String, List<String>> mSharedFoldersByDevice = Collections.emptyMap();
 
-    public DevicesAdapter(Context context) {
+    public DevicesAdapter(
+            Context context,
+            SyncthingClientHolder clientHolder,
+            SyncStatusRepository syncStatusRepository) {
         super(context, 0);
         mContext = context;
-    }
-
-    public void setRestApi(RestApi restApi) {
-        mRestApi = restApi;
+        mClientHolder = clientHolder;
+        mSyncStatusRepository = syncStatusRepository;
     }
 
     public void setFolders(List<FolderConfigDto> folders) {
@@ -159,7 +160,7 @@ public class DevicesAdapter extends ArrayAdapter<DeviceConfigDto> {
             return;
         }
 
-        if (mRestApi == null || !mRestApi.isApiAvailable()) {
+        if (mClientHolder == null || !mClientHolder.isOnline()) {
             // Syncthing is not running.
             holder.progressBar.setVisibility(GONE);
             holder.rateInOutView.setVisibility(GONE);
@@ -168,9 +169,9 @@ public class DevicesAdapter extends ArrayAdapter<DeviceConfigDto> {
             return;
         }
 
-        final Connection conn = mRestApi.getRemoteDeviceStatus(device.getDeviceID());
-        final int completion = mRestApi.getRemoteDeviceCompletion(device.getDeviceID());
-        final double needBytes = mRestApi.getRemoteDeviceNeedBytes(device.getDeviceID());
+        final Connection conn = mSyncStatusRepository.getRemoteDeviceStatusOrFetch(device.getDeviceID());
+        final int completion = mSyncStatusRepository.getRemoteDeviceCompletion(device.getDeviceID());
+        final double needBytes = mSyncStatusRepository.getRemoteDeviceNeedBytes(device.getDeviceID());
 
         if (conn.connected) {
             holder.status.setVisibility(VISIBLE);

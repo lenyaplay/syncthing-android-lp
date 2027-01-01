@@ -151,7 +151,7 @@ public class Constants {
 
     /**
      * Available options cache for preference {@link com.nutomic.syncthingandroid.R.xml#app_settings#debug_facilities_enabled}
-     * Read via REST API call in {@link RestApi#updateDebugFacilitiesCache} after first successful binary startup.
+     * Read via REST API call in {@link com.nutomic.syncthingandroid.http.retrofit.SystemRepository#updateDebugFacilitiesIfNeeded} after first successful binary startup.
      */
     public static final String PREF_DEBUG_FACILITIES_AVAILABLE  = "debug_facilities_available";
 

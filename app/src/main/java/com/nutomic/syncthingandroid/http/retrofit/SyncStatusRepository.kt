@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.core.util.Consumer
 import com.nutomic.syncthingandroid.ApplicationScope
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConnectionDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderStatusDto
 import com.nutomic.syncthingandroid.model.CachedFolderStatus
@@ -14,10 +15,15 @@ import com.nutomic.syncthingandroid.model.LocalCompletion
 import com.nutomic.syncthingandroid.model.RemoteCompletion
 import com.nutomic.syncthingandroid.model.RemoteCompletionInfo
 import com.nutomic.syncthingandroid.service.AppPrefs
+import com.nutomic.syncthingandroid.service.Constants
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -66,6 +72,8 @@ class SyncStatusRepository(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val fileExists: (String) -> Boolean = { File(it).exists() },
     observeState: Boolean = true,
+    private val preferences: SharedPreferences? = null,
+    private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
     private data class ReconcileResult(
         val online: SyncthingConnectionState.Online?,
@@ -85,6 +93,16 @@ class SyncStatusRepository(
     private var lastOnline: SyncthingConnectionState.Online? = null
     private var summarySeq = 0L
     private var lastPublishedSummarySeq = 0L
+    private var previousConnections: Map<String, Connection> = emptyMap()
+    private var previousTotalConnection: Connection = Connection()
+    private var hasPreviousConnections: Boolean = false
+    private var previousConnectionTimeMs: Long = 0L
+    private val inFlightFolderFetches = mutableSetOf<String>()
+    private val folderEventGenerations = mutableMapOf<String, Long>()
+    private val remoteCompletionEventGenerations = mutableMapOf<Pair<String, String>, Long>()
+    private var configGeneration = 0L
+    private var connectionsRefreshInFlight = false
+    private var initialCompletionsJob: Job? = null
 
     private val _syncSummary = MutableStateFlow(SyncSummary())
     val syncSummary: StateFlow<SyncSummary> = _syncSummary.asStateFlow()
@@ -103,6 +121,8 @@ class SyncStatusRepository(
         ioDispatcher = Dispatchers.IO,
         fileExists = { File(it).exists() },
         observeState = true,
+        preferences = preferences,
+        clockMs = { System.nanoTime() / 1_000_000L },
     )
 
     init {
@@ -162,6 +182,26 @@ class SyncStatusRepository(
     private fun resetRuntimeStateLocked() {
         localCompletion = LocalCompletion(verboseLog)
         remoteCompletion = RemoteCompletion(verboseLog)
+        previousConnections = emptyMap()
+        previousTotalConnection = Connection()
+        hasPreviousConnections = false
+        previousConnectionTimeMs = 0L
+        inFlightFolderFetches.clear()
+        folderEventGenerations.clear()
+        remoteCompletionEventGenerations.clear()
+        configGeneration = 0L
+        connectionsRefreshInFlight = false
+        initialCompletionsJob?.cancel()
+        initialCompletionsJob = null
+    }
+
+    private fun bumpFolderEventGenerationLocked(folderId: String) {
+        folderEventGenerations[folderId] = (folderEventGenerations[folderId] ?: 0L) + 1L
+    }
+
+    private fun bumpRemoteCompletionGenerationLocked(deviceId: String, folderId: String) {
+        val key = deviceId to folderId
+        remoteCompletionEventGenerations[key] = (remoteCompletionEventGenerations[key] ?: 0L) + 1L
     }
 
     private fun stampSummaryLocked(summary: SyncSummary): StampedSummary {
@@ -193,6 +233,7 @@ class SyncStatusRepository(
                 }
                 localCompletion.updateFromConfig(folders)
                 remoteCompletion.updateFromConfig(devices, folders)
+                configGeneration += 1L
                 computeSyncSummaryLocked()
             }
         publishSummary(summary)
@@ -209,6 +250,92 @@ class SyncStatusRepository(
         return result
     }
 
+    /**
+     * Returns the cached folder status and triggers at most one deduplicated Retrofit fetch if the
+     * entry is still an uninitialized placeholder (empty `stateChanged`).
+     */
+    fun getFolderStatusOrFetch(folderId: String): Map.Entry<FolderStatus, CachedFolderStatus> {
+        val resetSummary: StampedSummary?
+        val result: Map.Entry<FolderStatus, CachedFolderStatus>
+        val sessionToFetch: SyncthingConnectionState.Online?
+        val startGeneration: Long
+        val startConfigGeneration: Long
+        synchronized(stateLock) {
+            val reconciled = reconcileSessionLocked()
+            resetSummary = reconciled.resetSummary
+            result = localCompletion.getFolderStatus(folderId)
+            startGeneration = folderEventGenerations[folderId] ?: 0L
+            startConfigGeneration = configGeneration
+            val isPlaceholder = result.key.stateChanged.isEmpty()
+            sessionToFetch =
+                if (isPlaceholder && reconciled.online != null && inFlightFolderFetches.add(folderId)) {
+                    reconciled.online
+                } else {
+                    null
+                }
+        }
+        publishSummary(resetSummary)
+
+        if (sessionToFetch != null) {
+            if (verboseLog) {
+                Log.v(TAG, "getFolderStatusOrFetch: Cache miss, folderId=\"$folderId\". Fetching.")
+            }
+            appScope.launch {
+                try {
+                    val (statusDto, folderDto) =
+                        coroutineScope {
+                            val statusDeferred =
+                                async { sessionToFetch.dbApi.getFolderStatus(folderId) }
+                            val configDeferred =
+                                async { sessionToFetch.configApi.getFolder(folderId) }
+                            statusDeferred.await() to configDeferred.await()
+                        }
+                    val summary =
+                        synchronized(stateLock) {
+                            val reconciled = reconcileSessionLocked()
+                            if (reconciled.online !== sessionToFetch) {
+                                return@synchronized reconciled.resetSummary
+                            }
+                            val currentGeneration = folderEventGenerations[folderId] ?: 0L
+                            val existing = localCompletion.getFolderStatus(folderId).key
+                            if (
+                                configGeneration != startConfigGeneration ||
+                                    currentGeneration != startGeneration ||
+                                    (existing.stateChanged.isNotEmpty() &&
+                                        statusDto.sequence < existing.sequence)
+                            ) {
+                                if (verboseLog) {
+                                    Log.v(
+                                        TAG,
+                                        "getFolderStatusOrFetch: Skipping stale response for folderId=\"$folderId\" (cfg $startConfigGeneration -> $configGeneration, gen $startGeneration -> $currentGeneration, seq ${statusDto.sequence} vs ${existing.sequence})",
+                                    )
+                                }
+                                return@synchronized reconciled.resetSummary
+                            }
+                            localCompletion.setFolderStatus(
+                                folderId,
+                                folderDto.paused,
+                                toFolderStatus(statusDto),
+                            )
+                            computeSyncSummaryLocked()
+                        }
+                    publishSummary(summary)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "getFolderStatusOrFetch failed for folderId=$folderId", e)
+                } finally {
+                    synchronized(stateLock) {
+                        if (lastOnline === sessionToFetch) {
+                            inFlightFolderFetches.remove(folderId)
+                        }
+                    }
+                }
+            }
+        }
+        return result
+    }
+
     fun setLocalFolderStatus(folderId: String, folderStatus: FolderStatus) {
         val summary =
             synchronized(stateLock) {
@@ -216,6 +343,7 @@ class SyncStatusRepository(
                 if (reconciled.online == null) {
                     return@synchronized reconciled.resetSummary
                 }
+                bumpFolderEventGenerationLocked(folderId)
                 localCompletion.setFolderStatus(folderId, folderStatus)
                 computeSyncSummaryLocked()
             }
@@ -233,6 +361,7 @@ class SyncStatusRepository(
                 if (reconciled.online == null) {
                     return@synchronized reconciled.resetSummary
                 }
+                bumpFolderEventGenerationLocked(folderId)
                 localCompletion.setFolderStatus(folderId, paused, folderStatus)
                 computeSyncSummaryLocked()
             }
@@ -246,6 +375,7 @@ class SyncStatusRepository(
                 if (reconciled.online == null) {
                     return@synchronized reconciled.resetSummary
                 }
+                bumpFolderEventGenerationLocked(folderId)
                 localCompletion.setFolderStatus(folderId, newPaused, FolderStatus())
                 computeSyncSummaryLocked()
             }
@@ -259,6 +389,7 @@ class SyncStatusRepository(
                 if (reconciled.online == null) {
                     return@synchronized reconciled.resetSummary
                 }
+                bumpFolderEventGenerationLocked(folderId)
                 val cacheEntry = localCompletion.getFolderStatus(folderId)
                 cacheEntry.key.state = newState
                 localCompletion.setFolderStatus(folderId, cacheEntry.key)
@@ -373,6 +504,308 @@ class SyncStatusRepository(
             }
         publishSummary(resetSummary)
         return result
+    }
+
+    /**
+     * Returns the cached connection status for [deviceId] and kicks off a single deduplicated
+     * refresh of `/rest/system/connections` and `/rest/stats/device` if the entry is missing.
+     */
+    fun getRemoteDeviceStatusOrFetch(deviceId: String): Connection {
+        val entry = getRemoteDeviceStatus(deviceId)
+        if (entry.at.isEmpty()) {
+            if (verboseLog && deviceId.isNotEmpty()) {
+                Log.v(TAG, "getRemoteDeviceStatusOrFetch: Cache miss, deviceId=\"$deviceId\".")
+            }
+            refreshRemoteDeviceStatusAsync()
+        }
+        return entry
+    }
+
+    /**
+     * Refreshes `/rest/system/connections` (with safe transfer-rate calculation) and
+     * `/rest/stats/device` (batched into a single `SharedPreferences` edit) at most once per
+     * concurrent call burst.
+     */
+    fun refreshRemoteDeviceStatusAsync() {
+        val resetSummary: StampedSummary?
+        val session: SyncthingConnectionState.Online?
+        synchronized(stateLock) {
+            val reconciled = reconcileSessionLocked()
+            resetSummary = reconciled.resetSummary
+            session =
+                if (reconciled.online != null && !connectionsRefreshInFlight) {
+                    connectionsRefreshInFlight = true
+                    reconciled.online
+                } else {
+                    null
+                }
+        }
+        publishSummary(resetSummary)
+        if (session == null) {
+            return
+        }
+
+        appScope.launch {
+            try {
+                coroutineScope {
+                    val connectionsJob = launch {
+                        try {
+                            val dto = session.systemApi.getConnections()
+                            val now = clockMs()
+                            val summary =
+                                synchronized(stateLock) {
+                                    val reconciled = reconcileSessionLocked()
+                                    if (reconciled.online !== session) {
+                                        return@synchronized reconciled.resetSummary
+                                    }
+                                    val updatedConnections =
+                                        updateConnectionStatsLocked(
+                                            connectionsMap = dto.connections,
+                                            totalDto = dto.total,
+                                            nowMs = now,
+                                        )
+                                    for ((id, connection) in updatedConnections) {
+                                        remoteCompletion.setDeviceStatus(id, connection)
+                                    }
+                                    computeSyncSummaryLocked()
+                                }
+                            publishSummary(summary)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.w(TAG, "refreshRemoteDeviceStatusAsync: connections fetch failed", e)
+                        }
+                    }
+
+                    val statsJob = launch {
+                        try {
+                            val stats = session.systemApi.getDeviceStats()
+                            val prefs = preferences ?: return@launch
+                            if (clientHolder.onlineOrNull !== session) {
+                                return@launch
+                            }
+                            if (stats.isNotEmpty()) {
+                                val editor = prefs.edit()
+                                for ((deviceId, stat) in stats) {
+                                    editor.putString(
+                                        Constants.PREF_CACHE_DEVICE_LASTSEEN_PREFIX + deviceId,
+                                        stat.lastSeen,
+                                    )
+                                }
+                                editor.apply()
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.w(TAG, "refreshRemoteDeviceStatusAsync: device stats fetch failed", e)
+                        }
+                    }
+                    connectionsJob.join()
+                    statsJob.join()
+                }
+            } finally {
+                synchronized(stateLock) {
+                    if (lastOnline === session) {
+                        connectionsRefreshInFlight = false
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Returns a defensive copy of the most recently calculated total connection statistics for the
+     * active session.
+     */
+    fun getTotalConnectionStatistic(): Connection {
+        val resetSummary: StampedSummary?
+        val copy: Connection
+        synchronized(stateLock) {
+            resetSummary = reconcileSessionLocked().resetSummary
+            copy = copyConnection(previousTotalConnection)
+        }
+        publishSummary(resetSummary)
+        return copy
+    }
+
+    /**
+     * Computes transfer rates for all remote connections and `total` under [stateLock].
+     *
+     * Fixes legacy `RestApi.calculateConnectionStats` bugs:
+     * - First sample (or backward clock jump) stores baseline totals with 0 bps.
+     * - Calls within [Constants.REST_UPDATE_INTERVAL] keep fresh connection state from the REST
+     *   response and preserve previously computed `inBits`/`outBits` without overwriting live
+     *   event state, throwing on an absent `Optional`, or dividing by zero.
+     */
+    private fun updateConnectionStatsLocked(
+        connectionsMap: Map<String, DeviceConnectionDto>,
+        totalDto: DeviceConnectionDto,
+        nowMs: Long,
+    ): Map<String, Connection> {
+        val msElapsed = nowMs - previousConnectionTimeMs
+        if (hasPreviousConnections && msElapsed >= 0L && msElapsed < Constants.REST_UPDATE_INTERVAL) {
+            val fresh = HashMap<String, Connection>(connectionsMap.size)
+            for ((id, dto) in connectionsMap) {
+                val current = toConnection(dto)
+                val prev = previousConnections[id]
+                if (prev != null) {
+                    current.inBits = prev.inBits
+                    current.outBits = prev.outBits
+                }
+                fresh[id] = current
+            }
+            return fresh
+        }
+
+        val mapped = HashMap<String, Connection>(connectionsMap.size)
+        val total = toConnection(totalDto)
+
+        if (!hasPreviousConnections || msElapsed < 0L) {
+            for ((id, dto) in connectionsMap) {
+                mapped[id] = toConnection(dto)
+            }
+            previousConnectionTimeMs = nowMs
+            previousConnections = mapped.mapValues { (_, c) -> copyConnection(c) }
+            previousTotalConnection = copyConnection(total)
+            hasPreviousConnections = true
+            return mapped
+        }
+
+        val safeMsElapsed = msElapsed.coerceAtLeast(1000L)
+        for ((id, dto) in connectionsMap) {
+            val current = toConnection(dto)
+            val prev = previousConnections[id] ?: Connection()
+            current.setTransferRate(prev, safeMsElapsed)
+            mapped[id] = current
+        }
+        total.setTransferRate(previousTotalConnection, safeMsElapsed)
+
+        previousConnectionTimeMs = nowMs
+        previousConnections = mapped.mapValues { (_, c) -> copyConnection(c) }
+        previousTotalConnection = copyConnection(total)
+        return mapped
+    }
+
+    /**
+     * Queries `/rest/db/completion` for each non-paused folder / remote device pair after config
+     * loads during startup, cancelling any superseded fetch job.
+     */
+    fun fetchInitialRemoteCompletions(
+        folders: List<FolderConfigDto>,
+        localDeviceId: String,
+    ) {
+        val session: SyncthingConnectionState.Online?
+        val resetSummary: StampedSummary?
+        synchronized(stateLock) {
+            val reconciled = reconcileSessionLocked()
+            resetSummary = reconciled.resetSummary
+            session = reconciled.online
+            initialCompletionsJob?.cancel()
+            initialCompletionsJob = null
+        }
+        publishSummary(resetSummary)
+        if (session == null) {
+            return
+        }
+
+        val pairs =
+            folders
+                .asSequence()
+                .filter { !it.paused }
+                .flatMap { folder ->
+                    folder.devices
+                        .asSequence()
+                        .map { it.deviceID }
+                        .filter { it != localDeviceId }
+                        .map { deviceId -> folder.id to deviceId }
+                }
+                .toList()
+        if (pairs.isEmpty()) {
+            return
+        }
+
+        val startConfigGeneration: Long
+        val startGenerations =
+            synchronized(stateLock) {
+                startConfigGeneration = configGeneration
+                pairs.associate { (folderId, deviceId) ->
+                    val key = deviceId to folderId
+                    key to (remoteCompletionEventGenerations[key] ?: 0L)
+                }
+            }
+
+        val job =
+            appScope.launch {
+                coroutineScope {
+                    pairs
+                        .map { (folderId, deviceId) ->
+                            async {
+                                try {
+                                    val key = deviceId to folderId
+                                    val startGen = startGenerations[key] ?: 0L
+                                    val dto = session.dbApi.getCompletion(deviceId, folderId)
+                                    val summary =
+                                        synchronized(stateLock) {
+                                            val reconciled = reconcileSessionLocked()
+                                            if (reconciled.online !== session) {
+                                                return@synchronized reconciled.resetSummary
+                                            }
+                                            val currentGen =
+                                                remoteCompletionEventGenerations[key] ?: 0L
+                                            if (
+                                                configGeneration != startConfigGeneration ||
+                                                    currentGen != startGen
+                                            ) {
+                                                if (verboseLog) {
+                                                    Log.v(
+                                                        TAG,
+                                                        "fetchInitialRemoteCompletions: Skipping stale response for folder=$folderId device=$deviceId (cfg $startConfigGeneration -> $configGeneration, gen $startGen -> $currentGen)",
+                                                    )
+                                                }
+                                                return@synchronized reconciled.resetSummary
+                                            }
+                                            val info =
+                                                RemoteCompletionInfo().apply {
+                                                    needBytes = dto.needBytes
+                                                    completion = dto.completion
+                                                }
+                                            remoteCompletion.setCompletionInfo(
+                                                deviceId,
+                                                folderId,
+                                                info,
+                                            )
+                                            computeSyncSummaryLocked()
+                                        }
+                                    publishSummary(summary)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    Log.w(
+                                        TAG,
+                                        "fetchInitialRemoteCompletions failed for folder=$folderId device=$deviceId",
+                                        e,
+                                    )
+                                }
+                            }
+                        }
+                        .awaitAll()
+                }
+            }
+        synchronized(stateLock) {
+            if (lastOnline === session) {
+                initialCompletionsJob?.cancel()
+                initialCompletionsJob = job
+                job.invokeOnCompletion {
+                    synchronized(stateLock) {
+                        if (initialCompletionsJob === job) {
+                            initialCompletionsJob = null
+                        }
+                    }
+                }
+            } else {
+                job.cancel()
+            }
+        }
     }
 
     fun getRemoteDeviceCompletion(deviceId: String): Int {
@@ -503,6 +936,7 @@ class SyncStatusRepository(
                     summary = reconciled.resetSummary
                     return@synchronized null
                 }
+                bumpRemoteCompletionGenerationLocked(deviceId, folderId)
                 remoteCompletion.setCompletionInfo(deviceId, folderId, info)
                 summary = computeSyncSummaryLocked()
 
@@ -576,6 +1010,38 @@ class SyncStatusRepository(
 
     companion object {
         private const val TAG = "SyncStatusRepository"
+
+        internal fun toConnection(dto: DeviceConnectionDto): Connection =
+            Connection().apply {
+                address = dto.address
+                at = dto.at
+                clientVersion = dto.clientVersion
+                connected = dto.connected
+                paused = dto.paused
+                isLocal = dto.isLocal
+                type = dto.type
+                inBytesTotal = dto.inBytesTotal
+                outBytesTotal = dto.outBytesTotal
+                crypto = dto.crypto
+                startedAt = dto.startedAt
+            }
+
+        private fun copyConnection(source: Connection): Connection =
+            Connection().apply {
+                address = source.address
+                at = source.at
+                clientVersion = source.clientVersion
+                connected = source.connected
+                paused = source.paused
+                isLocal = source.isLocal
+                type = source.type
+                inBytesTotal = source.inBytesTotal
+                outBytesTotal = source.outBytesTotal
+                crypto = source.crypto
+                startedAt = source.startedAt
+                inBits = source.inBits
+                outBits = source.outBits
+            }
 
         @JvmStatic
         fun toFolderStatus(dto: FolderStatusDto): FolderStatus =

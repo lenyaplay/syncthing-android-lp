@@ -13,6 +13,7 @@ import com.nutomic.syncthingandroid.http.retrofit.GuiRepository
 import com.nutomic.syncthingandroid.http.retrofit.IgnoredConfigRepository
 import com.nutomic.syncthingandroid.http.retrofit.OptionsRepository
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingConnectionState
+import com.nutomic.syncthingandroid.http.retrofit.SystemRepository
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.GuiConfigDto
@@ -52,6 +53,7 @@ class SettingsSyncthingOptionsViewModel(
     private val deviceRepository: DeviceRepository,
     private val folderRepository: FolderRepository,
     private val ignoredConfigRepository: IgnoredConfigRepository,
+    private val systemRepository: SystemRepository,
     connectionState: StateFlow<SyncthingConnectionState>,
 ) : ViewModel() {
     val options: StateFlow<OptionsConfigDto?> = optionsRepository.options
@@ -236,6 +238,9 @@ class SettingsSyncthingOptionsViewModel(
         _effects.send(SettingsSyncthingOptionsEffect.ShowError(details))
     }
 
+    suspend fun downloadSupportBundle(targetFile: java.io.File): Boolean =
+        systemRepository.downloadSupportBundle(targetFile)
+
     companion object {
         fun factory(
             optionsRepository: OptionsRepository,
@@ -243,6 +248,7 @@ class SettingsSyncthingOptionsViewModel(
             deviceRepository: DeviceRepository,
             folderRepository: FolderRepository,
             ignoredConfigRepository: IgnoredConfigRepository,
+            systemRepository: SystemRepository,
             connectionState: StateFlow<SyncthingConnectionState>,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
@@ -252,6 +258,7 @@ class SettingsSyncthingOptionsViewModel(
                     deviceRepository = deviceRepository,
                     folderRepository = folderRepository,
                     ignoredConfigRepository = ignoredConfigRepository,
+                    systemRepository = systemRepository,
                     connectionState = connectionState,
                 )
             }

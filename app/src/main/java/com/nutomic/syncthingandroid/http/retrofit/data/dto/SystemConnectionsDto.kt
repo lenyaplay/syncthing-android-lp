@@ -5,6 +5,7 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class SystemConnectionsDto(
     val connections: Map<String, DeviceConnectionDto> = emptyMap(),
+    val total: DeviceConnectionDto = DeviceConnectionDto(),
 )
 
 @Serializable
@@ -16,4 +17,8 @@ data class DeviceConnectionDto(
     val paused: Boolean = false,
     val isLocal: Boolean = false,
     val type: String = "",
+    val inBytesTotal: Long = 0L,
+    val outBytesTotal: Long = 0L,
+    val crypto: String = "",
+    val startedAt: String = "",
 )

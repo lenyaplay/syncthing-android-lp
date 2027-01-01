@@ -19,10 +19,12 @@ import com.nutomic.syncthingandroid.folder.FolderActivity;
 import com.nutomic.syncthingandroid.activities.MainActivity;
 import com.nutomic.syncthingandroid.activities.SyncthingActivity;
 import com.nutomic.syncthingandroid.http.retrofit.FolderRepository;
+import com.nutomic.syncthingandroid.http.retrofit.SyncStatusRepository;
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder;
+import com.nutomic.syncthingandroid.http.retrofit.SystemRepository;
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto;
 import com.nutomic.syncthingandroid.service.AppPrefs;
 import com.nutomic.syncthingandroid.service.Constants;
-import com.nutomic.syncthingandroid.service.RestApi;
 import com.nutomic.syncthingandroid.service.SyncthingService;
 import com.nutomic.syncthingandroid.views.FoldersAdapter;
 
@@ -43,6 +45,9 @@ public class FolderListFragment extends ListFragment implements SyncthingService
 
     @Inject SharedPreferences mPreferences;
     @Inject FolderRepository mFolderRepository;
+    @Inject SyncthingClientHolder mClientHolder;
+    @Inject SyncStatusRepository mSyncStatusRepository;
+    @Inject SystemRepository mSystemRepository;
 
     private Runnable mUpdateListRunnable = new Runnable() {
         @Override
@@ -159,12 +164,10 @@ public class FolderListFragment extends ListFragment implements SyncthingService
         if (activity == null || getView() == null || activity.isFinishing()) {
             return;
         }
-        RestApi restApi = activity.getApi();
         if (mAdapter == null) {
-            mAdapter = new FoldersAdapter(activity);
+            mAdapter = new FoldersAdapter(activity, mClientHolder, mSyncStatusRepository);
             setListAdapter(mAdapter);
         }
-        mAdapter.setRestApi(restApi);
 
         // Prevent scroll position reset due to list update from clear().
         mAdapter.setNotifyOnChange(false);
@@ -207,12 +210,11 @@ public class FolderListFragment extends ListFragment implements SyncthingService
         if (activity == null || getView() == null || activity.isFinishing()) {
             return;
         }
-        RestApi restApi = activity.getApi();
-        if (restApi == null || !restApi.isApiAvailable()) {
+        if (!mClientHolder.isOnline()) {
             Log.e(TAG, "rescanAll skipped because Syncthing is not running.");
             return;
         }
-        restApi.rescanAll();
+        mSystemRepository.scanAllAsync();
     }
 
     private void LogV(String logMessage) {

@@ -12,7 +12,6 @@ import androidx.appcompat.widget.Toolbar;
 import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.nutomic.syncthingandroid.R;
-import com.nutomic.syncthingandroid.service.RestApi;
 import com.nutomic.syncthingandroid.service.SyncthingService;
 import com.nutomic.syncthingandroid.service.SyncthingServiceBinder;
 
@@ -82,14 +81,5 @@ public abstract class SyncthingActivity extends ThemedAppCompatActivity implemen
      */
     public SyncthingService getService() {
         return mSyncthingService;
-    }
-
-    /**
-     * Returns RestApi instance, or null if SyncthingService is not yet connected.
-     */
-    public RestApi getApi() {
-        return (getService() != null)
-                ? getService().getApi()
-                : null;
     }
 }

@@ -181,7 +181,7 @@ public class LocalCompletion {
 
     /**
      * Setters of additionally stored information
-     * e.g. "ItemFinished" event details arriving through {@link EventProcessor} > {@link RestApi}
+     * e.g. "ItemFinished" event details arriving through EventProcessor > SyncStatusRepository
      */
     public void setLastItemFinished(final String folderId,
                                         final String lastItemFinishedAction,

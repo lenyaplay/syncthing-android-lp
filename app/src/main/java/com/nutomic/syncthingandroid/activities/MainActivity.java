@@ -51,6 +51,7 @@ import com.nutomic.syncthingandroid.fragments.FolderListFragment;
 import com.nutomic.syncthingandroid.fragments.StatusFragment;
 import com.nutomic.syncthingandroid.http.retrofit.DeviceRepository;
 import com.nutomic.syncthingandroid.http.retrofit.OptionsRepository;
+import com.nutomic.syncthingandroid.http.retrofit.SyncStatusRepository;
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder;
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto;
 import com.nutomic.syncthingandroid.main.MainUiEffect;
@@ -59,7 +60,6 @@ import com.nutomic.syncthingandroid.main.MainViewModel;
 import com.nutomic.syncthingandroid.onboarding.OnboardingActivity;
 import com.nutomic.syncthingandroid.service.AppPrefs;
 import com.nutomic.syncthingandroid.service.Constants;
-import com.nutomic.syncthingandroid.service.RestApi;
 import com.nutomic.syncthingandroid.service.SyncthingService;
 import com.nutomic.syncthingandroid.service.SyncthingServiceBinder;
 import com.nutomic.syncthingandroid.util.PermissionUtil;
@@ -118,6 +118,8 @@ public class MainActivity extends SyncthingActivity
     DeviceRepository mDeviceRepository;
     @Inject
     SyncthingClientHolder mClientHolder;
+    @Inject
+    SyncStatusRepository mSyncStatusRepository;
     private MainViewModel mViewModel;
     private final Handler mUIRefreshHandler = new Handler();
 
@@ -637,13 +639,12 @@ public class MainActivity extends SyncthingActivity
             return;
         }
 
-        RestApi restApi = getApi();
-        if (restApi == null || !restApi.isApiAvailable()) {
+        if (!mClientHolder.isOnline()) {
             topRelTotalSyncProgress.setVisibility(View.GONE);
             return;
         }
 
-        int totalSyncCompletePercent = restApi.getTotalSyncCompletion();
+        int totalSyncCompletePercent = mSyncStatusRepository.getTotalSyncCompletion();
         Boolean showTotalSyncProgress = (
             (mSyncthingServiceState == SyncthingService.State.ACTIVE) &&
                 (totalSyncCompletePercent != -1)

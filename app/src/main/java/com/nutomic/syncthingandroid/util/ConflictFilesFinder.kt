@@ -27,7 +27,7 @@ class ConflictFilesFinder @Inject constructor(
     private val activeJobs = ConcurrentHashMap<String, Job>()
 
     /**
-     *  Called by RestApi/setRemoteCompletionInfo after folder completed.
+     *  Called after a folder completes sync.
      *  Check for ".sync-conflict-YYYYMMDD-HHMMSS-DEVICEI*" files.
      */
     fun findAsync(folder: FolderConfigDto, callback: (conflictFiles: List<String>) -> Unit): Job {

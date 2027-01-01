@@ -11,13 +11,16 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.json.Json
+import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import java.io.Closeable
 import java.net.Proxy
 import java.net.URL
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 import javax.net.ssl.SSLSocketFactory
@@ -43,6 +46,7 @@ class SyncthingClientHolder @Inject constructor(private val json: Json) {
     var client: OkHttpClient? = null
         private set
 
+    private var eventsClient: OkHttpClient? = null
     private var restartHandler: Runnable? = null
     private val _connectionState =
         MutableStateFlow<SyncthingConnectionState>(SyncthingConnectionState.Offline)
@@ -51,17 +55,71 @@ class SyncthingClientHolder @Inject constructor(private val json: Json) {
     val onlineOrNull: SyncthingConnectionState.Online?
         get() = _connectionState.value as? SyncthingConnectionState.Online
 
+    val isOnline: Boolean
+        get() = onlineOrNull != null
+
     val dbApi: SyncthingDbApi?
         get() = onlineOrNull?.dbApi
 
     val configApi: SyncthingConfigApi?
         get() = onlineOrNull?.configApi
 
+    val systemApi: SyncthingSystemApi?
+        get() = onlineOrNull?.systemApi
+
     val clusterApi: SyncthingClusterApi?
         get() = onlineOrNull?.clusterApi
 
     val eventsApi: SyncthingEventsApi?
         get() = onlineOrNull?.eventsApi
+
+    /**
+     * Disposable OkHttp/Retrofit handle used during startup to probe the local Syncthing instance
+     * before publishing [SyncthingConnectionState.Online].
+     */
+    class ProbeHandle internal constructor(
+        val client: OkHttpClient,
+        val baseUrl: URL,
+        val systemApi: SyncthingSystemApi,
+        private val onClose: (OkHttpClient) -> Unit,
+    ) : Closeable {
+        private val closed = AtomicBoolean(false)
+
+        override fun close() {
+            if (closed.compareAndSet(false, true)) {
+                onClose(client)
+            }
+        }
+    }
+
+    /**
+     * Creates a short-lived [ProbeHandle] with the same loopback normalization, `NO_PROXY`,
+     * `X-API-Key`, and TLS pinning configuration as [reconfigure], without transitioning
+     * [connectionState] to [SyncthingConnectionState.Online].
+     */
+    @JvmOverloads
+    fun createProbeHandle(
+        baseUrl: URL,
+        apiKey: String,
+        sslSocketFactory: SSLSocketFactory? = null,
+        trustManager: X509TrustManager? = null,
+    ): ProbeHandle {
+        val normalizedBaseUrl = normalizeWildcardHost(baseUrl)
+        val probeClient = buildClient(apiKey, sslSocketFactory, trustManager)
+        val converterFactory = json.asConverterFactory("application/json".toMediaType())
+        val retrofit =
+            Retrofit.Builder()
+                .baseUrl(normalizedBaseUrl)
+                .client(probeClient)
+                .addConverterFactory(converterFactory)
+                .build()
+        return ProbeHandle(
+            client = probeClient,
+            baseUrl = normalizedBaseUrl,
+            systemApi = retrofit.create(SyncthingSystemApi::class.java),
+            onClose = ::shutdownClient,
+        )
+    }
 
     @Synchronized
     fun setRestartHandler(handler: Runnable?) {
@@ -78,6 +136,7 @@ class SyncthingClientHolder @Inject constructor(private val json: Json) {
     ) {
         val normalizedBaseUrl = normalizeWildcardHost(baseUrl)
         val oldClient = client
+        val oldEventsClient = eventsClient
         val newClient = buildClient(apiKey, sslSocketFactory, trustManager)
         client = newClient
 
@@ -89,17 +148,19 @@ class SyncthingClientHolder @Inject constructor(private val json: Json) {
                 .addConverterFactory(converterFactory)
                 .build()
 
-        // Share dispatcher, connectionPool, TLS, and interceptors with newClient so
-        // shutdownClient(oldClient) tears down both cleanly.
-        val eventsClient =
+        // Share connectionPool, TLS, and interceptors with newClient, but use a dedicated
+        // Dispatcher so the long-poll `/rest/events` request cannot consume a REST host slot.
+        val newEventsClient =
             newClient
                 .newBuilder()
+                .dispatcher(Dispatcher())
                 .readTimeout(EVENTS_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .build()
+        eventsClient = newEventsClient
         val eventsRetrofit =
             Retrofit.Builder()
                 .baseUrl(normalizedBaseUrl)
-                .client(eventsClient)
+                .client(newEventsClient)
                 .addConverterFactory(converterFactory)
                 .build()
 
@@ -112,6 +173,7 @@ class SyncthingClientHolder @Inject constructor(private val json: Json) {
                 eventsApi = eventsRetrofit.create(SyncthingEventsApi::class.java),
             )
         oldClient?.let { shutdownClient(it) }
+        oldEventsClient?.let { shutdownClient(it) }
     }
 
     @Synchronized fun markStarting() = transitionTo(SyncthingConnectionState.Transitioning.Starting)
@@ -134,9 +196,12 @@ class SyncthingClientHolder @Inject constructor(private val json: Json) {
 
     private fun transitionTo(next: SyncthingConnectionState) {
         val oldClient = client
+        val oldEventsClient = eventsClient
         client = null
+        eventsClient = null
         _connectionState.value = next
         oldClient?.let { shutdownClient(it) }
+        oldEventsClient?.let { shutdownClient(it) }
     }
 
     private fun buildClient(

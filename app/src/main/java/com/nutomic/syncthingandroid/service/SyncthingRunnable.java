@@ -30,6 +30,7 @@ import java.security.InvalidParameterException;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import javax.inject.Inject;
@@ -51,7 +52,9 @@ public class SyncthingRunnable implements Runnable {
     private static final int LOG_FILE_MAX_LINES = 200000;
     private static final int LOG_FILE_BUFFER_SIZE = 1024 * 1024;
 
-    private static final AtomicReference<Process> mSyncthing = new AtomicReference<>();
+    private final AtomicReference<Process> mProcess = new AtomicReference<>();
+    private final AtomicBoolean mStopRequested = new AtomicBoolean(false);
+    private final AtomicBoolean mForceKillRequested = new AtomicBoolean(false);
     private final Context mContext;
     private final File mSyncthingBinary;
     private String[] mCommand;
@@ -108,6 +111,40 @@ public class SyncthingRunnable implements Runnable {
         }
     }
 
+    /**
+     * Requests a graceful stop of this runnable's Syncthing process via SIGTERM
+     * ({@link Process#destroy()}). If the process has not yet been launched, it will be skipped or
+     * stopped immediately upon launch.
+     */
+    public void stopProcess() {
+        mStopRequested.set(true);
+        Process p = mProcess.get();
+        if (p != null) {
+            p.destroy();
+        }
+    }
+
+    /**
+     * Force-kills this runnable's Syncthing process (SIGKILL on API 26+, {@link Process#destroy()}
+     * on API 23-25).
+     */
+    public void forceKillProcess() {
+        mStopRequested.set(true);
+        mForceKillRequested.set(true);
+        Process p = mProcess.get();
+        if (p != null) {
+            destroyForciblyCompat(p);
+        }
+    }
+
+    private static void destroyForciblyCompat(Process process) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            process.destroyForcibly();
+        } else {
+            process.destroy();
+        }
+    }
+
     @Override
     public void run() {
         try {
@@ -129,13 +166,22 @@ public class SyncthingRunnable implements Runnable {
 
         Process process = null;
         try {
+            if (mStopRequested.get()) {
+                Log.i(TAG, "Stop requested before Syncthing process launch; skipping start.");
+                return "";
+            }
             /**
              * Setup and run a new syncthing instance
              */
             HashMap<String, String> targetEnv = buildEnvironment();
             process = setupAndLaunch(targetEnv);
 
-            mSyncthing.set(process);
+            mProcess.set(process);
+            if (mForceKillRequested.get()) {
+                destroyForciblyCompat(process);
+            } else if (mStopRequested.get()) {
+                process.destroy();
+            }
 
             Thread lInfo = null;
             Thread lWarn = null;
@@ -162,7 +208,7 @@ public class SyncthingRunnable implements Runnable {
 
             exitCode = process.waitFor();
             LogV("Syncthing exited with code " + exitCode);
-            mSyncthing.set(null);
+            mProcess.compareAndSet(process, null);
             if (lInfo != null) {
                 lInfo.join();
             }
@@ -170,7 +216,9 @@ public class SyncthingRunnable implements Runnable {
                 lWarn.join();
             }
 
-            switch (exitCode) {
+            if (mStopRequested.get()) {
+                Log.i(TAG, "Syncthing stopped intentionally. Exit code = " + exitCode);
+            } else switch (exitCode) {
                 case 0:
                 case 137:
                     Log.i(TAG,
@@ -221,6 +269,7 @@ public class SyncthingRunnable implements Runnable {
             Log.e(TAG, "Failed to execute syncthing binary or read output", e);
         } finally {
             if (process != null) {
+                mProcess.compareAndSet(process, null);
                 process.destroy();
             }
         }
@@ -428,7 +477,7 @@ public class SyncthingRunnable implements Runnable {
         return targetEnv;
     }
 
-    private Process setupAndLaunch(HashMap<String, String> env) throws IOException,
+    protected Process setupAndLaunch(HashMap<String, String> env) throws IOException,
         ExecutableNotFoundException {
         // Check if "libsyncthingnative.so" exists.
         if (mCommand.length > 0) {

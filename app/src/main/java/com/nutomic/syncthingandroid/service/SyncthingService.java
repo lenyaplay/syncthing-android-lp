@@ -11,17 +11,17 @@ import android.util.Log;
 
 import androidx.annotation.Nullable;
 
-import com.android.volley.RequestQueue;
 import com.google.common.io.Files;
 import com.nutomic.syncthingandroid.R;
 import com.nutomic.syncthingandroid.SyncthingApp;
-import com.nutomic.syncthingandroid.http.PollWebGuiAvailableTask;
 import com.nutomic.syncthingandroid.http.SyncthingTrustManager;
 import com.nutomic.syncthingandroid.http.retrofit.CustomRunConditionsApplier;
 import com.nutomic.syncthingandroid.http.retrofit.IgnoredConfigRepository;
 import com.nutomic.syncthingandroid.http.retrofit.SyncStatusRepository;
 import com.nutomic.syncthingandroid.http.retrofit.SyncSummary;
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder;
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingStartupCoordinator;
+import com.nutomic.syncthingandroid.http.retrofit.SystemRepository;
 import com.nutomic.syncthingandroid.http.retrofit.VersioningCleanupManager;
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto;
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.GuiConfigDto;
@@ -73,6 +73,8 @@ import javax.net.ssl.TrustManager;
 public class SyncthingService extends Service {
 
     private static final String TAG = "SyncthingService";
+    private static final long SHUTDOWN_GRACEFUL_TIMEOUT_MS = 5_000L;
+    private static final long SHUTDOWN_FORCE_KILL_TIMEOUT_MS = 2_000L;
 
     private Boolean ENABLE_VERBOSE_LOG = false;
 
@@ -219,7 +221,7 @@ public class SyncthingService extends Service {
         /**
          * Syncthing binary is running,
          * Rest API is available,
-         * RestApi class read the config and is fully initialized.
+         * SyncthingStartupCoordinator finished probing and SyncthingClientHolder is Online.
          */
         ACTIVE,
         /**
@@ -246,10 +248,6 @@ public class SyncthingService extends Service {
         new HashSet<>();
     private final SyncthingServiceBinder mBinder = new SyncthingServiceBinder(this);
 
-    private @Nullable PollWebGuiAvailableTask mPollWebGuiAvailableTask = null;
-
-    private @Nullable RestApi mRestApi = null;
-
     private @Nullable Job mSyncSummaryJob = null;
     private int mLastOnlineDeviceCount = -1;
     private int mLastTotalSyncCompletion = -2;
@@ -260,8 +258,6 @@ public class SyncthingService extends Service {
 
     @Inject
     NotificationHandler mNotificationHandler;
-    @Inject
-    RequestQueue mVolleyQueue;
     @Inject
     SharedPreferences mPreferences;
     @Inject
@@ -278,6 +274,10 @@ public class SyncthingService extends Service {
     VersioningCleanupManager mVersioningCleanupManager;
     @Inject
     SyncStatusRepository mSyncStatusRepository;
+    @Inject
+    SystemRepository mSystemRepository;
+    @Inject
+    SyncthingStartupCoordinator mStartupCoordinator;
 
     private final Runnable mDeferredRestart = this::handleRestartAction;
     private final Runnable mDeferredResetDatabase = this::handleResetDatabaseAction;
@@ -433,9 +433,9 @@ public class SyncthingService extends Service {
                 mNotificationHandler.cancelPendingFolderNotification(deviceId, folderId);
             }
         } else if (ACTION_OVERRIDE_CHANGES.equals(intent.getAction()) && mCurrentState == State.ACTIVE) {
-            mRestApi.overrideChanges(intent.getStringExtra(EXTRA_FOLDER_ID));
+            mSystemRepository.overrideFolderAsync(intent.getStringExtra(EXTRA_FOLDER_ID));
         } else if (ACTION_REVERT_LOCAL_CHANGES.equals(intent.getAction()) && mCurrentState == State.ACTIVE) {
-            mRestApi.revertLocalChanges(intent.getStringExtra(EXTRA_FOLDER_ID));
+            mSystemRepository.revertFolderAsync(intent.getStringExtra(EXTRA_FOLDER_ID));
         } else {
             afterFreshServiceInstanceStart();
         }
@@ -720,13 +720,7 @@ public class SyncthingService extends Service {
             onServiceStateChange(State.STARTING);
         }
 
-        if (mRestApi == null) {
-            mRestApi = new RestApi(this,
-                webGuiUrl,
-                apiKey,
-                this::onApiAvailable);
-            Log.i(TAG, "Web GUI will be available at " + webGuiUrl);
-        }
+        Log.i(TAG, "Web GUI will be available at " + webGuiUrl);
 
         mSyncthingRunnable = new SyncthingRunnable(this, srCommand);
 
@@ -750,43 +744,36 @@ public class SyncthingService extends Service {
         mSyncthingRunnableThread.setUncaughtExceptionHandler(syncthingRunnableThreadExceptionHandler);
         mSyncthingRunnableThread.start();
 
-        /**
-         * Wait for the web-gui of the native syncthing binary to come online.
-         *
-         * In case the binary is to be stopped, also be aware that another thread could request
-         * to stop the binary in the time while waiting for the GUI to become active. See the
-         * comment
-         * for {@link SyncthingService#onDestroy} for details.
-         */
-        if (mPollWebGuiAvailableTask == null) {
-            mPollWebGuiAvailableTask = new PollWebGuiAvailableTask(this,
-                mVolleyQueue,
-                webGuiUrl,
-                apiKey,
-                result -> {
-                    Log.i(TAG, "Web GUI has come online at " + webGuiUrl);
-                    if (mRestApi != null) {
-                        // Do not mark SyncthingClientHolder Online yet: mCurrentState is still
-                        // STARTING until readConfigFromRestApi() completes and invokes
-                        // onApiAvailable(). Exposing Online early lets GUI patches kill the old
-                        // listener port mid-init and strand the service in STARTING.
-                        mRestApi.readConfigFromRestApi();
-                    }
-                });
+        // Wait for the local Syncthing REST API to come online using a disposable probe handle
+        // before publishing SyncthingConnectionState.Online (exposing Online early lets GUI
+        // patches kill the old listener port mid-init and strand the service in STARTING).
+        TlsConfig tlsConfig = createTlsConfig(this);
+        mStartupCoordinator.startStartup(
+            webGuiUrl,
+            apiKey,
+            tlsConfig.sslContext.getSocketFactory(),
+            tlsConfig.trustManager,
+            this::onApiAvailable
+        );
+    }
+
+    private static final class TlsConfig {
+        final SSLContext sslContext;
+        final SyncthingTrustManager trustManager;
+
+        TlsConfig(SSLContext sslContext, SyncthingTrustManager trustManager) {
+            this.sslContext = sslContext;
+            this.trustManager = trustManager;
         }
     }
 
-    private void configureClientHolder(Context context, URL url, String apiKey) {
+    private TlsConfig createTlsConfig(Context context) {
         try {
             var sslContext = SSLContext.getInstance("TLS");
             var httpsCertPath = Constants.getHttpsCertFile(context);
             var trustManager = new SyncthingTrustManager(httpsCertPath);
             sslContext.init(null, new TrustManager[]{trustManager}, new SecureRandom());
-            mSyncthingClientHolder.reconfigure(url,
-                apiKey,
-                sslContext.getSocketFactory(),
-                trustManager);
-            LogV("SyncthingClientHolder configured for url=" + url);
+            return new TlsConfig(sslContext, trustManager);
         } catch (NoSuchAlgorithmException e) {
             Log.e(TAG, "TLS algorithm is not supported on this device", e);
             throw new RuntimeException("TLS algorithm unavailable", e);
@@ -799,32 +786,33 @@ public class SyncthingService extends Service {
         }
     }
 
+    private void configureClientHolder(Context context, URL url, String apiKey) {
+        TlsConfig tlsConfig = createTlsConfig(context);
+        mSyncthingClientHolder.reconfigure(url,
+            apiKey,
+            tlsConfig.sslContext.getSocketFactory(),
+            tlsConfig.trustManager);
+        LogV("SyncthingClientHolder configured for url=" + url);
+    }
+
     /**
-     * Called when {@link RestApi#checkReadConfigFromRestApiCompleted} detects
-     * the RestApi class has been fully initialized.
-     * UI stressing results in mRestApi getting null on simultaneous shutdown, so
-     * we check it for safety.
+     * Called when {@link SyncthingStartupCoordinator} finishes probing `/rest/system/version` and
+     * `/rest/system/status`.
      */
-    private void onApiAvailable() {
-        if (mRestApi == null) {
-            Log.e(TAG, "onApiAvailable: Did we stop the binary during startup? mRestApi == null");
-            return;
-        }
+    private void onApiAvailable(String localDeviceId, String version) {
         synchronized (mStateLock) {
-            if (mCurrentState != State.STARTING) {
+            if (mCurrentState != State.STARTING || mStartupGui == null) {
                 Log.e(TAG,
                     "onApiAvailable: Wrong state " + mCurrentState + " detected. Cancelling " +
                         "callback.");
                 return;
             }
             final GuiConfigDto startupGui = mStartupGui;
-            if (startupGui != null) {
-                configureClientHolder(this, startupGui.buildWebGuiUrl(), startupGui.getApiKey());
-            }
+            configureClientHolder(this, startupGui.buildWebGuiUrl(), startupGui.getApiKey());
             onServiceStateChange(State.ACTIVE);
         }
 
-        mRestApi.syncConfigOnOnline();
+        mStartupCoordinator.syncConfigOnOnline(localDeviceId, version, false);
     }
 
     @Override
@@ -910,9 +898,12 @@ public class SyncthingService extends Service {
             mDeferredShutdown = null;
         }
 
+        boolean startupInProgress = mStartupCoordinator.isStartupInProgress();
+        mStartupCoordinator.cancel();
+
         if (newState == State.INIT) {
             mSyncthingClientHolder.markRestarting();
-        } else if (mSyncthingRunnable != null || mRestApi != null || mPollWebGuiAvailableTask != null) {
+        } else if (mSyncthingRunnable != null || mSyncthingClientHolder.isOnline() || startupInProgress) {
             mSyncthingClientHolder.markStopping();
         }
 
@@ -921,30 +912,29 @@ public class SyncthingService extends Service {
             onServiceStateChange(newState);
         }
 
-        if (mPollWebGuiAvailableTask != null) {
-            mPollWebGuiAvailableTask.cancelRequestsAndCallback();
-            mPollWebGuiAvailableTask = null;
-        }
-
         if (mNotificationHandler != null) {
             mNotificationHandler.cancelRestartNotification();
         }
 
-        if (mRestApi != null) {
-            if (mSyncthingRunnable != null) {
-                mRestApi.shutdown();
-            }
-            mRestApi = null;
-        }
-
         if (mSyncthingRunnable != null) {
-            Util.killProcess(Constants.FILENAME_SYNCTHING_BINARY);
+            mSyncthingRunnable.stopProcess();
             if (mSyncthingRunnableThread != null) {
-                LogV("Waiting for mSyncthingRunnableThread to finish after killProcess(Syncthing)"
-                    + " " + "...");
+                LogV("Waiting for mSyncthingRunnableThread to finish after stopProcess() ...");
                 try {
-                    mSyncthingRunnableThread.join();
+                    mSyncthingRunnableThread.join(SHUTDOWN_GRACEFUL_TIMEOUT_MS);
+                    if (mSyncthingRunnableThread.isAlive()) {
+                        Log.w(TAG,
+                            "Syncthing did not exit within " + SHUTDOWN_GRACEFUL_TIMEOUT_MS
+                                + "ms; force killing.");
+                        mSyncthingRunnable.forceKillProcess();
+                        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) {
+                            // Process.destroyForcibly() requires API 26+; escalate via shell SIGKILL.
+                            Util.forceKillProcess(Constants.FILENAME_SYNCTHING_BINARY);
+                        }
+                        mSyncthingRunnableThread.join(SHUTDOWN_FORCE_KILL_TIMEOUT_MS);
+                    }
                 } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
                     Log.w(TAG, "mSyncthingRunnableThread InterruptedException");
                 }
                 Log.d(TAG, "Finished mSyncthingRunnableThread.");
@@ -956,10 +946,6 @@ public class SyncthingService extends Service {
         if (markOffline && (newState == State.DISABLED || newState == State.ERROR)) {
             mSyncthingClientHolder.markOffline();
         }
-    }
-
-    public @Nullable RestApi getApi() {
-        return mRestApi;
     }
 
     /**
@@ -1542,10 +1528,8 @@ public class SyncthingService extends Service {
         final Runnable finishFailure = () -> {
             // Stop first, then restore. In the FAILED_CERT_REJECTED case syncthing is running and
             // serving a certificate that differs from the file on disk; restoring the file
-            // underneath
-            // a live instance would leave ApiRequest pinning against a certificate that is not
-            // the one
-            // being served, so any request in that window fails.
+            // underneath a live instance would leave SyncthingTrustManager pinning against a
+            // certificate that is not the one being served, so any request in that window fails.
             if (mCurrentState != State.DISABLED && mCurrentState != State.INIT) {
                 // Force stop even if hung in State.STARTING before restoring cert backups.
                 shutdownInternal(State.INIT, true, false);
@@ -1869,7 +1853,7 @@ public class SyncthingService extends Service {
         }
         writer.println("st.state=" + mCurrentState);
         writer.println("st.shouldRun=" + mLastDeterminedShouldRun);
-        writer.println("st.restApiReady=" + (mRestApi != null));
+        writer.println("st.apiOnline=" + mSyncthingClientHolder.isOnline());
         writer.println("st.reason=" + getRunDecisionExplanation().replace("\n", " | "));
     }
 }

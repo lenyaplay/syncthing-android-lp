@@ -21,10 +21,11 @@ import com.nutomic.syncthingandroid.activities.MainActivity;
 import com.nutomic.syncthingandroid.activities.SyncthingActivity;
 import com.nutomic.syncthingandroid.http.retrofit.DeviceRepository;
 import com.nutomic.syncthingandroid.http.retrofit.FolderRepository;
+import com.nutomic.syncthingandroid.http.retrofit.SyncStatusRepository;
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder;
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto;
 import com.nutomic.syncthingandroid.service.AppPrefs;
 import com.nutomic.syncthingandroid.service.Constants;
-import com.nutomic.syncthingandroid.service.RestApi;
 import com.nutomic.syncthingandroid.service.SyncthingService;
 import com.nutomic.syncthingandroid.views.DevicesAdapter;
 
@@ -45,6 +46,8 @@ public class DeviceListFragment extends ListFragment implements SyncthingService
     @Inject SharedPreferences mPreferences;
     @Inject DeviceRepository mDeviceRepository;
     @Inject FolderRepository mFolderRepository;
+    @Inject SyncthingClientHolder mClientHolder;
+    @Inject SyncStatusRepository mSyncStatusRepository;
 
     private Runnable mUpdateListRunnable = new Runnable() {
         @Override
@@ -173,22 +176,14 @@ public class DeviceListFragment extends ListFragment implements SyncthingService
         if (activity == null || getView() == null || activity.isFinishing()) {
             return;
         }
-        RestApi restApi = activity.getApi();
-        if (mServiceState == SyncthingService.State.ACTIVE &&
-                restApi != null &&
-                restApi.isApiAvailable()) {
-            /**
-             * Syncthing is running and REST API is available.
-             * Force a cache-miss to query status of all devices asynchronously.
-             */
-            restApi.getRemoteDeviceStatus("");
+        if (mServiceState == SyncthingService.State.ACTIVE && mClientHolder.isOnline()) {
+            mSyncStatusRepository.refreshRemoteDeviceStatusAsync();
         }
 
         if (mAdapter == null) {
-            mAdapter = new DevicesAdapter(activity);
+            mAdapter = new DevicesAdapter(activity, mClientHolder, mSyncStatusRepository);
             setListAdapter(mAdapter);
         }
-        mAdapter.setRestApi(restApi);
         mAdapter.setFolders(mFolderRepository.getCachedFolders());
 
         // Prevent scroll position reset due to list update from clear().

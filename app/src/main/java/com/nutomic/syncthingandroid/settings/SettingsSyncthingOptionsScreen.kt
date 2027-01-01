@@ -334,7 +334,7 @@ fun SettingsSyncthingOptionsScreen(
         }
         item {
             SupportBundlePreference(
-                stService = stService,
+                onDownload = vm::downloadSupportBundle,
                 resolveDeviceName = {
                     loadedLocalDevice?.displayName ?: vm.getLocalDeviceDisplayName()
                 },
@@ -466,7 +466,7 @@ private fun UndoIgnoredDevicesFoldersPreference(
 
 @Composable
 private fun SupportBundlePreference(
-    stService: SyncthingService?,
+    onDownload: suspend (File) -> Boolean,
     resolveDeviceName: suspend () -> String,
     enabled: Boolean,
 ) {
@@ -496,20 +496,24 @@ private fun SupportBundlePreference(
             }
         },
         onClick = {
-            stService?.api?.let { api ->
-                supportBundleState = SupportBundleDownloadState.DOWNLOADING
-                scope.launch(Dispatchers.IO) {
-                    val deviceName = resolveDeviceName()
-                    val downloadDir = FileUtils.getExternalStorageDownloadsDirectory()
-                    val targetFileName = "$downloadDir/syncthing-support-bundle_$deviceName.zip"
-                    supportBundleFileName = targetFileName
-                    val targetFile = File(targetFileName)
-                    api.downloadSupportBundle(targetFile) { success ->
-                        supportBundleState =
-                            if (success) SupportBundleDownloadState.SUCCESS
-                            else SupportBundleDownloadState.FAILED
+            supportBundleState = SupportBundleDownloadState.DOWNLOADING
+            scope.launch {
+                val success =
+                    try {
+                        val deviceName = resolveDeviceName()
+                        val downloadDir = FileUtils.getExternalStorageDownloadsDirectory()
+                        val targetFileName = "$downloadDir/syncthing-support-bundle_$deviceName.zip"
+                        supportBundleFileName = targetFileName
+                        onDownload(File(targetFileName))
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Support bundle download failed", e)
+                        false
                     }
-                }
+                supportBundleState =
+                    if (success) SupportBundleDownloadState.SUCCESS
+                    else SupportBundleDownloadState.FAILED
             }
         },
         enabled = enabled && supportBundleState != SupportBundleDownloadState.DOWNLOADING,

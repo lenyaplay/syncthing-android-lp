@@ -139,30 +139,70 @@ public class Util {
     }
 
     /**
-     * Look for running processes and end them gracefully.
+     * Look for running processes and end them gracefully with a bounded timeout and SIGKILL
+     * fallback.
      */
     public static void killProcess(final String processName) {
-        int exitCode;
+        final long gracefulTimeoutMs = 5_000L;
         List<String> processPIDs = getProcessPIDs(processName);
         if (processPIDs.isEmpty()) {
             Log.v(TAG, "killProcess: Found no running instances of [" + processName + "]");
             return;
         }
         for (String processPID : processPIDs) {
-            exitCode = runShellCommand("kill -SIGINT " + processPID + "\n");
+            int exitCode = runShellCommand("kill -SIGINT " + processPID + "\n");
             if (exitCode != 0) {
                 Log.w(TAG, "killProcess: Failed to send kill SIGINT to process [" + processPID +
                         "] exit code " + Integer.toString(exitCode));
             }
         }
 
-        /**
-         * Wait for process to end.
-         */
-        while (!getProcessPIDs(processName).isEmpty()) {
+        long gracefulDeadline = SystemClock.elapsedRealtime() + gracefulTimeoutMs;
+        List<String> remaining = getProcessPIDs(processName);
+        while (!remaining.isEmpty() && SystemClock.elapsedRealtime() < gracefulDeadline) {
             SystemClock.sleep(150);
+            remaining = getProcessPIDs(processName);
         }
-        Log.d(TAG, "killProcess: No more instances of [" + processName + "] running");
+
+        if (!remaining.isEmpty()) {
+            Log.w(TAG, "killProcess: [" + processName + "] did not exit within "
+                    + gracefulTimeoutMs + "ms; sending SIGKILL.");
+            forceKillProcess(processName);
+        } else {
+            Log.d(TAG, "killProcess: No more instances of [" + processName + "] running");
+        }
+    }
+
+    /**
+     * Force-kills any running instances of {@code processName} using {@code kill -SIGKILL} with a
+     * bounded wait. Used as the SIGKILL escalation path on API 23-25 where
+     * {@link Process#destroyForcibly()} is unavailable, and by {@link #killProcess(String)}.
+     */
+    public static void forceKillProcess(final String processName) {
+        final long forceKillTimeoutMs = 2_000L;
+        List<String> remaining = getProcessPIDs(processName);
+        if (remaining.isEmpty()) {
+            return;
+        }
+        for (String processPID : remaining) {
+            int exitCode = runShellCommand("kill -SIGKILL " + processPID + "\n");
+            if (exitCode != 0) {
+                Log.w(TAG, "forceKillProcess: Failed to send kill SIGKILL to process [" + processPID +
+                        "] exit code " + Integer.toString(exitCode));
+            }
+        }
+        long forceDeadline = SystemClock.elapsedRealtime() + forceKillTimeoutMs;
+        remaining = getProcessPIDs(processName);
+        while (!remaining.isEmpty() && SystemClock.elapsedRealtime() < forceDeadline) {
+            SystemClock.sleep(150);
+            remaining = getProcessPIDs(processName);
+        }
+        if (remaining.isEmpty()) {
+            Log.d(TAG, "forceKillProcess: No more instances of [" + processName + "] running");
+        } else {
+            Log.w(TAG, "forceKillProcess: [" + processName + "] still running after SIGKILL timeout: "
+                    + remaining);
+        }
     }
 
     /**
@@ -460,7 +500,7 @@ public class Util {
     }
     
     /**
-     * Called by RestApi/setRemoteCompletionInfo after folder completed.
+     * Called after a folder completes sync.
      */
     public static void runScriptSet(final String absPath, final String[] scriptArgs) {
         File scriptFolder = new File(absPath);

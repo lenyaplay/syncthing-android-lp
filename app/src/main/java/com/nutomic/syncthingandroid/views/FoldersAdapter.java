@@ -17,11 +17,12 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
 
 import com.nutomic.syncthingandroid.R;
+import com.nutomic.syncthingandroid.http.retrofit.SyncStatusRepository;
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder;
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto;
 import com.nutomic.syncthingandroid.model.CachedFolderStatus;
 import com.nutomic.syncthingandroid.model.FolderStatus;
 import com.nutomic.syncthingandroid.service.Constants;
-import com.nutomic.syncthingandroid.service.RestApi;
 import com.nutomic.syncthingandroid.service.SyncthingService;
 import com.nutomic.syncthingandroid.util.FileUtils;
 import com.nutomic.syncthingandroid.util.Util;
@@ -39,16 +40,17 @@ public class FoldersAdapter extends ArrayAdapter<FolderConfigDto> {
     // private static final String TAG = "FoldersAdapter";
 
     private final Context mContext;
+    private final SyncthingClientHolder mClientHolder;
+    private final SyncStatusRepository mSyncStatusRepository;
 
-    private RestApi mRestApi;
-
-    public FoldersAdapter(Context context) {
+    public FoldersAdapter(
+            Context context,
+            SyncthingClientHolder clientHolder,
+            SyncStatusRepository syncStatusRepository) {
         super(context, 0);
         mContext = context;
-    }
-
-    public void setRestApi(RestApi restApi) {
-        mRestApi = restApi;
+        mClientHolder = clientHolder;
+        mSyncStatusRepository = syncStatusRepository;
     }
 
     static class ViewHolder {
@@ -121,7 +123,7 @@ public class FoldersAdapter extends ArrayAdapter<FolderConfigDto> {
     }
 
     private void updateFolderStatusView(ViewHolder holder, FolderConfigDto folder) {
-        if (mRestApi == null || !mRestApi.isApiAvailable()) {
+        if (mClientHolder == null || !mClientHolder.isOnline()) {
             holder.conflicts.setVisibility(GONE);
             holder.lastItemFinishedItem.setVisibility(GONE);
             holder.lastItemFinishedTime.setVisibility(GONE);
@@ -134,8 +136,8 @@ public class FoldersAdapter extends ArrayAdapter<FolderConfigDto> {
             return;
         }
 
-        // mRestApi is available.
-        final Map.Entry<FolderStatus, CachedFolderStatus> folderEntry = mRestApi.getFolderStatus(folder.getId());
+        final Map.Entry<FolderStatus, CachedFolderStatus> folderEntry =
+                mSyncStatusRepository.getFolderStatusOrFetch(folder.getId());
         final FolderStatus folderStatus = folderEntry.getKey();
         final CachedFolderStatus cachedFolderStatus = folderEntry.getValue();
 
