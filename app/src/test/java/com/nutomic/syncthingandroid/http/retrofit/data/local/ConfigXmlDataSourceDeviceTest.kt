@@ -5,7 +5,11 @@ import android.content.SharedPreferences
 import android.text.TextUtils
 import android.util.Log
 import com.google.common.truth.Truth.assertThat
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.CreateDeviceConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.CreateFolderConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.IgnoredFolderDto
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.toDeviceConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.toFolderConfigDto
 import com.nutomic.syncthingandroid.service.Constants
 import com.nutomic.syncthingandroid.util.ConfigXml
 import io.mockk.every
@@ -141,6 +145,44 @@ class ConfigXmlDataSourceDeviceTest {
         val rawXml = Constants.getConfigFile(context).readText(Charsets.UTF_8)
         assertThat(rawXml).contains("""skipIntroductionRemovals="true"""")
         assertThat(rawXml).doesNotContain("<skipIntroductionRemovals>")
+    }
+
+    @Test
+    fun getDevices_blankCompressionFallsBackToMetadata() = runTest {
+        val blankCompressionXml =
+            BASE_CONFIG_XML.replaceFirst("""compression="metadata"""", """compression="   """")
+        Constants.getConfigFile(context).writeText(blankCompressionXml, Charsets.UTF_8)
+
+        val dataSource = createDataSource(StandardTestDispatcher(testScheduler))
+        val devices = dataSource.getDevices().getOrThrow()
+
+        assertThat(devices.first { it.deviceID == "LOCAL-1" }.compression).isEqualTo("metadata")
+    }
+
+    @Test
+    fun createDeviceConfigDto_toDeviceConfigDto_ignoresBlankCompression() {
+        val create =
+            CreateDeviceConfigDto(
+                deviceID = "DEV-NEW",
+                compression = "   ",
+            )
+
+        assertThat(create.toDeviceConfigDto().compression).isEqualTo("metadata")
+    }
+
+    @Test
+    fun createFolderConfigDto_toFolderConfigDto_normalizesBlankTypeAndOrder() {
+        val create =
+            CreateFolderConfigDto(
+                id = "folder-new",
+                path = "/storage/folder",
+                type = "   ",
+                order = "",
+            )
+
+        val dto = create.toFolderConfigDto()
+        assertThat(dto.type).isEqualTo("sendreceive")
+        assertThat(dto.order).isEqualTo("random")
     }
 
     companion object {

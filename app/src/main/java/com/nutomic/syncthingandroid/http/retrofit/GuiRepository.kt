@@ -318,6 +318,8 @@ class GuiRepository(
     fun refreshAsync() {
         appScope.launch { reloadGui() }
     }
+
+    fun currentWebGuiPassword(): String = readLocalPassword()
 }
 
 private fun GuiConfigDto.applyPatch(patch: PatchGuiConfigDto): GuiConfigDto =

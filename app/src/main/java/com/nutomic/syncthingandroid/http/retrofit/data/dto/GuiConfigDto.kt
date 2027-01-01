@@ -1,6 +1,8 @@
 package com.nutomic.syncthingandroid.http.retrofit.data.dto
 
 import com.nutomic.syncthingandroid.service.Constants
+import java.net.MalformedURLException
+import java.net.URL
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -25,9 +27,9 @@ data class GuiConfigDto(
 ) {
     /**
      * TCP bind host extracted from [address]:
-     * - `null`: [address] is empty or a Unix socket path (`/...`), i.e. not a TCP address.
+     * - `null`: [address] is empty or a Unix socket path (`/...` or `unix://...`), i.e. not a TCP address.
      * - `""`: Go wildcard syntax (`:8384`), binding all network interfaces.
-     * - Non-empty: explicit IPv4, hostname, or bracketed IPv6 (`[::1]`, `[::]`).
+     * - Non-empty: explicit IPv4, hostname, bracketed IPv6 (`[::1]`, `[::]`), or unbracketed IPv6 literal.
      */
     val bindHost: String?
         get() = parseHostPort().first
@@ -37,6 +39,19 @@ data class GuiConfigDto(
 
     val isRemoteAccess: Boolean
         get() = bindHost?.let { it.lowercase() !in LOCAL_BIND_ADDRESSES } ?: false
+
+    /**
+     * Builds the HTTP(S) URL for the local Syncthing Web GUI from [address].
+     */
+    @JvmOverloads
+    fun buildWebGuiUrl(useHttps: Boolean = Constants.osSupportsTLS12()): URL {
+        val urlProtocol = if (useHttps) "https" else "http"
+        return try {
+            URL("$urlProtocol://$address")
+        } catch (e: MalformedURLException) {
+            throw RuntimeException("Failed to parse web interface URL", e)
+        }
+    }
 
     /**
      * Builds a new `gui.address` with [port], preserving the current bind host (including Go's
@@ -60,13 +75,14 @@ data class GuiConfigDto(
     /**
      * Splits [address] into `(host, port)`.
      *
-     * Handles IPv4/hostnames (`host:port`), bracketed IPv6 (`[::1]:port`), Go wildcards (`:port`
-     * -> `host = ""`), and non-TCP values (empty or `/...` Unix socket -> `host = null`). Missing
-     * or invalid ports fall back to [Constants.DEFAULT_WEBGUI_TCP_PORT].
+     * Handles IPv4/hostnames (`host:port`), bracketed IPv6 (`[::1]:port`), unbracketed IPv6
+     * literals without a port (`::1`, `fe80::1`), Go wildcards (`:port` -> `host = ""`), and
+     * non-TCP values (empty, `/...`, or `unix://...` -> `host = null`). Missing or invalid ports
+     * fall back to [Constants.DEFAULT_WEBGUI_TCP_PORT].
      */
     private fun parseHostPort(): Pair<String?, Int> {
         val trimmed = address.trim()
-        if (trimmed.isEmpty() || trimmed.startsWith("/")) {
+        if (trimmed.isEmpty() || trimmed.startsWith("/") || trimmed.startsWith("unix://")) {
             return null to Constants.DEFAULT_WEBGUI_TCP_PORT
         }
         if (trimmed.startsWith("[")) {
@@ -77,14 +93,19 @@ data class GuiConfigDto(
             val port = afterBracket.takeIf { it.startsWith(":") }?.substring(1)?.toIntOrNull()
             return host to (port ?: Constants.DEFAULT_WEBGUI_TCP_PORT)
         }
-        val colon = trimmed.lastIndexOf(':')
-        if (colon == -1) return trimmed to Constants.DEFAULT_WEBGUI_TCP_PORT
-        val host = trimmed.substring(0, colon)
-        val port = trimmed.substring(colon + 1).toIntOrNull() ?: Constants.DEFAULT_WEBGUI_TCP_PORT
+        val firstColon = trimmed.indexOf(':')
+        val lastColon = trimmed.lastIndexOf(':')
+        // Unbracketed IPv6 literal without port has multiple colons.
+        if (firstColon == -1 || firstColon != lastColon) {
+            return trimmed to Constants.DEFAULT_WEBGUI_TCP_PORT
+        }
+        val host = trimmed.substring(0, lastColon)
+        val port = trimmed.substring(lastColon + 1).toIntOrNull() ?: Constants.DEFAULT_WEBGUI_TCP_PORT
         return host to port
     }
 
     companion object {
+        @JvmField val DEFAULT = GuiConfigDto()
         const val BIND_ALL = "0.0.0.0"
         const val BIND_LOCALHOST = "127.0.0.1"
         private val LOCAL_BIND_ADDRESSES = setOf("127.0.0.1", "localhost", "[::1]")

@@ -13,3 +13,15 @@ data class CreateDeviceConfigDto(
     val paused: Boolean? = null,
     val untrusted: Boolean? = null,
 )
+
+fun CreateDeviceConfigDto.toDeviceConfigDto(): DeviceConfigDto =
+    DeviceConfigDto(
+        deviceID = deviceID,
+        name = name.orEmpty(),
+        addresses = addresses?.takeIf { it.isNotEmpty() } ?: listOf("dynamic"),
+        compression = compression?.takeIf { it.isNotBlank() } ?: "metadata",
+        introducer = introducer ?: false,
+        autoAcceptFolders = autoAcceptFolders ?: false,
+        paused = paused ?: false,
+        untrusted = untrusted ?: false,
+    )

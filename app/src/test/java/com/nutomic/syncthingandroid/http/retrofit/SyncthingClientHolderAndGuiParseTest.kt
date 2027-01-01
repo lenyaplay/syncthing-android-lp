@@ -1,7 +1,8 @@
 package com.nutomic.syncthingandroid.http.retrofit
 
 import com.google.common.truth.Truth.assertThat
-import com.nutomic.syncthingandroid.model.Gui
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.GuiConfigDto
+import com.nutomic.syncthingandroid.service.Constants
 import org.junit.Test
 import java.net.URL
 
@@ -31,32 +32,32 @@ class SyncthingClientHolderAndGuiParseTest {
             .isEqualTo("https://[::1]:8385")
     }
 
-    /** Verifies S2-Bug1: Gui.getBindPort()/getBindAddress() parse IPv6 and wildcard addresses. */
+    /** Verifies S2-Bug1 & P1-Bug8: GuiConfigDto parses IPv6, wildcards, and unix:// sockets. */
     @Test
-    fun guiGetBindPort_parsesIpv6AndWildcardAddresses() {
-        val ipv6Loopback = Gui().apply { address = "[::1]:8385" }
-        assertThat(ipv6Loopback.bindAddress).isEqualTo("[::1]")
-        assertThat(ipv6Loopback.bindPort).isEqualTo("8385")
+    fun guiConfigDto_parsesIpv6WildcardAndUnixAddresses() {
+        val ipv6Loopback = GuiConfigDto(address = "[::1]:8385")
+        assertThat(ipv6Loopback.bindHost).isEqualTo("[::1]")
+        assertThat(ipv6Loopback.bindPort).isEqualTo(8385)
 
-        val ipv6Wildcard = Gui().apply { address = "[::]:8386" }
-        assertThat(ipv6Wildcard.bindAddress).isEqualTo("[::]")
-        assertThat(ipv6Wildcard.bindPort).isEqualTo("8386")
+        val ipv6Wildcard = GuiConfigDto(address = "[::]:8386")
+        assertThat(ipv6Wildcard.bindHost).isEqualTo("[::]")
+        assertThat(ipv6Wildcard.bindPort).isEqualTo(8386)
 
-        val goWildcard = Gui().apply { address = ":8387" }
-        assertThat(goWildcard.bindAddress).isEqualTo("")
-        assertThat(goWildcard.bindPort).isEqualTo("8387")
+        val goWildcard = GuiConfigDto(address = ":8387")
+        assertThat(goWildcard.bindHost).isEqualTo("")
+        assertThat(goWildcard.bindPort).isEqualTo(8387)
 
-        // Verifies P1-Bug8: unbracketed IPv6 without port and unix:// sockets stay intact.
-        val unbracketedIpv6 = Gui().apply { address = "::1" }
-        assertThat(unbracketedIpv6.bindAddress).isEqualTo("::1")
-        assertThat(unbracketedIpv6.bindPort).isEqualTo("")
+        // Unbracketed IPv6 without port and unix:// sockets must not misparse host/port.
+        val unbracketedIpv6 = GuiConfigDto(address = "::1")
+        assertThat(unbracketedIpv6.bindHost).isEqualTo("::1")
+        assertThat(unbracketedIpv6.bindPort).isEqualTo(Constants.DEFAULT_WEBGUI_TCP_PORT)
 
-        val linkLocalIpv6 = Gui().apply { address = "fe80::1" }
-        assertThat(linkLocalIpv6.bindAddress).isEqualTo("fe80::1")
-        assertThat(linkLocalIpv6.bindPort).isEqualTo("")
+        val linkLocalIpv6 = GuiConfigDto(address = "fe80::1")
+        assertThat(linkLocalIpv6.bindHost).isEqualTo("fe80::1")
+        assertThat(linkLocalIpv6.bindPort).isEqualTo(Constants.DEFAULT_WEBGUI_TCP_PORT)
 
-        val unixSocket = Gui().apply { address = "unix:///tmp/syncthing.sock" }
-        assertThat(unixSocket.bindAddress).isEqualTo("unix:///tmp/syncthing.sock")
-        assertThat(unixSocket.bindPort).isEqualTo("")
+        val unixSocket = GuiConfigDto(address = "unix:///tmp/syncthing.sock")
+        assertThat(unixSocket.bindHost).isNull()
+        assertThat(unixSocket.bindPort).isEqualTo(Constants.DEFAULT_WEBGUI_TCP_PORT)
     }
 }

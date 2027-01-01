@@ -10,12 +10,8 @@ import com.nutomic.syncthingandroid.http.retrofit.data.dto.OptionsConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchDeviceConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchGuiConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchOptionsConfigDto
-import com.nutomic.syncthingandroid.http.retrofit.data.mapper.toDeviceConfigDto
-import com.nutomic.syncthingandroid.http.retrofit.data.mapper.toFolderConfigDto
-import com.nutomic.syncthingandroid.http.retrofit.data.mapper.toGuiConfigDto
-import com.nutomic.syncthingandroid.http.retrofit.data.mapper.toLegacyDevice
-import com.nutomic.syncthingandroid.http.retrofit.data.mapper.toLegacyFolder
-import com.nutomic.syncthingandroid.http.retrofit.data.mapper.toOptionsConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.toDeviceConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.toFolderConfigDto
 import com.nutomic.syncthingandroid.util.ConfigXml
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -25,6 +21,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -90,6 +87,21 @@ interface LocalConfigDataSource {
         canWrite: () -> Boolean = { true },
         diffProvider: (folders: List<FolderConfigDto>) -> Map<String, Int>,
     ): Result<Boolean>
+
+    /**
+     * Serializes startup `config.xml` load + migrations with offline mutations, invoking
+     * [beforeLoad] under `ConfigXml.FILE_LOCK` before parsing/migrating the file.
+     */
+    suspend fun prepareStartupConfig(beforeLoad: () -> Unit = {}): Result<GuiConfigDto> =
+        getGui()
+
+    fun prepareStartupConfigBlocking(beforeLoad: Runnable? = null): GuiConfigDto =
+        runBlocking {
+            prepareStartupConfig { beforeLoad?.run() }.getOrThrow()
+        }
+
+    fun getFoldersBlocking(): List<FolderConfigDto> =
+        runBlocking { getFolders().getOrThrow() }
 }
 
 /**
@@ -127,22 +139,20 @@ class ConfigXmlDataSource(
         _configReplaced.tryEmit(Unit)
     }
 
-    override suspend fun getOptions(): Result<OptionsConfigDto> = read {
-        it.options.toOptionsConfigDto()
-    }
+    override suspend fun getOptions(): Result<OptionsConfigDto> = read { it.options }
 
     override suspend fun patchOptions(patch: PatchOptionsConfigDto): Result<Unit> = mutate {
         it.patchOptions(patch)
     }
 
-    override suspend fun getGui(): Result<GuiConfigDto> = read { it.gui.toGuiConfigDto() }
+    override suspend fun getGui(): Result<GuiConfigDto> = read { it.gui }
 
     override suspend fun patchGui(patch: PatchGuiConfigDto): Result<Unit> = mutate {
         it.patchGui(patch)
     }
 
     override suspend fun getDevices(): Result<List<DeviceConfigDto>> = read {
-        it.getDevices(true).map { d -> d.toDeviceConfigDto() }
+        it.getDevices(true)
     }
 
     override suspend fun patchDevice(deviceId: String, patch: PatchDeviceConfigDto): Result<Unit> =
@@ -150,16 +160,14 @@ class ConfigXmlDataSource(
             it.patchDevice(deviceId, patch)
         }
 
-    override suspend fun getFolders(): Result<List<FolderConfigDto>> = read {
-        it.folders.map { f -> f.toFolderConfigDto() }
-    }
+    override suspend fun getFolders(): Result<List<FolderConfigDto>> = read { it.folders }
 
     override suspend fun addFolder(folder: CreateFolderConfigDto): Result<Unit> =
         mutate { configXml ->
             if (configXml.folders.any { it.id == folder.id }) {
                 throw IllegalStateException("Folder '${folder.id}' already exists")
             }
-            configXml.addFolder(folder.toLegacyFolder())
+            configXml.addFolder(folder.toFolderConfigDto())
             true
         }
 
@@ -167,7 +175,7 @@ class ConfigXmlDataSource(
         if (configXml.folders.none { it.id == folder.id }) {
             throw NoSuchElementException("Folder '${folder.id}' not found")
         }
-        configXml.updateFolder(folder.toLegacyFolder())
+        configXml.updateFolder(folder)
         true
     }
 
@@ -181,7 +189,7 @@ class ConfigXmlDataSource(
             if (configXml.getDevices(true).any { it.deviceID == device.deviceID }) {
                 throw IllegalStateException("Device '${device.deviceID}' already exists")
             }
-            configXml.updateDevice(device.toLegacyDevice())
+            configXml.updateDevice(device.toDeviceConfigDto())
             true
         }
 
@@ -189,7 +197,7 @@ class ConfigXmlDataSource(
         if (configXml.getDevices(true).none { it.deviceID == device.deviceID }) {
             throw NoSuchElementException("Device '${device.deviceID}' not found")
         }
-        configXml.updateDevice(device.toLegacyDevice())
+        configXml.updateDevice(device)
         true
     }
 
@@ -226,8 +234,8 @@ class ConfigXmlDataSource(
                         return@synchronized
                     }
                     val configXml = openReadOnlyConfig()
-                    val folders = configXml.folders.map { it.toFolderConfigDto() }
-                    val devices = configXml.getDevices(true).map { it.toDeviceConfigDto() }
+                    val folders = configXml.folders
+                    val devices = configXml.getDevices(true)
                     val (folderPauses, devicePauses) = diffProvider(folders, devices)
                     if (folderPauses.isEmpty() && devicePauses.isEmpty()) {
                         applied = true
@@ -262,7 +270,7 @@ class ConfigXmlDataSource(
                         return@synchronized
                     }
                     val configXml = openReadOnlyConfig()
-                    val folders = configXml.folders.map { it.toFolderConfigDto() }
+                    val folders = configXml.folders
                     val updates = diffProvider(folders)
                     if (updates.isEmpty()) {
                         applied = true
@@ -284,6 +292,22 @@ class ConfigXmlDataSource(
             }
         }
     }
+
+    override suspend fun prepareStartupConfig(beforeLoad: () -> Unit): Result<GuiConfigDto> =
+        mutex.withLock {
+            withContext(ioDispatcher) {
+                try {
+                    synchronized(ConfigXml.FILE_LOCK) {
+                        beforeLoad()
+                        Result.success(openConfig().gui)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Result.failure(e)
+                }
+            }
+        }
 
     private suspend fun <T> read(block: (ConfigXml) -> T): Result<T> = mutex.withLock {
         withContext(ioDispatcher) {

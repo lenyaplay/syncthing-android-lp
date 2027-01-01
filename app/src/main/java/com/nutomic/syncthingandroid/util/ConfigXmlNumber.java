@@ -4,9 +4,9 @@ final class ConfigXmlNumber {
     private ConfigXmlNumber() {
     }
 
-    static String format(float value) {
+    static String format(double value) {
         // formats whole numbers like Syncthing does without decimal suffix
-        String text = Float.toString(value);
+        String text = Double.toString(value);
         if (text.endsWith(".0")) {
             return text.substring(0, text.length() - 2);
         }

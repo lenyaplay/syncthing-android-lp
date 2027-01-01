@@ -28,14 +28,23 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.nutomic.syncthingandroid.R
+import com.nutomic.syncthingandroid.SyncthingApp
 import com.nutomic.syncthingandroid.activities.SyncthingActivity
+import com.nutomic.syncthingandroid.http.retrofit.GuiRepository
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingTransitioningException
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.GuiConfigDto
 import com.nutomic.syncthingandroid.service.Constants
 import com.nutomic.syncthingandroid.service.SyncthingService
 import com.nutomic.syncthingandroid.service.SyncthingServiceBinder
 import com.nutomic.syncthingandroid.theme.ApplicationTheme
-import com.nutomic.syncthingandroid.util.ConfigXml
 import com.nutomic.syncthingandroid.util.Util
+import javax.inject.Inject
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.launch
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileNotFoundException
@@ -55,7 +64,7 @@ import androidx.core.net.toUri
  */
 class WebGuiActivity : SyncthingActivity(), SyncthingService.OnServiceStateChangeListener {
 
-    private lateinit var config: ConfigXml
+    @Inject lateinit var guiRepository: GuiRepository
 
     /**
      * Web GUI URL pinned to the loopback interface. The WebView only ever talks to the local
@@ -63,7 +72,11 @@ class WebGuiActivity : SyncthingActivity(), SyncthingService.OnServiceStateChang
      * address (which is 0.0.0.0 when remote access is enabled). This also keeps the WebView within
      * the loopback domain-config in network_security_config.xml that trusts user-installed CAs.
      */
-    private lateinit var webGuiUrl: URL
+    private var webGuiUrl: URL? = null
+    private var webGuiUser: String = ""
+    private var guiLoaded = false
+    private var freshRefreshAttempted = false
+    private var reloadInFlight = false
     private var caCertificate: X509Certificate? = null
     private var registeredService: SyncthingService? = null
     private var webView: WebView? = null
@@ -123,12 +136,12 @@ class WebGuiActivity : SyncthingActivity(), SyncthingService.OnServiceStateChang
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        (application as SyncthingApp).component().inject(this)
 
-        config = loadConfiguration()
-        webGuiUrl = toLoopback(config.webGuiUrl)
         if (!loadCaCertificate()) {
             return
         }
+        guiRepository.gui.value?.let { applyGuiConfig(it) }
 
         setContent {
             ApplicationTheme {
@@ -149,6 +162,18 @@ class WebGuiActivity : SyncthingActivity(), SyncthingService.OnServiceStateChang
             }
         }
 
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                guiRepository.gui.filterNotNull().collect { gui ->
+                    applyGuiConfig(gui)
+                    loadWebGuiIfNeeded()
+                }
+            }
+        }
+        if (guiRepository.gui.value == null) {
+            guiRepository.refreshAsync()
+        }
+
         startSyncthingService()
         onBackPressedDispatcher.addCallback(this, backPressedCallback)
     }
@@ -166,7 +191,37 @@ class WebGuiActivity : SyncthingActivity(), SyncthingService.OnServiceStateChang
     override fun onServiceStateChange(newState: SyncthingService.State) {
         Log.v(TAG, "onServiceStateChange($newState)")
         serviceActive = newState == SyncthingService.State.ACTIVE
-        loadWebGuiIfNeeded()
+        if (serviceActive && !webGuiLoadStarted && !freshRefreshAttempted && !reloadInFlight) {
+            reloadInFlight = true
+            freshRefreshAttempted = true
+            lifecycleScope.launch {
+                try {
+                    val result = guiRepository.reloadGui()
+                    result.fold(
+                        onSuccess = { gui ->
+                            applyGuiConfig(gui)
+                        },
+                        onFailure = { error ->
+                            if (error is SyncthingTransitioningException) {
+                                freshRefreshAttempted = false
+                                Log.d(TAG, "GUI config reload deferred while transitioning")
+                            } else if (!guiLoaded) {
+                                Log.w(TAG, "Failed to load GUI config for WebGuiActivity", error)
+                                webGuiLoadError = error.message ?: getString(R.string.generic_error)
+                                webGuiLoading = false
+                            } else {
+                                Log.w(TAG, "Failed to refresh GUI config; using cached copy", error)
+                            }
+                        },
+                    )
+                } finally {
+                    reloadInFlight = false
+                }
+                loadWebGuiIfNeeded()
+            }
+        } else {
+            loadWebGuiIfNeeded()
+        }
     }
 
     override fun onPause() {
@@ -198,11 +253,20 @@ class WebGuiActivity : SyncthingActivity(), SyncthingService.OnServiceStateChang
         clearCache(true)
     }
 
-    private fun loadConfiguration(): ConfigXml = ConfigXml(this).apply {
+    private fun applyGuiConfig(gui: GuiConfigDto) {
+        if (webGuiLoadStarted) {
+            return
+        }
         try {
-            loadConfig()
-        } catch (e: ConfigXml.OpenConfigException) {
-            throw RuntimeException(e.message, e)
+            webGuiUrl = toLoopback(gui.buildWebGuiUrl())
+            webGuiUser = gui.user
+            guiLoaded = true
+            webGuiLoadError = null
+            webGuiLoading = true
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Failed to parse Web GUI URL from config", e)
+            webGuiLoadError = e.message ?: getString(R.string.generic_error)
+            webGuiLoading = false
         }
     }
 
@@ -270,7 +334,15 @@ class WebGuiActivity : SyncthingActivity(), SyncthingService.OnServiceStateChang
             Log.v(TAG, "loadWebGuiIfNeeded: Skipped event due to webView == null")
             return
         }
-        if (!serviceActive || webGuiLoadStarted || currentWebView.url != null) {
+        val targetUrl = webGuiUrl ?: return
+        if (
+            !guiLoaded ||
+            !serviceActive ||
+            reloadInFlight ||
+            (serviceActive && !freshRefreshAttempted) ||
+            webGuiLoadStarted ||
+            currentWebView.url != null
+        ) {
             return
         }
 
@@ -282,11 +354,11 @@ class WebGuiActivity : SyncthingActivity(), SyncthingService.OnServiceStateChang
             0,
             WEB_VIEW_PROXY_EXCLUSIONS,
         )
-        currentWebView.loadUrl(webGuiUrl.toString(), createAuthHeaders())
+        currentWebView.loadUrl(targetUrl.toString(), createAuthHeaders())
     }
 
     private fun createAuthHeaders(): Map<String, String> {
-        val credentials = "${config.webUIUsername}:${config.webUIPassword}"
+        val credentials = "$webGuiUser:${guiRepository.currentWebGuiPassword()}"
         val encodedCredentials = Base64.encodeToString(
             credentials.toByteArray(Charsets.UTF_8),
             Base64.NO_WRAP,
@@ -296,8 +368,8 @@ class WebGuiActivity : SyncthingActivity(), SyncthingService.OnServiceStateChang
 
     private fun shouldOpenOutsideWebView(uri: Uri): Boolean {
         val host = uri.host
-        val webGuiHost = webGuiUrl.host
-        if (host != null && host == webGuiHost) {
+        val webGuiHost = webGuiUrl?.host
+        if (host != null && webGuiHost != null && host == webGuiHost) {
             return false
         }
 

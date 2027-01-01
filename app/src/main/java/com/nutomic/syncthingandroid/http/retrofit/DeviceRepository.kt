@@ -16,8 +16,8 @@ import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConnectionDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.DiscoveredDeviceDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchDeviceConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.local.LocalConfigDataSource
+import com.nutomic.syncthingandroid.device.DeviceValidator
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingSystemApi
-import com.nutomic.syncthingandroid.model.Device
 import com.nutomic.syncthingandroid.service.Constants
 import com.nutomic.syncthingandroid.service.SyncthingRunnable
 import kotlinx.coroutines.CancellationException
@@ -132,13 +132,12 @@ class DeviceRepository(
                     .run(true)
                     .replace("\n", "")
                     .trim()
-            val candidate = Device().apply { deviceID = raw }
             when {
                 raw.isBlank() -> {
                     Log.w(TAG, "Native binary returned empty device ID")
                     null
                 }
-                candidate.checkDeviceID() != true -> {
+                !DeviceValidator.isValidDeviceId(raw) -> {
                     Log.w(TAG, "Native binary returned malformed device ID '$raw'")
                     null
                 }

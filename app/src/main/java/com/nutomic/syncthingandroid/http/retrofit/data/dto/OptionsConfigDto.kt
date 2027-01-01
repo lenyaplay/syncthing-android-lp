@@ -60,6 +60,7 @@ data class OptionsConfigDto(
     val connectionPriorityUpgradeThreshold: Int = 0,
 ) {
     companion object {
+        @JvmField val DEFAULT = OptionsConfigDto()
         const val USAGE_REPORTING_UNDECIDED = 0
         const val USAGE_REPORTING_DENIED = -1
         const val DEFAULT_UR_VERSION_MAX = 3

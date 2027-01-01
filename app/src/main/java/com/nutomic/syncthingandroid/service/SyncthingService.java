@@ -21,8 +21,9 @@ import com.nutomic.syncthingandroid.http.retrofit.CustomRunConditionsApplier;
 import com.nutomic.syncthingandroid.http.retrofit.IgnoredConfigRepository;
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder;
 import com.nutomic.syncthingandroid.http.retrofit.VersioningCleanupManager;
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto;
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.GuiConfigDto;
 import com.nutomic.syncthingandroid.http.retrofit.data.local.LocalConfigDataSource;
-import com.nutomic.syncthingandroid.model.Folder;
 import com.nutomic.syncthingandroid.util.CertificateValidator;
 import com.nutomic.syncthingandroid.util.ConfigXml;
 import com.nutomic.syncthingandroid.util.FileUtils;
@@ -234,7 +235,7 @@ public class SyncthingService extends Service {
      * {@link #onStartCommand}.
      */
     private State mCurrentState = State.DISABLED;
-    private ConfigXml mConfig;
+    private volatile @Nullable GuiConfigDto mStartupGui = null;
     private Thread mSyncthingRunnableThread = null;
     private Handler mHandler;
 
@@ -499,9 +500,8 @@ public class SyncthingService extends Service {
         LogV("afterFreshServiceInstanceStart: Service started from scratch, SyncthingNative is " + "going to STATE_" + mCurrentState + " meanwhilst ...");
         if (mCurrentState == State.DISABLED) {
             // Read and parse the config from disk.
-            ConfigXml configXml = new ConfigXml(this);
             try {
-                configXml.loadConfig();
+                mLocalConfigDataSource.prepareStartupConfigBlocking(null);
             } catch (ConfigXml.OpenConfigException e) {
                 mNotificationHandler.showCrashedNotification(R.string.config_read_failed,
                     "afterFreshServiceInstanceStart:OpenConfigException");
@@ -617,13 +617,10 @@ public class SyncthingService extends Service {
 
         // Transition out of Offline under ConfigXml.FILE_LOCK so an in-flight offline config
         // write cannot race startup and overwrite config.xml underneath the starting binary.
-        synchronized (ConfigXml.FILE_LOCK) {
-            mSyncthingClientHolder.markStarting();
-        }
-
-        mConfig = new ConfigXml(this);
+        final GuiConfigDto startupGui;
         try {
-            mConfig.loadConfig();
+            startupGui = mLocalConfigDataSource.prepareStartupConfigBlocking(
+                mSyncthingClientHolder::markStarting);
         } catch (ConfigXml.OpenConfigException e) {
             mNotificationHandler.showCrashedNotification(R.string.config_read_failed,
                 "launchStartupTask:OpenConfigException");
@@ -633,6 +630,10 @@ public class SyncthingService extends Service {
             mSyncthingClientHolder.markOffline();
             stopSelf();
             return;
+        } catch (RuntimeException e) {
+            mStartupGui = null;
+            mSyncthingClientHolder.markOffline();
+            throw e;
         }
 
         /**
@@ -643,7 +644,7 @@ public class SyncthingService extends Service {
 
         // Check if the SyncthingNative's configured webgui port is allocated by another app or
         // process.
-        Integer webGuiTcpPort = mConfig.getWebGuiBindPort();
+        int webGuiTcpPort = startupGui.getBindPort();
         Boolean isWebUIPortListening = Util.isTcpPortListening(webGuiTcpPort);
         if (isWebUIPortListening) {
             // We shouldn't start SyncthingNative as we would wait forever for life signs on the
@@ -670,16 +671,27 @@ public class SyncthingService extends Service {
             return;
         }
 
+        final URL webGuiUrl;
+        final String apiKey = startupGui.getApiKey();
+        try {
+            webGuiUrl = startupGui.buildWebGuiUrl();
+        } catch (RuntimeException e) {
+            mStartupGui = null;
+            mSyncthingClientHolder.markOffline();
+            throw e;
+        }
+
         synchronized (mStateLock) {
+            mStartupGui = startupGui;
             onServiceStateChange(State.STARTING);
         }
 
         if (mRestApi == null) {
             mRestApi = new RestApi(this,
-                mConfig.getWebGuiUrl(),
-                mConfig.getApiKey(),
+                webGuiUrl,
+                apiKey,
                 this::onApiAvailable);
-            Log.i(TAG, "Web GUI will be available at " + mConfig.getWebGuiUrl());
+            Log.i(TAG, "Web GUI will be available at " + webGuiUrl);
         }
 
         mSyncthingRunnable = new SyncthingRunnable(this, srCommand);
@@ -715,10 +727,10 @@ public class SyncthingService extends Service {
         if (mPollWebGuiAvailableTask == null) {
             mPollWebGuiAvailableTask = new PollWebGuiAvailableTask(this,
                 mVolleyQueue,
-                mConfig.getWebGuiUrl(),
-                mConfig.getApiKey(),
+                webGuiUrl,
+                apiKey,
                 result -> {
-                    Log.i(TAG, "Web GUI has come online at " + mConfig.getWebGuiUrl());
+                    Log.i(TAG, "Web GUI has come online at " + webGuiUrl);
                     if (mRestApi != null) {
                         // Do not mark SyncthingClientHolder Online yet: mCurrentState is still
                         // STARTING until readConfigFromRestApi() completes and invokes
@@ -771,8 +783,9 @@ public class SyncthingService extends Service {
                         "callback.");
                 return;
             }
-            if (mConfig != null) {
-                configureClientHolder(this, mConfig.getWebGuiUrl(), mConfig.getApiKey());
+            final GuiConfigDto startupGui = mStartupGui;
+            if (startupGui != null) {
+                configureClientHolder(this, startupGui.buildWebGuiUrl(), startupGui.getApiKey());
             }
             onServiceStateChange(State.ACTIVE);
         }
@@ -871,6 +884,7 @@ public class SyncthingService extends Service {
         }
 
         synchronized (mStateLock) {
+            mStartupGui = null;
             onServiceStateChange(newState);
         }
 
@@ -1632,32 +1646,29 @@ public class SyncthingService extends Service {
     }
 
     private void cleanupImportedFolderDatabases() {
-        ConfigXml configXml = new ConfigXml(this);
+        final List<FolderConfigDto> folders;
         try {
-            configXml.loadConfig();
+            folders = mLocalConfigDataSource.getFoldersBlocking();
         } catch (ConfigXml.OpenConfigException e) {
             Log.w(TAG, "importConfig: Unable to parse imported config for DB cleanup");
             return;
         }
 
-        final List<Folder> folders = configXml.getFolders();
         if (folders == null || folders.isEmpty()) {
             return;
         }
 
-        for (Folder folder : folders) {
-            if (folder == null || folder.id == null || folder.id.isEmpty()) {
+        for (FolderConfigDto folder : folders) {
+            if (folder == null || folder.getId().isEmpty()) {
                 continue;
             }
 
-            final String folderPathValue = folder.path;
-            final File folderPath = (folderPathValue == null || folderPathValue.isEmpty()) ?
-                null : new File(
-                folderPathValue);
+            final String folderPathValue = folder.getPath();
+            final File folderPath = folderPathValue.isEmpty() ? null : new File(folderPathValue);
             final boolean folderPathMissing = folderPath == null || !folderPath.isDirectory();
 
-            String markerName = folder.markerName;
-            if (markerName == null || markerName.isEmpty()) {
+            String markerName = folder.getMarkerName();
+            if (markerName.isEmpty()) {
                 markerName = Constants.FILENAME_STFOLDER;
             }
             final boolean markerMissing = folderPathMissing || !new File(folderPath,
@@ -1665,7 +1676,7 @@ public class SyncthingService extends Service {
 
             if (folderPathMissing || markerMissing) {
                 Log.i(TAG,
-                    "importConfig: Folder path or marker missing for folder id \"" + folder.id +
+                    "importConfig: Folder path or marker missing for folder id \"" + folder.getId() +
                         "\". Resetting Syncthing database.");
                 new SyncthingRunnable(this, SyncthingRunnable.Command.resetdatabase).run();
                 break;

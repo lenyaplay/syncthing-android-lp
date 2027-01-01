@@ -21,3 +21,23 @@ data class CreateFolderConfigDto(
     val versioning: VersioningDto? = null,
     val group: String? = null,
 )
+
+fun CreateFolderConfigDto.toFolderConfigDto(): FolderConfigDto =
+    FolderConfigDto(
+        id = id,
+        label = label.orEmpty(),
+        path = path,
+        type = type?.takeIf { it.isNotBlank() } ?: "sendreceive",
+        devices = devices.orEmpty(),
+        group = group.orEmpty(),
+        rescanIntervalS = rescanIntervalS ?: 3600,
+        fsWatcherEnabled = fsWatcherEnabled ?: true,
+        fsWatcherDelayS = fsWatcherDelayS ?: 10.0,
+        ignorePerms = ignorePerms ?: true,
+        minDiskFree = minDiskFree ?: MinDiskFreeDto(),
+        versioning = versioning ?: VersioningDto(),
+        hashers = hashers ?: 0,
+        order = order?.takeIf { it.isNotBlank() } ?: "random",
+        ignoreDelete = ignoreDelete ?: false,
+        paused = paused ?: false,
+    )
