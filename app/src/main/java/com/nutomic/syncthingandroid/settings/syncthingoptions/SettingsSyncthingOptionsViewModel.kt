@@ -9,6 +9,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.google.common.base.Splitter
 import com.nutomic.syncthingandroid.http.retrofit.DeviceRepository
 import com.nutomic.syncthingandroid.http.retrofit.GuiRepository
+import com.nutomic.syncthingandroid.http.retrofit.IgnoredConfigRepository
 import com.nutomic.syncthingandroid.http.retrofit.OptionsRepository
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingConnectionState
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto
@@ -19,8 +20,10 @@ import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchOptionsConfigDto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -37,12 +40,15 @@ sealed interface SettingsSyncthingOptionsEffect {
     data class ShowInvalidInteger(val min: Int, val max: Int) : SettingsSyncthingOptionsEffect
 
     data class ShowInvalidPort(val min: Int, val max: Int) : SettingsSyncthingOptionsEffect
+
+    data object UndoIgnoredDone : SettingsSyncthingOptionsEffect
 }
 
 class SettingsSyncthingOptionsViewModel(
     private val optionsRepository: OptionsRepository,
     private val guiRepository: GuiRepository,
     private val deviceRepository: DeviceRepository,
+    private val ignoredConfigRepository: IgnoredConfigRepository,
     connectionState: StateFlow<SyncthingConnectionState>,
 ) : ViewModel() {
     val options: StateFlow<OptionsConfigDto?> = optionsRepository.options
@@ -50,6 +56,14 @@ class SettingsSyncthingOptionsViewModel(
     val localDevice: StateFlow<DeviceConfigDto?> = deviceRepository.localDevice
     val webGuiPassword: StateFlow<String> = guiRepository.webGuiPassword
     val urVersionMax: StateFlow<Int?> = optionsRepository.urVersionMax
+    val isOnline: StateFlow<Boolean> =
+        connectionState
+            .map { it is SyncthingConnectionState.Online }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5_000),
+                initialValue = connectionState.value is SyncthingConnectionState.Online,
+            )
     val isTransitioning: StateFlow<Boolean> =
         connectionState
             .map { it is SyncthingConnectionState.Transitioning }
@@ -58,6 +72,8 @@ class SettingsSyncthingOptionsViewModel(
                 started = SharingStarted.WhileSubscribed(5_000),
                 initialValue = connectionState.value is SyncthingConnectionState.Transitioning,
             )
+    private val _isUndoingIgnored = MutableStateFlow(false)
+    val isUndoingIgnored: StateFlow<Boolean> = _isUndoingIgnored.asStateFlow()
     private val _effects = Channel<SettingsSyncthingOptionsEffect>(Channel.BUFFERED)
     val effects: Flow<SettingsSyncthingOptionsEffect> = _effects.receiveAsFlow()
 
@@ -147,6 +163,25 @@ class SettingsSyncthingOptionsViewModel(
         runPatch { deviceRepository.setLocalDeviceName(name) }
     }
 
+    fun onUndoIgnoredDevicesAndFolders() {
+        if (_isUndoingIgnored.value) return
+        _isUndoingIgnored.value = true
+        viewModelScope.launch {
+            try {
+                ignoredConfigRepository
+                    .undoIgnoredDevicesAndFolders()
+                    .onSuccess {
+                        _effects.send(SettingsSyncthingOptionsEffect.UndoIgnoredDone)
+                    }
+                    .onFailure { error ->
+                        handlePatchError(error as? Exception ?: throw error)
+                    }
+            } finally {
+                _isUndoingIgnored.value = false
+            }
+        }
+    }
+
     private fun patchOptions(patch: PatchOptionsConfigDto) {
         runPatch { optionsRepository.patchOptions(patch) }
     }
@@ -196,6 +231,7 @@ class SettingsSyncthingOptionsViewModel(
             optionsRepository: OptionsRepository,
             guiRepository: GuiRepository,
             deviceRepository: DeviceRepository,
+            ignoredConfigRepository: IgnoredConfigRepository,
             connectionState: StateFlow<SyncthingConnectionState>,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
@@ -203,6 +239,7 @@ class SettingsSyncthingOptionsViewModel(
                     optionsRepository = optionsRepository,
                     guiRepository = guiRepository,
                     deviceRepository = deviceRepository,
+                    ignoredConfigRepository = ignoredConfigRepository,
                     connectionState = connectionState,
                 )
             }

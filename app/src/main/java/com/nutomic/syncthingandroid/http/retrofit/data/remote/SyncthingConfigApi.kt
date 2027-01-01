@@ -7,6 +7,7 @@ import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.GuiConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.OptionsConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchDeviceConfigDto
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchFolderConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchGuiConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchOptionsConfigDto
 import kotlinx.serialization.json.JsonObject
@@ -51,7 +52,7 @@ interface SyncthingConfigApi {
     @PATCH("rest/config/folders/{id}")
     suspend fun patchFolder(
         @Path("id") folderId: String,
-        @Body changes: JsonObject,
+        @Body changes: PatchFolderConfigDto,
     )
 
     /**

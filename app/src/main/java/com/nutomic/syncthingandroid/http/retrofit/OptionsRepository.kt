@@ -38,7 +38,18 @@ constructor(
     private val clientHolder: SyncthingClientHolder,
     private val localConfig: LocalConfigDataSource,
     @ApplicationScope private val appScope: CoroutineScope,
+    private val rawConfigMutator: RawConfigMutator,
 ) {
+    constructor(
+        clientHolder: SyncthingClientHolder,
+        localConfig: LocalConfigDataSource,
+        appScope: CoroutineScope,
+    ) : this(
+        clientHolder = clientHolder,
+        localConfig = localConfig,
+        appScope = appScope,
+        rawConfigMutator = RawConfigMutator(clientHolder, appScope),
+    )
     private val prettyJson = Json { prettyPrint = true }
 
     private val _options = MutableStateFlow<OptionsConfigDto?>(null)
@@ -225,13 +236,15 @@ constructor(
             val result =
                 when (state) {
                     is SyncthingConnectionState.Online ->
-                        try {
-                            state.configApi.patchOptions(patch)
-                            Result.success(Unit)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            Result.failure(e)
+                        rawConfigMutator.withOnlineWriteLock(state) {
+                            try {
+                                state.configApi.patchOptions(patch)
+                                Result.success(Unit)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Result.failure(e)
+                            }
                         }
                     is SyncthingConnectionState.Offline -> localConfig.patchOptions(patch)
                 }

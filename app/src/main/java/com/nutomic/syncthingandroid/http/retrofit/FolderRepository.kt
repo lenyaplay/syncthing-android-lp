@@ -40,6 +40,7 @@ class FolderRepository(
     private val appScope: CoroutineScope,
     private val tildeAbsolutePath: String,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val rawConfigMutator: RawConfigMutator = RawConfigMutator(clientHolder, appScope),
 ) {
     private val writeMutex = Mutex()
 
@@ -47,6 +48,7 @@ class FolderRepository(
     constructor(
         clientHolder: SyncthingClientHolder,
         localConfig: LocalConfigDataSource,
+        rawConfigMutator: RawConfigMutator,
         @ApplicationScope appScope: CoroutineScope,
     ) : this(
         clientHolder = clientHolder,
@@ -54,6 +56,7 @@ class FolderRepository(
         appScope = appScope,
         tildeAbsolutePath = FileUtils.getSyncthingTildeAbsolutePath(),
         ioDispatcher = Dispatchers.IO,
+        rawConfigMutator = rawConfigMutator,
     )
 
     suspend fun addFolder(folder: CreateFolderConfigDto): Result<Unit> {
@@ -68,7 +71,10 @@ class FolderRepository(
             .async {
                 writeMutex.withLock {
                     when (val state = clientHolder.connectionState.value) {
-                        is SyncthingConnectionState.Online -> addFolderOnlineLocked(state, folder)
+                        is SyncthingConnectionState.Online ->
+                            rawConfigMutator.withOnlineWriteLock(state) {
+                                addFolderOnlineLocked(state, folder)
+                            }
                         is SyncthingConnectionState.Offline -> localConfig.addFolder(folder)
                         is SyncthingConnectionState.Transitioning ->
                             Result.failure(SyncthingTransitioningException(state))
@@ -139,11 +145,13 @@ class FolderRepository(
                 writeMutex.withLock {
                     when (val state = clientHolder.connectionState.value) {
                         is SyncthingConnectionState.Online ->
-                            executeRestWrite {
-                                if (isPathSegmentSafe(folder.id)) {
-                                    state.configApi.replaceFolder(folder.id, folder)
-                                } else {
-                                    state.configApi.upsertFolder(folder)
+                            rawConfigMutator.withOnlineWriteLock(state) {
+                                executeRestWrite {
+                                    if (isPathSegmentSafe(folder.id)) {
+                                        state.configApi.replaceFolder(folder.id, folder)
+                                    } else {
+                                        state.configApi.upsertFolder(folder)
+                                    }
                                 }
                             }
                         is SyncthingConnectionState.Offline -> localConfig.updateFolder(folder)
@@ -166,9 +174,11 @@ class FolderRepository(
                     when (val state = clientHolder.connectionState.value) {
                         is SyncthingConnectionState.Online ->
                             if (isPathSegmentSafe(folderId)) {
-                                executeRestWrite { state.configApi.deleteFolder(folderId) }
+                                rawConfigMutator.withOnlineWriteLock(state) {
+                                    executeRestWrite { state.configApi.deleteFolder(folderId) }
+                                }
                             } else {
-                                deleteFolderViaReplaceOnlineLocked(state, folderId)
+                                deleteFolderViaReplaceOnlineLocked(folderId)
                             }
                         is SyncthingConnectionState.Offline -> localConfig.deleteFolder(folderId)
                         is SyncthingConnectionState.Transitioning ->
@@ -180,45 +190,27 @@ class FolderRepository(
     }
 
     private suspend fun deleteFolderViaReplaceOnlineLocked(
-        state: SyncthingConnectionState.Online,
         folderId: String,
-    ): Result<Unit> {
+    ): Result<Unit> =
         // PUT /rest/config/folders calls cfg.SetFolders which only upserts and never deletes.
         // Replace the full raw config JSON via PUT /rest/config so omitted folders are removed
         // while preserving every other field (including `~` paths and hashed `gui.password`).
-        val config =
-            try {
-                state.configApi.getConfig()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                return Result.failure(e)
+        rawConfigMutator.mutateOnline { config ->
+            val foldersArray =
+                config["folders"] as? JsonArray
+                    ?: return@mutateOnline Result.failure(
+                        IllegalStateException("Config JSON is missing 'folders' array"),
+                    )
+            val remaining =
+                foldersArray.filterNot { element ->
+                    val idElement = (element as? JsonObject)?.get("id")
+                    idElement is JsonPrimitive && idElement.isString && idElement.content == folderId
+                }
+            if (remaining.size == foldersArray.size) {
+                return@mutateOnline Result.success(null)
             }
-
-        val currentState = clientHolder.connectionState.value
-        if (currentState is SyncthingConnectionState.Transitioning) {
-            return Result.failure(SyncthingTransitioningException(currentState))
+            Result.success(JsonObject(config + ("folders" to JsonArray(remaining))))
         }
-        if (currentState !== state) {
-            return Result.failure(IllegalStateException("Syncthing connection state changed"))
-        }
-
-        val foldersArray =
-            config["folders"] as? JsonArray
-                ?: return Result.failure(
-                    IllegalStateException("Config JSON is missing 'folders' array"),
-                )
-        val remaining =
-            foldersArray.filterNot { element ->
-                val idElement = (element as? JsonObject)?.get("id")
-                idElement is JsonPrimitive && idElement.isString && idElement.content == folderId
-            }
-        if (remaining.size == foldersArray.size) {
-            return Result.success(Unit)
-        }
-        val updatedConfig = JsonObject(config + ("folders" to JsonArray(remaining)))
-        return executeRestWrite { state.configApi.replaceConfig(updatedConfig) }
-    }
 
     private suspend fun executeRestWrite(call: suspend () -> Unit): Result<Unit> =
         try {

@@ -76,6 +76,8 @@ fun SettingsSyncthingOptionsScreen(
         }
 
     val isTransitioning by vm.isTransitioning.collectAsStateWithLifecycle()
+    val isOnline by vm.isOnline.collectAsStateWithLifecycle()
+    val isUndoingIgnored by vm.isUndoingIgnored.collectAsStateWithLifecycle()
 
     val loadedLocalDevice by vm.localDevice.collectAsStateWithLifecycle()
     val canEditLocalDevice = loadedLocalDevice != null && !isTransitioning
@@ -112,6 +114,14 @@ fun SettingsSyncthingOptionsScreen(
                     val text =
                         resources.getString(R.string.invalid_port_number, effect.min, effect.max)
                     Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+                }
+                SettingsSyncthingOptionsEffect.UndoIgnoredDone -> {
+                    Toast.makeText(
+                            context,
+                            R.string.undo_ignored_devices_folders_done,
+                            Toast.LENGTH_LONG,
+                        )
+                        .show()
                 }
             }
         }
@@ -331,8 +341,8 @@ fun SettingsSyncthingOptionsScreen(
         }
         item {
             UndoIgnoredDevicesFoldersPreference(
-                stService = stService,
-                enabled = isStServiceActive,
+                enabled = isOnline && !isUndoingIgnored,
+                onConfirm = vm::onUndoIgnoredDevicesAndFolders,
             )
         }
     }
@@ -395,11 +405,9 @@ private fun ClearStVersionPreference(
 
 @Composable
 private fun UndoIgnoredDevicesFoldersPreference(
-    stService: SyncthingService?,
     enabled: Boolean,
+    onConfirm: () -> Unit,
 ) {
-    val context = LocalContext.current
-    val scope = LocalActivityScope.current
     var showAlert by rememberSaveable { mutableStateOf(false) }
 
     Preference(
@@ -414,22 +422,10 @@ private fun UndoIgnoredDevicesFoldersPreference(
             text = { Text(stringResource(R.string.undo_ignored_devices_folders_question)) },
             confirmButton = {
                 TextButton(
+                    enabled = enabled,
                     onClick = {
-                        stService?.api?.let { api ->
-                            scope.launch(Dispatchers.IO) {
-                                api.undoIgnoredDevicesAndFolders()
-                                api.sendConfig()
-                                withContext(Dispatchers.Main) {
-                                    Toast.makeText(
-                                            context,
-                                            R.string.undo_ignored_devices_folders_done,
-                                            Toast.LENGTH_LONG,
-                                        )
-                                        .show()
-                                }
-                                showAlert = false
-                            }
-                        }
+                        showAlert = false
+                        onConfirm()
                     },
                 ) {
                     Text(stringResource(android.R.string.ok))

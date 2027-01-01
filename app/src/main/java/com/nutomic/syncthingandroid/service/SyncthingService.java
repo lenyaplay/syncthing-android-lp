@@ -17,12 +17,12 @@ import com.nutomic.syncthingandroid.R;
 import com.nutomic.syncthingandroid.SyncthingApp;
 import com.nutomic.syncthingandroid.http.PollWebGuiAvailableTask;
 import com.nutomic.syncthingandroid.http.SyncthingTrustManager;
+import com.nutomic.syncthingandroid.http.retrofit.IgnoredConfigRepository;
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder;
 import com.nutomic.syncthingandroid.http.retrofit.data.local.LocalConfigDataSource;
 import com.nutomic.syncthingandroid.model.Device;
 import com.nutomic.syncthingandroid.model.Folder;
 import com.nutomic.syncthingandroid.util.CertificateValidator;
-import com.nutomic.syncthingandroid.util.ConfigRouter;
 import com.nutomic.syncthingandroid.util.ConfigXml;
 import com.nutomic.syncthingandroid.util.FileUtils;
 import com.nutomic.syncthingandroid.util.PermissionUtil;
@@ -233,7 +233,6 @@ public class SyncthingService extends Service {
      * {@link #onStartCommand}.
      */
     private State mCurrentState = State.DISABLED;
-    private ConfigRouter mConfigRouter;
     private ConfigXml mConfig;
     private Thread mSyncthingRunnableThread = null;
     private Handler mHandler;
@@ -264,6 +263,8 @@ public class SyncthingService extends Service {
     MulticastLockController mMulticastLockController;
     @Inject
     LocalConfigDataSource mLocalConfigDataSource;
+    @Inject
+    IgnoredConfigRepository mIgnoredConfigRepository;
 
     private final Runnable mDeferredRestart = this::handleRestartAction;
     private final Runnable mDeferredResetDatabase = this::handleResetDatabaseAction;
@@ -297,7 +298,6 @@ public class SyncthingService extends Service {
         ((SyncthingApp) getApplication()).component().inject(this);
         ENABLE_VERBOSE_LOG = AppPrefs.getPrefVerboseLog(mPreferences);
         LogV("onCreate");
-        mConfigRouter = new ConfigRouter(SyncthingService.this);
         mHandler = new Handler();
 
         /**
@@ -379,14 +379,14 @@ public class SyncthingService extends Service {
                 mRunConditionMonitor.updateShouldRunDecision();
             }
         } else if (ACTION_IGNORE_DEVICE.equals(intent.getAction())) {
-            mConfigRouter.ignoreDevice(mRestApi,
+            mIgnoredConfigRepository.ignoreDeviceAsync(
                 intent.getStringExtra(EXTRA_DEVICE_ID),
                 intent.getStringExtra(EXTRA_DEVICE_NAME),
                 intent.getStringExtra(EXTRA_DEVICE_ADDRESS));
             mNotificationHandler.cancelConsentNotification(intent.getIntExtra(EXTRA_NOTIFICATION_ID,
                 0));
         } else if (ACTION_IGNORE_FOLDER.equals(intent.getAction())) {
-            mConfigRouter.ignoreFolder(mRestApi,
+            mIgnoredConfigRepository.ignoreFolderAsync(
                 intent.getStringExtra(EXTRA_DEVICE_ID),
                 intent.getStringExtra(EXTRA_FOLDER_ID),
                 intent.getStringExtra(EXTRA_FOLDER_LABEL));

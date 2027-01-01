@@ -9,6 +9,7 @@ import android.util.Log;
 import androidx.preference.PreferenceManager;
 
 import com.nutomic.syncthingandroid.R;
+import com.nutomic.syncthingandroid.http.retrofit.data.dto.IgnoredFolderDto;
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchDeviceConfigDto;
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchGuiConfigDto;
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.PatchOptionsConfigDto;
@@ -1526,6 +1527,37 @@ public class ConfigXml {
                 String currentName = getAttributeOrDefault(elementDevice, "name", "");
                 if (!patch.getName().equals(currentName)) {
                     elementDevice.setAttribute("name", patch.getName());
+                    changed = true;
+                }
+            }
+            if (patch.getIgnoredFolders() != null) {
+                List<IgnoredFolderDto> nextIgnored = patch.getIgnoredFolders();
+                NodeList existingNodes = elementDevice.getElementsByTagName("ignoredFolder");
+                boolean ignoredChanged = existingNodes.getLength() != nextIgnored.size();
+                if (!ignoredChanged) {
+                    for (int j = 0; j < nextIgnored.size(); j++) {
+                        Element existing = (Element) existingNodes.item(j);
+                        IgnoredFolderDto desired = nextIgnored.get(j);
+                        if (!getAttributeOrDefault(existing, "id", "").equals(desired.getId())
+                                || !getAttributeOrDefault(existing, "label", "").equals(desired.getLabel())
+                                || !getAttributeOrDefault(existing, "time", "").equals(desired.getTime())) {
+                            ignoredChanged = true;
+                            break;
+                        }
+                    }
+                }
+                if (ignoredChanged) {
+                    for (int j = existingNodes.getLength() - 1; j >= 0; j--) {
+                        Element existing = (Element) existingNodes.item(j);
+                        removeChildElementFromTextNode((Element) existing.getParentNode(), existing);
+                    }
+                    for (IgnoredFolderDto ignoredFolder : nextIgnored) {
+                        Element elementIgnoredFolder = mConfig.createElement("ignoredFolder");
+                        elementIgnoredFolder.setAttribute("id", ignoredFolder.getId());
+                        elementIgnoredFolder.setAttribute("label", ignoredFolder.getLabel());
+                        elementIgnoredFolder.setAttribute("time", ignoredFolder.getTime());
+                        elementDevice.appendChild(elementIgnoredFolder);
+                    }
                     changed = true;
                 }
             }

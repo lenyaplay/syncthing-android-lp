@@ -1,7 +1,6 @@
 package com.nutomic.syncthingandroid.service;
 
 import static com.nutomic.syncthingandroid.service.Constants.ENABLE_TEST_DATA;
-import static com.nutomic.syncthingandroid.util.Util.getLocalZonedDateTime;
 
 import android.content.Context;
 import android.content.Intent;
@@ -43,13 +42,11 @@ import com.nutomic.syncthingandroid.model.DiskEvent;
 import com.nutomic.syncthingandroid.model.Event;
 import com.nutomic.syncthingandroid.model.Folder;
 import com.nutomic.syncthingandroid.model.FolderStatus;
-import com.nutomic.syncthingandroid.model.IgnoredFolder;
 import com.nutomic.syncthingandroid.model.LocalCompletion;
 import com.nutomic.syncthingandroid.model.Options;
 import com.nutomic.syncthingandroid.model.PendingDevice;
 import com.nutomic.syncthingandroid.model.RemoteCompletion;
 import com.nutomic.syncthingandroid.model.RemoteCompletionInfo;
-import com.nutomic.syncthingandroid.model.RemoteIgnoredDevice;
 import com.nutomic.syncthingandroid.model.SharedWithDevice;
 import com.nutomic.syncthingandroid.model.SystemStatus;
 import com.nutomic.syncthingandroid.util.ConflictFilesFinder;
@@ -471,93 +468,6 @@ public class RestApi {
             },
             error -> {
             });
-    }
-
-    /**
-     * Permanently ignore a device when it tries to connect.
-     * Ignored devices will not trigger the "DeviceRejected" event
-     * in {@link EventProcessor#onEvent}.
-     */
-    public void ignoreDevice(String deviceId, String deviceName, String deviceAddress) {
-        synchronized (mConfigLock) {
-            // Check if the device has already been ignored.
-            for (RemoteIgnoredDevice remoteIgnoredDevice : mConfig.remoteIgnoredDevices) {
-                if (deviceId.equals(remoteIgnoredDevice.deviceID)) {
-                    // Device already ignored.
-                    Log.d(TAG, "Device already ignored [" + deviceId + "]");
-                    return;
-                }
-            }
-
-            /**
-             * Ignore device by moving its corresponding "pendingDevice" entry to
-             * a newly created "remoteIgnoredDevice" entry.
-             */
-            RemoteIgnoredDevice remoteIgnoredDevice = new RemoteIgnoredDevice();
-            remoteIgnoredDevice.deviceID = deviceId;
-            remoteIgnoredDevice.address = deviceAddress;
-            remoteIgnoredDevice.name = deviceName;
-            remoteIgnoredDevice.time = getLocalZonedDateTime();
-            mConfig.remoteIgnoredDevices.add(remoteIgnoredDevice);
-            sendConfig();
-            Log.d(TAG, "Ignored device [" + deviceId + "]");
-        }
-    }
-
-    /**
-     * Permanently ignore a folder share request.
-     * Ignored folders will not trigger the "FolderRejected" event
-     * in {@link EventProcessor#onEvent}.
-     */
-    public void ignoreFolder(String deviceId, String folderId, String folderLabel) {
-        synchronized (mConfigLock) {
-            for (Device device : mConfig.devices) {
-                if (deviceId.equals(device.deviceID)) {
-                    /**
-                     * Check if the folder has already been ignored.
-                     */
-                    for (IgnoredFolder ignoredFolder : device.ignoredFolders) {
-                        if (folderId.equals(ignoredFolder.id)) {
-                            // Folder already ignored.
-                            Log.d(TAG,
-                                "ignoreFolder: Folder [" + folderId + "] already ignored on " +
-                                    "device [" + deviceId + "]");
-                            return;
-                        }
-                    }
-
-                    /**
-                     * Ignore folder by moving its corresponding "pendingFolder" entry to
-                     * a newly created "ignoredFolder" entry.
-                     */
-                    IgnoredFolder ignoredFolder = new IgnoredFolder();
-                    ignoredFolder.id = folderId;
-                    ignoredFolder.label = folderLabel;
-                    ignoredFolder.time = getLocalZonedDateTime();
-                    device.ignoredFolders.add(ignoredFolder);
-                    LogV("ignoreFolder: device.ignoredFolders = " + mGson.toJson(device.ignoredFolders));
-                    sendConfig();
-                    Log.d(TAG,
-                        "Ignored folder [" + folderId + "] announced by device [" + deviceId + "]");
-
-                    // Given deviceId handled.
-                    break;
-                }
-            }
-        }
-    }
-
-    /**
-     * Undo ignoring devices and folders.
-     */
-    public void undoIgnoredDevicesAndFolders() {
-        Log.d(TAG, "Undo ignoring devices and folders ...");
-        synchronized (mConfigLock) {
-            mConfig.remoteIgnoredDevices.clear();
-            for (Device device : mConfig.devices) {
-                device.ignoredFolders.clear();
-            }
-        }
     }
 
     /**

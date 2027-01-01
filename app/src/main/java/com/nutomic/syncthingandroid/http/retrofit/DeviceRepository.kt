@@ -63,6 +63,7 @@ class DeviceRepository(
     private val resolveOfflineLocalDeviceId: () -> String? = { null },
     private val appScope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val rawConfigMutator: RawConfigMutator = RawConfigMutator(clientHolder, appScope),
 ) {
     private val _localDevice = MutableStateFlow<DeviceConfigDto?>(null)
     val localDevice: StateFlow<DeviceConfigDto?> = _localDevice.asStateFlow()
@@ -86,6 +87,7 @@ class DeviceRepository(
         localConfig: LocalConfigDataSource,
         context: Context,
         sharedPreferences: SharedPreferences,
+        rawConfigMutator: RawConfigMutator,
         @ApplicationScope appScope: CoroutineScope,
     ) : this(
         clientHolder = clientHolder,
@@ -119,6 +121,7 @@ class DeviceRepository(
         },
         appScope = appScope,
         ioDispatcher = Dispatchers.IO,
+        rawConfigMutator = rawConfigMutator,
     )
 
     init {
@@ -370,7 +373,9 @@ class DeviceRepository(
                     }
                     when (val state = clientHolder.connectionState.value) {
                         is SyncthingConnectionState.Online ->
-                            addDeviceOnlineLocked(state, device)
+                            rawConfigMutator.withOnlineWriteLock(state) {
+                                addDeviceOnlineLocked(state, device)
+                            }
                         is SyncthingConnectionState.Offline -> localConfig.addDevice(device)
                         is SyncthingConnectionState.Transitioning ->
                             Result.failure(SyncthingTransitioningException(state))
@@ -440,8 +445,10 @@ class DeviceRepository(
                         val result =
                             when (state) {
                                 is SyncthingConnectionState.Online ->
-                                    executeRestWrite {
-                                        state.configApi.replaceDevice(device.deviceID, device)
+                                    rawConfigMutator.withOnlineWriteLock(state) {
+                                        executeRestWrite {
+                                            state.configApi.replaceDevice(device.deviceID, device)
+                                        }
                                     }
                                 is SyncthingConnectionState.Offline ->
                                     localConfig.updateDevice(device)
@@ -489,7 +496,9 @@ class DeviceRepository(
                     }
                     when (val state = clientHolder.connectionState.value) {
                         is SyncthingConnectionState.Online ->
-                            executeRestWrite { state.configApi.deleteDevice(deviceId) }
+                            rawConfigMutator.withOnlineWriteLock(state) {
+                                executeRestWrite { state.configApi.deleteDevice(deviceId) }
+                            }
                         is SyncthingConnectionState.Offline -> localConfig.deleteDevice(deviceId)
                         is SyncthingConnectionState.Transitioning ->
                             Result.failure(SyncthingTransitioningException(state))
@@ -569,7 +578,9 @@ class DeviceRepository(
             val result =
                 when (state) {
                     is SyncthingConnectionState.Online ->
-                        executeRestWrite { state.configApi.patchDevice(deviceId, patch) }
+                        rawConfigMutator.withOnlineWriteLock(state) {
+                            executeRestWrite { state.configApi.patchDevice(deviceId, patch) }
+                        }
                     is SyncthingConnectionState.Offline -> localConfig.patchDevice(deviceId, patch)
                 }
 
@@ -639,4 +650,5 @@ class DeviceRepository(
 private fun DeviceConfigDto.applyPatch(patch: PatchDeviceConfigDto): DeviceConfigDto =
     copy(
         name = patch.name ?: name,
+        ignoredFolders = patch.ignoredFolders ?: ignoredFolders,
     )

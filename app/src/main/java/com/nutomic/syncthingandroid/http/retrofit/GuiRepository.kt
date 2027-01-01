@@ -53,6 +53,7 @@ class GuiRepository(
     private val appScope: CoroutineScope,
     private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val hashPassword: (String) -> String = { BCrypt.hashpw(it, BCrypt.gensalt(10)) },
+    private val rawConfigMutator: RawConfigMutator = RawConfigMutator(clientHolder, appScope),
 ) {
     private val _gui = MutableStateFlow<GuiConfigDto?>(null)
     val gui: StateFlow<GuiConfigDto?> = _gui.asStateFlow()
@@ -75,6 +76,7 @@ class GuiRepository(
         clientHolder: SyncthingClientHolder,
         localConfig: LocalConfigDataSource,
         sharedPreferences: SharedPreferences,
+        rawConfigMutator: RawConfigMutator,
         @ApplicationScope appScope: CoroutineScope,
     ) : this(
         clientHolder = clientHolder,
@@ -90,6 +92,7 @@ class GuiRepository(
         restartService = { clientHolder.requestRestartIfOnline() },
         appScope = appScope,
         defaultDispatcher = Dispatchers.Default,
+        rawConfigMutator = rawConfigMutator,
     )
 
     init {
@@ -274,25 +277,27 @@ class GuiRepository(
             val result =
                 when (state) {
                     is SyncthingConnectionState.Online ->
-                        try {
-                            state.configApi.patchGui(patch)
-                            Result.success(Unit)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: java.io.IOException) {
-                            // Syncthing may commit the new GUI address and close the old listener
-                            // before replying; check config.xml so we restart onto the new port
-                            // instead of leaving the client stranded on the dead one.
-                            val committed =
-                                addressWasChanged &&
-                                    localConfig.getGui().getOrNull()?.address == patch.address
-                            if (committed) {
+                        rawConfigMutator.withOnlineWriteLock(state) {
+                            try {
+                                state.configApi.patchGui(patch)
                                 Result.success(Unit)
-                            } else {
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: java.io.IOException) {
+                                // Syncthing may commit the new GUI address and close the old listener
+                                // before replying; check config.xml so we restart onto the new port
+                                // instead of leaving the client stranded on the dead one.
+                                val committed =
+                                    addressWasChanged &&
+                                        localConfig.getGui().getOrNull()?.address == patch.address
+                                if (committed) {
+                                    Result.success(Unit)
+                                } else {
+                                    Result.failure(e)
+                                }
+                            } catch (e: Exception) {
                                 Result.failure(e)
                             }
-                        } catch (e: Exception) {
-                            Result.failure(e)
                         }
                     is SyncthingConnectionState.Offline -> localConfig.patchGui(patch)
                     is SyncthingConnectionState.Transitioning ->

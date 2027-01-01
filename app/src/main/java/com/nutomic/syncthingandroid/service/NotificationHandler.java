@@ -347,7 +347,7 @@ public class NotificationHandler {
                 .putExtra(SyncthingService.EXTRA_DEVICE_NAME, deviceName)
                 .putExtra(SyncthingService.EXTRA_DEVICE_ADDRESS, deviceAddress);
         intentIgnore.setAction(SyncthingService.ACTION_IGNORE_DEVICE);
-        PendingIntent piIgnore = PendingIntent.getService(mContext, 0,
+        PendingIntent piIgnore = PendingIntent.getService(mContext, notificationId,
             intentIgnore, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
 
         // Show notification.
@@ -390,7 +390,7 @@ public class NotificationHandler {
                 .putExtra(SyncthingService.EXTRA_FOLDER_ID, folderId)
                 .putExtra(SyncthingService.EXTRA_FOLDER_LABEL, folderLabel);
         intentIgnore.setAction(SyncthingService.ACTION_IGNORE_FOLDER);
-        PendingIntent piIgnore = PendingIntent.getService(mContext, 0,
+        PendingIntent piIgnore = PendingIntent.getService(mContext, notificationId,
             intentIgnore, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
 
         // Show notification.

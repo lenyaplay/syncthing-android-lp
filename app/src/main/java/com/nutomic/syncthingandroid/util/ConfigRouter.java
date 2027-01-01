@@ -1,7 +1,6 @@
 package com.nutomic.syncthingandroid.util;
 
 import android.content.Context;
-import android.util.Log;
 
 import com.nutomic.syncthingandroid.model.Device;
 import com.nutomic.syncthingandroid.model.Folder;
@@ -17,7 +16,6 @@ import java.util.List;
  */
 public class ConfigRouter {
 
-    private static final String TAG = "ConfigRouter";
     private final Context mContext;
 
     private ConfigXml configXml;
@@ -52,25 +50,6 @@ public class ConfigRouter {
         return sharedFolders;
     }
 
-    public void ignoreFolder(RestApi restApi,
-                             final String deviceId,
-                             final String folderId,
-                             final String folderLabel) {
-        if (restApi == null || !restApi.isConfigLoaded()) {
-            Log.e(TAG,
-                "ignoreFolder failed, Syncthing is not running or REST API is not (yet) available" +
-                    ".");
-            return;
-        }
-
-        // Syncthing is running and REST API is available.
-        restApi.ignoreFolder(
-            deviceId,
-            folderId,
-            folderLabel
-        );       // This will send the config afterwards.
-    }
-
     public List<Device> getDevices(RestApi restApi, Boolean includeLocal) {
         List<Device> devices;
 
@@ -84,25 +63,6 @@ public class ConfigRouter {
         }
 
         return devices;
-    }
-
-    public void ignoreDevice(RestApi restApi,
-                             final String deviceID,
-                             final String deviceName,
-                             final String deviceAddress) {
-        if (restApi == null || !restApi.isConfigLoaded()) {
-            Log.e(TAG,
-                "ignoreDevice failed, Syncthing is not running or REST API is not (yet) available" +
-                    ".");
-            return;
-        }
-
-        // Syncthing is running and REST API is available.
-        restApi.ignoreDevice(
-            deviceID,
-            deviceName,
-            deviceAddress
-        );       // This will send the config afterwards.
     }
 
 }
