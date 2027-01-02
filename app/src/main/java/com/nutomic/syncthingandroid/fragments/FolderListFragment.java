@@ -1,5 +1,6 @@
 package com.nutomic.syncthingandroid.fragments;
 
+import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
@@ -17,7 +18,6 @@ import com.nutomic.syncthingandroid.R;
 import com.nutomic.syncthingandroid.SyncthingApp;
 import com.nutomic.syncthingandroid.folder.FolderActivity;
 import com.nutomic.syncthingandroid.activities.MainActivity;
-import com.nutomic.syncthingandroid.activities.SyncthingActivity;
 import com.nutomic.syncthingandroid.http.retrofit.FolderRepository;
 import com.nutomic.syncthingandroid.http.retrofit.SyncStatusRepository;
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder;
@@ -25,7 +25,6 @@ import com.nutomic.syncthingandroid.http.retrofit.SystemRepository;
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto;
 import com.nutomic.syncthingandroid.service.AppPrefs;
 import com.nutomic.syncthingandroid.service.Constants;
-import com.nutomic.syncthingandroid.service.SyncthingService;
 import com.nutomic.syncthingandroid.views.FoldersAdapter;
 
 import java.util.List;
@@ -142,7 +141,7 @@ public class FolderListFragment extends ListFragment implements
      * Also creates adapter if it doesn't exist yet.
      */
     private void updateList() {
-        SyncthingActivity activity = (SyncthingActivity) getActivity();
+        Activity activity = getActivity();
         if (activity == null || getView() == null || activity.isFinishing()) {
             return;
         }
@@ -154,12 +153,12 @@ public class FolderListFragment extends ListFragment implements
     }
 
     private void applyFolders(List<FolderConfigDto> folders) {
-        SyncthingActivity activity = (SyncthingActivity) getActivity();
+        Activity activity = getActivity();
         if (activity == null || getView() == null || activity.isFinishing()) {
             return;
         }
         if (mAdapter == null) {
-            mAdapter = new FoldersAdapter(activity, mClientHolder, mSyncStatusRepository);
+            mAdapter = new FoldersAdapter(activity, mClientHolder, mSyncStatusRepository, mSystemRepository);
             setListAdapter(mAdapter);
         }
 
@@ -200,7 +199,7 @@ public class FolderListFragment extends ListFragment implements
     }
 
     private void rescanAll() {
-        SyncthingActivity activity = (SyncthingActivity) getActivity();
+        Activity activity = getActivity();
         if (activity == null || getView() == null || activity.isFinishing()) {
             return;
         }

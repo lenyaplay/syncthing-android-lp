@@ -43,7 +43,7 @@ import java.util.Iterator;
 /**
  * Activity that allows selecting a directory in the local file system.
  */
-public class FolderPickerActivity extends SyncthingActivity
+public class FolderPickerActivity extends ThemedAppCompatActivity
         implements AdapterView.OnItemClickListener {
 
     private static final String TAG = "FolderPickerActivity";

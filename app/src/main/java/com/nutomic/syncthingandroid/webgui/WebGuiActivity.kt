@@ -33,7 +33,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.nutomic.syncthingandroid.R
 import com.nutomic.syncthingandroid.SyncthingApp
-import com.nutomic.syncthingandroid.activities.SyncthingActivity
+import com.nutomic.syncthingandroid.activities.ThemedAppCompatActivity
 import com.nutomic.syncthingandroid.http.retrofit.GuiRepository
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingConnectionState
@@ -41,7 +41,6 @@ import com.nutomic.syncthingandroid.http.retrofit.SyncthingTransitioningExceptio
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.GuiConfigDto
 import com.nutomic.syncthingandroid.service.Constants
 import com.nutomic.syncthingandroid.service.SyncthingService
-import com.nutomic.syncthingandroid.service.SyncthingServiceBinder
 import com.nutomic.syncthingandroid.theme.ApplicationTheme
 import com.nutomic.syncthingandroid.util.Util
 import javax.inject.Inject
@@ -64,7 +63,7 @@ import androidx.core.net.toUri
 /**
  * Holds a WebView that shows the web ui of the local syncthing instance.
  */
-class WebGuiActivity : SyncthingActivity() {
+class WebGuiActivity : ThemedAppCompatActivity() {
 
     @Inject lateinit var guiRepository: GuiRepository
     @Inject lateinit var syncthingClientHolder: SyncthingClientHolder

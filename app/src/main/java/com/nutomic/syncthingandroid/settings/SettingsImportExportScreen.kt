@@ -35,7 +35,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.EntryProviderScope
 import com.nutomic.syncthingandroid.R
-import com.nutomic.syncthingandroid.http.retrofit.SyncthingConnectionState
 import com.nutomic.syncthingandroid.service.Constants
 import me.zhanghai.compose.preference.LocalPreferenceTheme
 import me.zhanghai.compose.preference.Preference
@@ -57,14 +56,7 @@ fun EntryProviderScope<SettingsRoute>.settingsImportExportEntry(
 fun SettingsImportExportScreen(
     vm: SettingsImportExportViewModel,
 ) {
-    val stService = LocalSyncthingService.current
-    val connectionState = LocalSyncthingConnectionState.current
-    val isBusy by vm.isBusy.collectAsStateWithLifecycle()
-
-    val canRunBackup =
-        stService != null &&
-            !isBusy &&
-            connectionState !is SyncthingConnectionState.Transitioning
+    val canRunBackup by vm.canRunBackup.collectAsStateWithLifecycle()
 
     val defaultBackupPath = "backups/syncthing/config.zip"
     val backupPath =
@@ -111,13 +103,7 @@ fun SettingsImportExportScreen(
                 title = stringResource(R.string.export_config),
                 confirmText = stringResource(R.string.dialog_confirm_export),
                 enabled = canRunBackup,
-                onConfirm = {
-                    stService?.let { service ->
-                        vm.onExportConfirmed { onResult ->
-                            service.exportConfig { onResult(it) }
-                        }
-                    }
-                },
+                onConfirm = vm::onExportConfirmed,
             )
         }
         item {
@@ -125,13 +111,7 @@ fun SettingsImportExportScreen(
                 title = stringResource(R.string.import_config),
                 confirmText = stringResource(R.string.dialog_confirm_import),
                 enabled = canRunBackup,
-                onConfirm = {
-                    stService?.let { service ->
-                        vm.onImportConfirmed { onResult ->
-                            service.importConfig { onResult(it) }
-                        }
-                    }
-                },
+                onConfirm = vm::onImportConfirmed,
             )
         }
     }

@@ -38,7 +38,7 @@ import static android.view.ViewGroup.LayoutParams.WRAP_CONTENT;
 /**
  * Activity that allows selecting a directory in the local file system.
  */
-public class SyncConditionsActivity extends SyncthingActivity {
+public class SyncConditionsActivity extends ThemedAppCompatActivity {
 
     private static final String TAG = "SyncConditionsActivity";
 

@@ -1,5 +1,6 @@
 package com.nutomic.syncthingandroid.fragments;
 
+import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Bundle;
@@ -18,7 +19,6 @@ import com.nutomic.syncthingandroid.R;
 import com.nutomic.syncthingandroid.SyncthingApp;
 import com.nutomic.syncthingandroid.device.DeviceActivity;
 import com.nutomic.syncthingandroid.activities.MainActivity;
-import com.nutomic.syncthingandroid.activities.SyncthingActivity;
 import com.nutomic.syncthingandroid.http.retrofit.DeviceRepository;
 import com.nutomic.syncthingandroid.http.retrofit.FolderRepository;
 import com.nutomic.syncthingandroid.http.retrofit.SyncStatusRepository;
@@ -26,7 +26,6 @@ import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder;
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto;
 import com.nutomic.syncthingandroid.service.AppPrefs;
 import com.nutomic.syncthingandroid.service.Constants;
-import com.nutomic.syncthingandroid.service.SyncthingService;
 import com.nutomic.syncthingandroid.views.DevicesAdapter;
 
 import java.util.List;
@@ -147,7 +146,7 @@ public class DeviceListFragment extends ListFragment implements
      * Also creates adapter if it doesn't exist yet.
      */
     private void updateList() {
-        SyncthingActivity activity = (SyncthingActivity) getActivity();
+        Activity activity = getActivity();
         if (activity == null || getView() == null || activity.isFinishing()) {
             return;
         }
@@ -166,7 +165,7 @@ public class DeviceListFragment extends ListFragment implements
     }
 
     private void applyDevices(List<DeviceConfigDto> devices) {
-        SyncthingActivity activity = (SyncthingActivity) getActivity();
+        Activity activity = getActivity();
         if (activity == null || getView() == null || activity.isFinishing()) {
             return;
         }

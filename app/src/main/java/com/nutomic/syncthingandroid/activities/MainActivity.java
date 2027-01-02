@@ -61,8 +61,9 @@ import com.nutomic.syncthingandroid.main.MainViewModel;
 import com.nutomic.syncthingandroid.onboarding.OnboardingActivity;
 import com.nutomic.syncthingandroid.service.AppPrefs;
 import com.nutomic.syncthingandroid.service.Constants;
+import com.nutomic.syncthingandroid.service.RunConditionController;
+import com.nutomic.syncthingandroid.service.SyncthingProcessController;
 import com.nutomic.syncthingandroid.service.SyncthingService;
-import com.nutomic.syncthingandroid.service.SyncthingServiceBinder;
 import com.nutomic.syncthingandroid.util.PermissionUtil;
 import com.nutomic.syncthingandroid.util.Util;
 
@@ -76,7 +77,7 @@ import javax.inject.Inject;
  * {@link DeviceListFragment} in different tabs, and
  * {@link DrawerFragment} in the navigation drawer.
  */
-public class MainActivity extends SyncthingActivity {
+public class MainActivity extends ThemedAppCompatActivity {
 
     private static final String TAG = "MainActivity";
 
@@ -122,6 +123,10 @@ public class MainActivity extends SyncthingActivity {
     SyncthingClientHolder mClientHolder;
     @Inject
     SyncStatusRepository mSyncStatusRepository;
+    @Inject
+    SyncthingProcessController mProcessController;
+    @Inject
+    RunConditionController mRunConditionController;
     private MainViewModel mViewModel;
     private final Handler mUIRefreshHandler = new Handler();
 
@@ -172,10 +177,11 @@ public class MainActivity extends SyncthingActivity {
             btnDisabled.setVisibility(!isOnline && !isStarting ? View.VISIBLE : View.GONE);
         }
 
-        // Only finish on Offline.Error once bound to a service; otherwise a stale Error from a
-        // previously stopped service would finish MainActivity before onResume() binds a fresh
-        // SyncthingService whose onCreate() calls resetErrorIfStopped().
-        if (state instanceof SyncthingConnectionState.Offline.Error && getService() != null) {
+        // Only finish on Offline.Error once a service is attached; otherwise a stale Error from a
+        // previously stopped service would finish MainActivity before the fresh SyncthingService
+        // starts and calls resetErrorIfStopped().
+        if (state instanceof SyncthingConnectionState.Offline.Error
+                && mProcessController.isServiceAttached().getValue()) {
             finish();
             return;
         }
@@ -342,10 +348,7 @@ public class MainActivity extends SyncthingActivity {
         }
 
         // Evaluate run conditions to detect changes made to the metered wifi flags.
-        SyncthingService mSyncthingService = getService();
-        if (mSyncthingService != null) {
-            mSyncthingService.evaluateRunConditions();
-        }
+        mRunConditionController.evaluate();
 
         startUIRefreshHandler();
 
@@ -374,14 +377,6 @@ public class MainActivity extends SyncthingActivity {
     public void onDestroy() {
         dismissUsageReportingDialog();
         super.onDestroy();
-    }
-
-    @Override
-    public void onServiceConnected(ComponentName componentName, IBinder iBinder) {
-        super.onServiceConnected(componentName, iBinder);
-        if (mClientHolder.isError()) {
-            finish();
-        }
     }
 
     /**
@@ -437,8 +432,7 @@ public class MainActivity extends SyncthingActivity {
         mRestartDialog = new AlertDialog.Builder(this)
             .setMessage(R.string.dialog_confirm_restart)
             .setPositiveButton(android.R.string.yes,
-                (dialogInterface, i1) -> this.startService(new Intent(this, SyncthingService.class)
-                    .setAction(SyncthingService.ACTION_RESTART)))
+                (dialogInterface, i1) -> mProcessController.requestRestart())
             .setNegativeButton(android.R.string.no, null)
             .create();
         mRestartDialog.show();

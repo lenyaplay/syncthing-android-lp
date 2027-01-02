@@ -70,7 +70,7 @@ import com.nutomic.syncthingandroid.http.retrofit.SyncthingConnectionState
 import com.nutomic.syncthingandroid.recentchanges.RecentChangesActivity
 import com.nutomic.syncthingandroid.webgui.WebGuiActivity
 import com.nutomic.syncthingandroid.service.Constants
-import com.nutomic.syncthingandroid.service.SyncthingService
+import com.nutomic.syncthingandroid.service.SyncthingProcessController
 import com.nutomic.syncthingandroid.settings.SettingsActivity
 import com.nutomic.syncthingandroid.theme.ApplicationTheme
 import com.nutomic.syncthingandroid.util.isTelevision
@@ -79,6 +79,7 @@ import javax.inject.Inject
 class DrawerFragment : Fragment() {
 
     @Inject lateinit var clientHolder: SyncthingClientHolder
+    @Inject lateinit var processController: SyncthingProcessController
     private val focusRequested = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -96,7 +97,11 @@ class DrawerFragment : Fragment() {
         setContent {
             val connectionState by clientHolder.connectionState.collectAsStateWithLifecycle()
             ApplicationTheme {
-                DrawerContent(connectionState is SyncthingConnectionState.Online, focusRequested)
+                DrawerContent(
+                    stServiceRunning = connectionState is SyncthingConnectionState.Online,
+                    focusRequested = focusRequested,
+                    onRestartConfirmed = processController::requestRestart,
+                )
             }
         }
     }
@@ -136,6 +141,7 @@ class DrawerFragment : Fragment() {
 private fun DrawerContent(
     stServiceRunning: Boolean,
     focusRequested: MutableState<Boolean>,
+    onRestartConfirmed: () -> Unit,
 ) {
     val activity = LocalActivity.current as MainActivity
     val config = LocalConfiguration.current
@@ -218,7 +224,10 @@ private fun DrawerContent(
                     )
                 }
                 item {
-                    RestartDrawerItem(stServiceRunning)
+                    RestartDrawerItem(
+                        stServiceRunning = stServiceRunning,
+                        onRestartConfirmed = onRestartConfirmed,
+                    )
                 }
             }
 
@@ -242,7 +251,10 @@ private fun DrawerContent(
 }
 
 @Composable
-private fun RestartDrawerItem(stServiceRunning: Boolean) {
+private fun RestartDrawerItem(
+    stServiceRunning: Boolean,
+    onRestartConfirmed: () -> Unit,
+) {
     val activity = LocalActivity.current as MainActivity
     var showAlert by rememberSaveable { mutableStateOf(false) }
 
@@ -262,10 +274,7 @@ private fun RestartDrawerItem(stServiceRunning: Boolean) {
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val intent = Intent(activity, SyncthingService::class.java).apply {
-                            action = SyncthingService.ACTION_RESTART
-                        }
-                        activity.startService(intent)
+                        onRestartConfirmed()
                         showAlert = false
                     },
                 ) {

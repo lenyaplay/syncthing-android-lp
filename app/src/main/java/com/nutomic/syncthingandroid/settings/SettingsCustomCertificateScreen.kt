@@ -41,7 +41,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -52,13 +51,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.EntryProviderScope
 import com.nutomic.syncthingandroid.R
-import com.nutomic.syncthingandroid.service.Constants
 import com.nutomic.syncthingandroid.service.HttpsCertReplaceResult
 import com.nutomic.syncthingandroid.util.CertificateValidator
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import me.zhanghai.compose.preference.Preference
 import me.zhanghai.compose.preference.PreferenceCategory
 
@@ -73,64 +70,42 @@ private const val MAX_PEM_BYTES = 64 * 1024
 private const val CUSTOM_CERT_WIKI_PATH =
     "/tips-and-tricks/Use-a-custom-HTTPS-certificate-for-the-Web-GUI.md"
 
-fun EntryProviderScope<SettingsRoute>.settingsCustomCertificateEntry() {
+fun EntryProviderScope<SettingsRoute>.settingsCustomCertificateEntry(
+    customCertificateViewModel: () -> SettingsCustomCertificateViewModel,
+) {
     entry<SettingsRoute.CustomCertificate> {
-        SettingsCustomCertificateScreen()
+        val vm = remember { customCertificateViewModel() }
+        SettingsCustomCertificateScreen(vm = vm)
     }
 }
 
 @Composable
-fun SettingsCustomCertificateScreen() {
+fun SettingsCustomCertificateScreen(
+    vm: SettingsCustomCertificateViewModel,
+) {
     val context = LocalContext.current
-    val navigator = LocalSettingsNavigator.current
-    val stService = LocalSyncthingService.current
+    val uiState by vm.uiState.collectAsStateWithLifecycle()
 
-    var certBytes by rememberSaveable { mutableStateOf<ByteArray?>(null) }
-    var keyBytes by rememberSaveable { mutableStateOf<ByteArray?>(null) }
-    var certName by rememberSaveable { mutableStateOf<String?>(null) }
-    var keyName by rememberSaveable { mutableStateOf<String?>(null) }
-    var applyFailure by rememberSaveable(stateSaver = ApplyFailureSaver) { mutableStateOf(null) }
-    // Deliberately not saved: both are recomputed by the LaunchedEffects below, from the picked bytes
-    // and from the certificate on disk respectively.
-    var validation by remember { mutableStateOf<CertificateValidator.ValidationResult?>(null) }
-    var currentInfo by remember { mutableStateOf<CertificateValidator.CertInfo?>(null) }
-    // Not saved on purpose: an apply in flight cannot survive the composition being torn down, since
-    // its result callback writes to it. Restoring "applying" would strand the spinner forever.
-    var applying by remember { mutableStateOf(false) }
     var showResetDialog by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        currentInfo = withContext(Dispatchers.IO) {
-            try {
-                val file = Constants.getHttpsCertFile(context)
-                if (file.exists()) CertificateValidator.describe(file.readBytes()) else null
-            } catch (_: Exception) {
-                null
-            }
-        }
-    }
-
-    LaunchedEffect(certBytes, keyBytes) {
-        val c = certBytes
-        val k = keyBytes
-        validation = if (c != null && k != null)
-            withContext(Dispatchers.IO) { CertificateValidator.validate(c, k) }
-        else
-            null
+    LaunchedEffect(vm) {
+        vm.refreshCurrentCertificateInfo()
     }
 
     val certPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         readPicked(context, uri)?.let { (name, bytes) ->
-            certName = name; certBytes = bytes; applyFailure = null
+            vm.onCertSelected(name, bytes)
         }
     }
     val keyPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         readPicked(context, uri)?.let { (name, bytes) ->
-            keyName = name; keyBytes = bytes; applyFailure = null
+            vm.onKeySelected(name, bytes)
         }
     }
 
-    val canApply = validation?.canApply == true && stService != null && !applying
+    val validation = uiState.validation
+    val applyFailure = uiState.applyFailure
+    val applying = uiState.applying
 
     SettingsScaffold(title = stringResource(R.string.webui_custom_cert_title)) {
         item {
@@ -144,12 +119,12 @@ fun SettingsCustomCertificateScreen() {
             )
         }
 
-        item { CurrentCertificateCard(currentInfo) }
+        item { CurrentCertificateCard(uiState.currentInfo) }
 
         item {
             Preference(
                 title = { Text(stringResource(R.string.custom_cert_select_cert)) },
-                summary = { Text(certName ?: stringResource(R.string.custom_cert_not_selected)) },
+                summary = { Text(uiState.certName ?: stringResource(R.string.custom_cert_not_selected)) },
                 enabled = !applying,
                 onClick = { certPicker.launch(arrayOf("*/*")) },
             )
@@ -157,7 +132,7 @@ fun SettingsCustomCertificateScreen() {
         item {
             Preference(
                 title = { Text(stringResource(R.string.custom_cert_select_key)) },
-                summary = { Text(keyName ?: stringResource(R.string.custom_cert_not_selected)) },
+                summary = { Text(uiState.keyName ?: stringResource(R.string.custom_cert_not_selected)) },
                 enabled = !applying,
                 onClick = { keyPicker.launch(arrayOf("*/*")) },
             )
@@ -194,19 +169,8 @@ fun SettingsCustomCertificateScreen() {
             Preference(
                 title = {
                     Button(
-                        onClick = {
-                            val result = validation
-                            val service = stService
-                            if (result != null && result.canApply && service != null && !applying) {
-                                applying = true
-                                applyFailure = null
-                                service.replaceHttpsCertificate(result.certPem, result.keyPem) { outcome, detail ->
-                                    applying = false
-                                    applyFailure = onApplyOutcome(context, navigator, outcome, detail)
-                                }
-                            }
-                        },
-                        enabled = canApply,
+                        onClick = vm::onApplyClicked,
+                        enabled = uiState.canApply,
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                     ) {
                         Text(stringResource(R.string.custom_cert_apply))
@@ -243,7 +207,7 @@ fun SettingsCustomCertificateScreen() {
             Preference(
                 title = { Text(stringResource(R.string.custom_cert_reset_title)) },
                 summary = { Text(stringResource(R.string.custom_cert_reset_summary)) },
-                enabled = stService != null && !applying,
+                enabled = uiState.canReset,
                 onClick = { showResetDialog = true },
             )
         }
@@ -257,28 +221,7 @@ fun SettingsCustomCertificateScreen() {
             confirmButton = {
                 TextButton(onClick = {
                     showResetDialog = false
-                    val service = stService
-                    if (service != null && !applying) {
-                        applying = true
-                        applyFailure = null
-                        service.resetHttpsCertificate { outcome, detail ->
-                            applying = false
-                            applyFailure = if (isSuccess(outcome)) {
-                                Toast.makeText(
-                                    context.applicationContext,
-                                    R.string.custom_cert_reset_done,
-                                    Toast.LENGTH_LONG,
-                                ).show()
-                                navigator.navigateUp()
-                                null
-                            } else {
-                                ApplyFailure(
-                                    outcome ?: HttpsCertReplaceResult.FAILED,
-                                    detail,
-                                )
-                            }
-                        }
-                    }
+                    vm.onResetConfirmed()
                 }) { Text(stringResource(android.R.string.ok)) }
             },
             dismissButton = {
@@ -342,66 +285,13 @@ private fun checkTitle(check: CertificateValidator.Check): Int = when (check) {
     CertificateValidator.Check.KEY -> R.string.cert_check_key
 }
 
-/**
- * A failed apply, kept on screen rather than shown as a toast. The reason matters here — "Syncthing
- * generated its own certificate instead" tells the user something actionable that a disappearing
- * "Could not apply the certificate" does not — and a toast cannot carry the help link.
- */
-private data class ApplyFailure(
-    val outcome: HttpsCertReplaceResult,
-    val detail: String?,
-)
-
-/**
- * Stores an [ApplyFailure] as two plain strings so it survives a configuration change. The enum is
- * saved by name and looked up defensively — a name that no longer exists after an app update restores
- * as "no failure" rather than throwing during state restoration.
- */
-private val ApplyFailureSaver = listSaver<ApplyFailure?, String>(
-    save = { failure ->
-        failure?.let { listOf(it.outcome.name, it.detail.orEmpty()) } ?: emptyList()
-    },
-    restore = { saved ->
-        saved.takeIf { it.size == 2 }?.let { (name, detail) ->
-            runCatching { HttpsCertReplaceResult.valueOf(name) }
-                .getOrNull()
-                ?.let { ApplyFailure(it, detail.ifEmpty { null }) }
-        }
-    },
-)
-
 @Composable
-private fun applyFailureMessage(failure: ApplyFailure): String = when (failure.outcome) {
+private fun applyFailureMessage(failure: CustomCertApplyFailure): String = when (failure.outcome) {
     HttpsCertReplaceResult.FAILED_CERT_REJECTED ->
         stringResource(R.string.custom_cert_failed_rejected)
     HttpsCertReplaceResult.FAILED_NOT_ONLINE ->
         stringResource(R.string.custom_cert_failed_not_online)
     else -> stringResource(R.string.custom_cert_failed, failure.detail ?: "")
-}
-
-private fun isSuccess(outcome: HttpsCertReplaceResult?): Boolean =
-    outcome == HttpsCertReplaceResult.SUCCESS ||
-            outcome == HttpsCertReplaceResult.SUCCESS_PENDING_START
-
-/**
- * Reports the outcome of an apply. Success leaves the screen; failure stays put and is returned so it
- * can be rendered inline, because the reason is worth reading and acting on.
- */
-private fun onApplyOutcome(
-    context: Context,
-    navigator: Navigator<SettingsRoute>,
-    outcome: HttpsCertReplaceResult?,
-    detail: String?,
-): ApplyFailure? {
-    when (outcome) {
-        HttpsCertReplaceResult.SUCCESS ->
-            Toast.makeText(context.applicationContext, R.string.custom_cert_applied, Toast.LENGTH_LONG).show()
-        HttpsCertReplaceResult.SUCCESS_PENDING_START ->
-            Toast.makeText(context.applicationContext, R.string.custom_cert_applied_pending, Toast.LENGTH_LONG).show()
-        else -> return ApplyFailure(outcome ?: HttpsCertReplaceResult.FAILED, detail)
-    }
-    navigator.navigateUp()
-    return null
 }
 
 /**

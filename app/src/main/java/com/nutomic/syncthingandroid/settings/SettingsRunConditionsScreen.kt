@@ -48,7 +48,6 @@ import com.google.accompanist.permissions.PermissionStatus
 import com.google.accompanist.permissions.rememberPermissionState
 import com.nutomic.syncthingandroid.R
 import com.nutomic.syncthingandroid.service.Constants
-import com.nutomic.syncthingandroid.service.SyncthingService
 import me.zhanghai.compose.preference.ListPreference
 import me.zhanghai.compose.preference.Preference
 import me.zhanghai.compose.preference.PreferenceCategory
@@ -57,18 +56,21 @@ import me.zhanghai.compose.preference.TextFieldPreference
 import me.zhanghai.compose.preference.rememberPreferenceState
 
 
-fun EntryProviderScope<SettingsRoute>.settingsRunConditionsEntry() {
+fun EntryProviderScope<SettingsRoute>.settingsRunConditionsEntry(
+    onEvaluateRunConditions: () -> Unit,
+) {
     entry<SettingsRoute.RunConditions> {
-        SettingsRunConditionsScreen()
+        SettingsRunConditionsScreen(onEvaluateRunConditions = onEvaluateRunConditions)
     }
 }
 
 
 @Composable
-fun SettingsRunConditionsScreen() {
+fun SettingsRunConditionsScreen(
+    onEvaluateRunConditions: () -> Unit,
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val stService = LocalSyncthingService.current
 
     var pendingEvaluation by remember { mutableStateOf(false) }
 
@@ -96,10 +98,10 @@ fun SettingsRunConditionsScreen() {
     var sleepInterval by rememberPreferenceState(Constants.PREF_SLEEP_INTERVAL_MINUTES, "60")
 
 
-    DisposableEffect(lifecycleOwner, stService) {
+    DisposableEffect(lifecycleOwner, onEvaluateRunConditions) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP && pendingEvaluation && stService != null) {
-                stService.evaluateRunConditions()
+            if (event == Lifecycle.Event.ON_STOP && pendingEvaluation) {
+                onEvaluateRunConditions()
                 pendingEvaluation = false
             }
         }
@@ -107,8 +109,8 @@ fun SettingsRunConditionsScreen() {
         lifecycleOwner.lifecycle.addObserver(observer)
 
         onDispose {
-            if (pendingEvaluation && stService != null) {
-                stService.evaluateRunConditions()
+            if (pendingEvaluation) {
+                onEvaluateRunConditions()
                 pendingEvaluation = false
             }
             lifecycleOwner.lifecycle.removeObserver(observer)
@@ -165,7 +167,8 @@ fun SettingsRunConditionsScreen() {
                 enabled = runOnWifi && runOnSpecifiedSsid,
                 setPendingEvaluation = {
                     pendingEvaluation = true
-                }
+                },
+                onEvaluateRunConditions = onEvaluateRunConditions,
             )
         }
 
@@ -332,6 +335,7 @@ fun SettingsRunConditionsScreen() {
 private fun WifiSsidPreference(
     enabled: Boolean,
     setPendingEvaluation: () -> Unit,
+    onEvaluateRunConditions: () -> Unit,
 ) {
     val context = LocalContext.current
     val locationManager = context.applicationContext.getSystemService(Context.LOCATION_SERVICE) as LocationManager
@@ -355,9 +359,7 @@ private fun WifiSsidPreference(
                 Toast.LENGTH_LONG
             ).show()
         } else {
-            val intent = Intent(context, SyncthingService::class.java)
-                .setAction(SyncthingService.ACTION_REFRESH_NETWORK_INFO)
-            context.startService(intent)
+            onEvaluateRunConditions()
         }
     }
 

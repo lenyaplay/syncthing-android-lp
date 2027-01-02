@@ -18,7 +18,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.preference.PreferenceManager
 import com.nutomic.syncthingandroid.R
 import com.nutomic.syncthingandroid.SyncthingApp
-import com.nutomic.syncthingandroid.activities.SyncthingActivity
+import com.nutomic.syncthingandroid.activities.ThemedAppCompatActivity
 import com.nutomic.syncthingandroid.http.retrofit.DeviceRepository
 import com.nutomic.syncthingandroid.http.retrofit.DiskEventsRepository
 import com.nutomic.syncthingandroid.http.retrofit.FolderRepository
@@ -42,7 +42,7 @@ import kotlinx.coroutines.launch
 /**
  * Shows the list of recent changes to files and folders reported by the local Syncthing instance.
  */
-class RecentChangesActivity : SyncthingActivity() {
+class RecentChangesActivity : ThemedAppCompatActivity() {
 
     private var changes by mutableStateOf<List<RecentChange>>(emptyList())
 

@@ -6,13 +6,13 @@ import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.util.Log;
 
+import android.os.IBinder;
+
 import androidx.annotation.Nullable;
 
-import com.nutomic.syncthingandroid.R;
 import com.nutomic.syncthingandroid.SyncthingApp;
 import com.nutomic.syncthingandroid.http.retrofit.CustomRunConditionsApplier;
 import com.nutomic.syncthingandroid.http.retrofit.IgnoredConfigRepository;
-import com.nutomic.syncthingandroid.http.retrofit.ObjectSyncConditionChecker;
 import com.nutomic.syncthingandroid.http.retrofit.SyncStatusRepository;
 import com.nutomic.syncthingandroid.http.retrofit.SyncSummary;
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder;
@@ -117,19 +117,11 @@ public class SyncthingService extends Service {
     public static final String EXTRA_STOP_AFTER_CRASHED_NATIVE = ".SyncthingService" +
         ".EXTRA_STOP_AFTER_CRASHED_NATIVE";
 
-    public interface OnConfigTransferListener {
-        void onResult(boolean success);
-    }
-
-    private final SyncthingServiceBinder mBinder = new SyncthingServiceBinder(this);
-
     private @Nullable Job mStateObserverJob = null;
     private @Nullable SyncthingConnectionState mLastNotifiedConnectionState = null;
     private @Nullable Job mSyncSummaryJob = null;
     private int mLastOnlineDeviceCount = -1;
     private int mLastTotalSyncCompletion = -2;
-
-    private @Nullable RunConditionMonitor mRunConditionMonitor = null;
 
     @Inject
     NotificationHandler mNotificationHandler;
@@ -152,6 +144,8 @@ public class SyncthingService extends Service {
     @Inject
     SyncthingProcessController mProcessController;
     @Inject
+    RunConditionController mRunConditionController;
+    @Inject
     HttpsCertificateManager mHttpsCertificateManager;
 
     private volatile boolean mDestroyed = false;
@@ -169,15 +163,10 @@ public class SyncthingService extends Service {
             }
 
             @Override
-            public void reevaluateRunConditions() {
-                evaluateRunConditions();
-            }
-
-            @Override
-            public @Nullable ObjectSyncConditionChecker getObjectSyncConditionChecker() {
-                return mRunConditionMonitor != null
-                    ? mRunConditionMonitor::checkObjectSyncConditions
-                    : null;
+            public void refreshNotification() {
+                if (!mDestroyed && mNotificationHandler != null) {
+                    mNotificationHandler.updatePersistentNotification(SyncthingService.this);
+                }
             }
         };
 
@@ -239,20 +228,20 @@ public class SyncthingService extends Service {
             return START_NOT_STICKY;
         }
 
-        // Run condition monitor is enabled.
-        if (mRunConditionMonitor == null) {
-            /**
-             * Instantiate the run condition monitor on first onStartCommand and
-             * enable callback on run condition change affecting the final decision to
-             * run/terminate syncthing. After initial run conditions are collected
-             * the first decision is sent to SyncthingProcessController.
-             */
-            mRunConditionMonitor = new RunConditionMonitor(
-                SyncthingService.this,
-                mProcessController::onShouldRunDecisionChanged,
-                monitor -> mProcessController.applyCustomRunConditions(
-                    monitor::checkObjectSyncConditions));
-        }
+        /**
+         * Start the application-scoped run condition monitor on first onStartCommand (idempotent).
+         * After initial run conditions are collected, decisions are forwarded to
+         * SyncthingProcessController.
+         */
+        mRunConditionController.start(
+            shouldRun -> {
+                mProcessController.onShouldRunDecisionChanged(shouldRun);
+                return kotlin.Unit.INSTANCE;
+            },
+            checker -> {
+                mProcessController.applyCustomRunConditions(checker);
+                return kotlin.Unit.INSTANCE;
+            });
         mNotificationHandler.updatePersistentNotification(this);
 
         if (intent == null) {
@@ -269,9 +258,7 @@ public class SyncthingService extends Service {
         } else if (ACTION_RESET_DELTAS.equals(intent.getAction())) {
             mProcessController.requestResetDeltas();
         } else if (ACTION_REFRESH_NETWORK_INFO.equals(intent.getAction())) {
-            if (mRunConditionMonitor != null) {
-                mRunConditionMonitor.updateShouldRunDecision();
-            }
+            mRunConditionController.evaluate();
         } else if (ACTION_IGNORE_DEVICE.equals(intent.getAction())) {
             String deviceId = intent.getStringExtra(EXTRA_DEVICE_ID);
             mIgnoredConfigRepository.ignoreDeviceAsync(
@@ -308,24 +295,24 @@ public class SyncthingService extends Service {
     }
 
     @Override
-    public SyncthingServiceBinder onBind(Intent intent) {
-        return mBinder;
+    public @Nullable IBinder onBind(Intent intent) {
+        return null;
     }
 
     /**
      * Stops the native binary.
-     * Shuts down RunConditionMonitor instance.
+     * Shuts down RunConditionController monitoring.
      */
     @Override
     public void onDestroy() {
         Log.d(TAG, "onDestroy");
         mDestroyed = true;
-        if (mRunConditionMonitor != null) {
+        if (mRunConditionController != null) {
             /**
-             * Shut down the OnShouldRunChangedListener so we won't get interrupted by run
+             * Stop run condition monitoring so we won't get interrupted by run
              * condition events that occur during shutdown.
              */
-            mRunConditionMonitor.shutdown();
+            mRunConditionController.stop();
         }
         if (mCustomRunConditionsApplier != null) {
             mCustomRunConditionsApplier.clearPending();
@@ -357,18 +344,6 @@ public class SyncthingService extends Service {
             mStateObserverJob = null;
         }
         super.onDestroy();
-    }
-
-    /**
-     * Force re-evaluating run conditions immediately e.g. after
-     * preferences were modified by {@link ../activities/SettingsActivity#onStop}.
-     */
-    public void evaluateRunConditions() {
-        if (mRunConditionMonitor == null) {
-            return;
-        }
-        Log.d(TAG, "Forced re-evaluating run conditions ...");
-        mRunConditionMonitor.updateShouldRunDecision();
     }
 
     /**
@@ -405,41 +380,6 @@ public class SyncthingService extends Service {
         return mSyncStatusRepository.getSyncSummary().getValue();
     }
 
-    public NotificationHandler getNotificationHandler() {
-        return mNotificationHandler;
-    }
-
-    public String getRunDecisionExplanation() {
-        if (mRunConditionMonitor != null) {
-            return mRunConditionMonitor.getRunDecisionExplanation();
-        }
-
-        // mRunConditionMonitor == null
-        return getResources().getString(R.string.reason_run_condition_monitor_not_instantiated);
-    }
-
-    public void exportConfig(OnConfigTransferListener listener) {
-        mProcessController.exportConfig(listener);
-    }
-
-    public void importConfig(OnConfigTransferListener listener) {
-        mProcessController.importConfig(listener);
-    }
-
-    public void replaceHttpsCertificate(byte[] certPem,
-                                        byte[] keyPem,
-                                        OnHttpsCertReplaceResultListener listener) {
-        mHttpsCertificateManager.replaceHttpsCertificate(
-            certPem,
-            keyPem,
-            mProcessController,
-            listener);
-    }
-
-    public void resetHttpsCertificate(OnHttpsCertReplaceResultListener listener) {
-        mHttpsCertificateManager.resetHttpsCertificate(mProcessController, listener);
-    }
-
     private void LogV(String logMessage) {
         if (ENABLE_VERBOSE_LOG) {
             Log.v(TAG, logMessage);
@@ -454,6 +394,9 @@ public class SyncthingService extends Service {
         writer.println("st.state=" + getConnectionState());
         writer.println("st.shouldRun=" + (mProcessController != null && mProcessController.getShouldRun()));
         writer.println("st.apiOnline=" + mSyncthingClientHolder.isOnline());
-        writer.println("st.reason=" + getRunDecisionExplanation().replace("\n", " | "));
+        String reason = mRunConditionController != null
+            ? mRunConditionController.getRunDecision().getValue().getExplanation()
+            : "";
+        writer.println("st.reason=" + reason.replace("\n", " | "));
     }
 }

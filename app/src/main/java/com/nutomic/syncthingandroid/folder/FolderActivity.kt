@@ -24,15 +24,14 @@ import com.nutomic.syncthingandroid.activities.FolderPickerActivity
 import com.nutomic.syncthingandroid.activities.FolderTypeDialogActivity
 import com.nutomic.syncthingandroid.activities.PullOrderDialogActivity
 import com.nutomic.syncthingandroid.activities.SyncConditionsActivity
-import com.nutomic.syncthingandroid.activities.SyncthingActivity
+import com.nutomic.syncthingandroid.activities.ThemedAppCompatActivity
 import com.nutomic.syncthingandroid.activities.VersioningDialogActivity
 import com.nutomic.syncthingandroid.http.retrofit.DeviceRepository
 import com.nutomic.syncthingandroid.http.retrofit.FolderRepository
 import com.nutomic.syncthingandroid.service.Constants
+import com.nutomic.syncthingandroid.service.NotificationHandler
 import com.nutomic.syncthingandroid.service.RunConditionMonitor.ACTION_SYNC_TRIGGER_FIRED
 import com.nutomic.syncthingandroid.service.RunConditionMonitor.EXTRA_BEGIN_ACTIVE_TIME_WINDOW
-import com.nutomic.syncthingandroid.service.SyncthingService
-import com.nutomic.syncthingandroid.service.SyncthingServiceBinder
 import com.nutomic.syncthingandroid.util.FileUtils
 import com.nutomic.syncthingandroid.util.FileUtils.ExternalStorageDirType
 import com.nutomic.syncthingandroid.util.Util
@@ -42,11 +41,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Shows folder details and allows changing them. */
-class FolderActivity : SyncthingActivity() {
+class FolderActivity : ThemedAppCompatActivity() {
 
     @Inject lateinit var preferences: SharedPreferences
     @Inject lateinit var folderRepository: FolderRepository
     @Inject lateinit var deviceRepository: DeviceRepository
+    @Inject lateinit var notificationHandler: NotificationHandler
     private val viewModel: FolderViewModel by viewModels {
         FolderViewModel.factory(
             sharedPreferences = preferences,
@@ -130,6 +130,7 @@ class FolderActivity : SyncthingActivity() {
         super.onCreate(savedInstanceState)
 
         observeEffects()
+        cancelConsentNotification()
         onBackPressedDispatcher.addCallback(this, backPressedCallback)
 
         setContent {
@@ -149,25 +150,18 @@ class FolderActivity : SyncthingActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        cancelConsentNotificationFrom(service)
+        cancelConsentNotification()
     }
 
-    override fun onServiceConnected(componentName: ComponentName, iBinder: IBinder) {
-        super.onServiceConnected(componentName, iBinder)
-        val syncthingService = (iBinder as SyncthingServiceBinder).service
-        cancelConsentNotificationFrom(syncthingService)
-    }
-
-    private fun cancelConsentNotificationFrom(syncthingService: SyncthingService?) {
-        val handler = syncthingService?.notificationHandler ?: return
+    private fun cancelConsentNotification() {
         val tag = intent.getStringExtra(EXTRA_NOTIFICATION_TAG)
         if (!tag.isNullOrEmpty()) {
-            handler.cancelConsentNotification(tag)
+            notificationHandler.cancelConsentNotification(tag)
         } else {
             val deviceId = intent.getStringExtra(EXTRA_DEVICE_ID)
             val folderId = intent.getStringExtra(EXTRA_FOLDER_ID)
             if (!deviceId.isNullOrEmpty() && !folderId.isNullOrEmpty()) {
-                handler.cancelPendingFolderNotification(deviceId, folderId)
+                notificationHandler.cancelPendingFolderNotification(deviceId, folderId)
             }
         }
     }

@@ -18,15 +18,14 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.nutomic.syncthingandroid.SyncthingApp
 import com.nutomic.syncthingandroid.activities.QRScannerActivity
 import com.nutomic.syncthingandroid.activities.SyncConditionsActivity
-import com.nutomic.syncthingandroid.activities.SyncthingActivity
+import com.nutomic.syncthingandroid.activities.ThemedAppCompatActivity
 import com.nutomic.syncthingandroid.folder.FolderActivity
 import com.nutomic.syncthingandroid.fragments.DeviceIdDialogFragment
 import com.nutomic.syncthingandroid.http.retrofit.DeviceRepository
 import com.nutomic.syncthingandroid.http.retrofit.FolderRepository
 import com.nutomic.syncthingandroid.http.retrofit.OptionsRepository
 import com.nutomic.syncthingandroid.service.Constants
-import com.nutomic.syncthingandroid.service.SyncthingService
-import com.nutomic.syncthingandroid.service.SyncthingServiceBinder
+import com.nutomic.syncthingandroid.service.NotificationHandler
 import com.nutomic.syncthingandroid.util.Util
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
@@ -34,12 +33,13 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Shows device details and allows changing them. */
-class DeviceActivity : SyncthingActivity() {
+class DeviceActivity : ThemedAppCompatActivity() {
 
     @Inject lateinit var preferences: SharedPreferences
     @Inject lateinit var deviceRepository: DeviceRepository
     @Inject lateinit var folderRepository: FolderRepository
     @Inject lateinit var optionsRepository: OptionsRepository
+    @Inject lateinit var notificationHandler: NotificationHandler
 
     private val viewModel: DeviceViewModel by viewModels {
         DeviceViewModel.factory(
@@ -77,6 +77,7 @@ class DeviceActivity : SyncthingActivity() {
         super.onCreate(savedInstanceState)
 
         observeEffects()
+        cancelConsentNotification()
         onBackPressedDispatcher.addCallback(this, backPressedCallback)
 
         val showQrScanner = !Util.isRunningOnTV(this)
@@ -93,22 +94,15 @@ class DeviceActivity : SyncthingActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        cancelConsentNotificationFrom(service)
+        cancelConsentNotification()
     }
 
-    override fun onServiceConnected(componentName: ComponentName, iBinder: IBinder) {
-        super.onServiceConnected(componentName, iBinder)
-        val syncthingService = (iBinder as SyncthingServiceBinder).service
-        cancelConsentNotificationFrom(syncthingService)
-    }
-
-    private fun cancelConsentNotificationFrom(syncthingService: SyncthingService?) {
-        val handler = syncthingService?.notificationHandler ?: return
+    private fun cancelConsentNotification() {
         val tag = intent.getStringExtra(EXTRA_NOTIFICATION_TAG)
         if (!tag.isNullOrEmpty()) {
-            handler.cancelConsentNotification(tag)
+            notificationHandler.cancelConsentNotification(tag)
         } else {
-            intent.getStringExtra(EXTRA_DEVICE_ID)?.let(handler::cancelPendingDeviceNotification)
+            intent.getStringExtra(EXTRA_DEVICE_ID)?.let(notificationHandler::cancelPendingDeviceNotification)
         }
     }
 

@@ -17,11 +17,9 @@ fun EntryProviderScope<SettingsRoute>.settingsRootEntry() {
 @Composable
 fun SettingsRootScreen() {
     val navigator = LocalSettingsNavigator.current
-    val stService = LocalSyncthingService.current
     val connectionState = LocalSyncthingConnectionState.current
 
-    val isSyncthingOptionsEnabled =
-        stService != null && connectionState is SyncthingConnectionState.Online
+    val isSyncthingOptionsEnabled = connectionState is SyncthingConnectionState.Online
 
     SettingsScaffold(
         title = stringResource(R.string.settings_title),

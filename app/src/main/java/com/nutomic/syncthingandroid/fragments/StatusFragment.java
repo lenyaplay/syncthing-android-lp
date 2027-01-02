@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.os.Handler;
 import androidx.annotation.Nullable;
+import androidx.fragment.app.FragmentActivity;
 import androidx.fragment.app.ListFragment;
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 import android.text.TextUtils;
@@ -20,7 +21,6 @@ import android.widget.ArrayAdapter;
 import com.nutomic.syncthingandroid.R;
 import com.nutomic.syncthingandroid.SyncthingApp;
 import com.nutomic.syncthingandroid.activities.MainActivity;
-import com.nutomic.syncthingandroid.activities.SyncthingActivity;
 import com.nutomic.syncthingandroid.http.retrofit.SyncStatusRepository;
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder;
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingConnectionState;
@@ -29,7 +29,7 @@ import com.nutomic.syncthingandroid.http.retrofit.data.dto.SystemStatusDto;
 import com.nutomic.syncthingandroid.model.Connection;
 import com.nutomic.syncthingandroid.service.AppPrefs;
 import com.nutomic.syncthingandroid.service.Constants;
-import com.nutomic.syncthingandroid.service.SyncthingService;
+import com.nutomic.syncthingandroid.service.RunConditionController;
 import com.nutomic.syncthingandroid.settings.SettingsActivity;
 import com.nutomic.syncthingandroid.util.Util;
 import com.nutomic.syncthingandroid.views.SegmentedButton;
@@ -58,6 +58,7 @@ public class StatusFragment extends ListFragment {
     @Inject SyncthingClientHolder mClientHolder;
     @Inject SyncStatusRepository mSyncStatusRepository;
     @Inject SystemRepository mSystemRepository;
+    @Inject RunConditionController mRunConditionController;
 
     private Runnable mRestApiQueryRunnable = new Runnable() {
         @Override
@@ -197,12 +198,8 @@ public class StatusFragment extends ListFragment {
     };
 
     private void updateStatus() {
-        SyncthingActivity syncthingActivity = (SyncthingActivity) getActivity();
-        if (syncthingActivity == null || getView() == null || syncthingActivity.isFinishing()) {
-            return;
-        }
-        SyncthingService syncthingService = syncthingActivity.getService();
-        if (syncthingService == null) {
+        FragmentActivity activity = getActivity();
+        if (activity == null || getView() == null || activity.isFinishing()) {
             return;
         }
 
@@ -225,8 +222,9 @@ public class StatusFragment extends ListFragment {
         if (state instanceof SyncthingConnectionState.Online
                 || state instanceof SyncthingConnectionState.Offline.Disabled
                 || state instanceof SyncthingConnectionState.Transitioning.Stopping) {
+            String explanation = mRunConditionController.getRunDecision().getValue().getExplanation();
             statusItems.add(getString(R.string.reason) + "\n" +
-                "- " + syncthingService.getRunDecisionExplanation().trim().replace("\n", "\n- "));
+                "- " + explanation.trim().replace("\n", "\n- "));
         }
 
         // Add status holders refreshed by callbacks to the list.

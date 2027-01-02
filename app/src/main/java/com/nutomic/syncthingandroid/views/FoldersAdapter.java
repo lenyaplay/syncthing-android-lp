@@ -19,11 +19,11 @@ import androidx.core.content.ContextCompat;
 import com.nutomic.syncthingandroid.R;
 import com.nutomic.syncthingandroid.http.retrofit.SyncStatusRepository;
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder;
+import com.nutomic.syncthingandroid.http.retrofit.SystemRepository;
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto;
 import com.nutomic.syncthingandroid.model.CachedFolderStatus;
 import com.nutomic.syncthingandroid.model.FolderStatus;
 import com.nutomic.syncthingandroid.service.Constants;
-import com.nutomic.syncthingandroid.service.SyncthingService;
 import com.nutomic.syncthingandroid.util.FileUtils;
 import com.nutomic.syncthingandroid.util.Util;
 
@@ -42,15 +42,18 @@ public class FoldersAdapter extends ArrayAdapter<FolderConfigDto> {
     private final Context mContext;
     private final SyncthingClientHolder mClientHolder;
     private final SyncStatusRepository mSyncStatusRepository;
+    private final SystemRepository mSystemRepository;
 
     public FoldersAdapter(
             Context context,
             SyncthingClientHolder clientHolder,
-            SyncStatusRepository syncStatusRepository) {
+            SyncStatusRepository syncStatusRepository,
+            SystemRepository systemRepository) {
         super(context, 0);
         mContext = context;
         mClientHolder = clientHolder;
         mSyncStatusRepository = syncStatusRepository;
+        mSystemRepository = systemRepository;
     }
 
     static class ViewHolder {
@@ -332,11 +335,9 @@ public class FoldersAdapter extends ArrayAdapter<FolderConfigDto> {
                 .setTitle(R.string.override_changes)
                 .setMessage(R.string.override_changes_question)
                 .setPositiveButton(android.R.string.ok, (dialogInterface, i) -> {
-                    // Send "Override changes" through our service to the REST API.
-                    Intent intent = new Intent(mContext, SyncthingService.class)
-                            .putExtra(SyncthingService.EXTRA_FOLDER_ID, folder.getId());
-                    intent.setAction(SyncthingService.ACTION_OVERRIDE_CHANGES);
-                    mContext.startService(intent);
+                    if (mClientHolder.isOnline()) {
+                        mSystemRepository.overrideFolderAsync(folder.getId());
+                    }
                 })
                 .setNegativeButton(android.R.string.no, (dialogInterface, i) -> {});
         confirmDialog.show();
@@ -347,11 +348,9 @@ public class FoldersAdapter extends ArrayAdapter<FolderConfigDto> {
                 .setTitle(R.string.revert_local_changes)
                 .setMessage(R.string.revert_local_changes_question)
                 .setPositiveButton(android.R.string.ok, (dialogInterface, i) -> {
-                    // Send "Revert local changes" through our service to the REST API.
-                    Intent intent = new Intent(mContext, SyncthingService.class)
-                            .putExtra(SyncthingService.EXTRA_FOLDER_ID, folder.getId());
-                    intent.setAction(SyncthingService.ACTION_REVERT_LOCAL_CHANGES);
-                    mContext.startService(intent);
+                    if (mClientHolder.isOnline()) {
+                        mSystemRepository.revertFolderAsync(folder.getId());
+                    }
                 })
                 .setNegativeButton(android.R.string.no, (dialogInterface, i) -> {});
         confirmDialog.show();

@@ -105,6 +105,10 @@ fun SettingsNavDisplay(
     settingsSyncthingOptionsViewModel: () -> SettingsSyncthingOptionsViewModel,
     userInterfaceViewModel: () -> SettingsUserInterfaceViewModel,
     importExportViewModel: () -> SettingsImportExportViewModel,
+    customCertificateViewModel: () -> SettingsCustomCertificateViewModel,
+    onEvaluateRunConditions: () -> Unit,
+    onResetDatabase: () -> Unit,
+    onResetDeltas: () -> Unit,
     backStack: NavBackStack<SettingsRoute>
 ) {
     val navigator = LocalSettingsNavigator.current
@@ -114,13 +118,16 @@ fun SettingsNavDisplay(
         onBack = { navigator.navigateBack() },
         entryProvider = entryProvider {
             settingsRootEntry()
-            settingsRunConditionsEntry()
+            settingsRunConditionsEntry(onEvaluateRunConditions)
             settingsUserInterfaceEntry(userInterfaceViewModel)
             settingsBehaviorEntry()
             settingsSyncthingOptionsEntry(settingsSyncthingOptionsViewModel)
-            settingsCustomCertificateEntry()
+            settingsCustomCertificateEntry(customCertificateViewModel)
             settingsImportExportEntry(importExportViewModel)
-            settingsTroubleshootingEntry()
+            settingsTroubleshootingEntry(
+                onResetDatabase = onResetDatabase,
+                onResetDeltas = onResetDeltas,
+            )
             settingsExperimentalEntry()
             settingsAboutEntry(aboutViewModel)
             licensesEntry()

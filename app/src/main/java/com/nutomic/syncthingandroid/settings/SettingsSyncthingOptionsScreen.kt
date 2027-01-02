@@ -31,7 +31,6 @@ import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.GuiConfigDto
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.OptionsConfigDto
 import com.nutomic.syncthingandroid.service.Constants
-import com.nutomic.syncthingandroid.service.SyncthingService
 import com.nutomic.syncthingandroid.settings.syncthingoptions.SettingsSyncthingOptionsEffect
 import com.nutomic.syncthingandroid.settings.syncthingoptions.SettingsSyncthingOptionsViewModel
 import com.nutomic.syncthingandroid.util.FileUtils
@@ -62,7 +61,6 @@ fun SettingsSyncthingOptionsScreen(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboard.current
-    val stService = LocalSyncthingService.current
     val scope = LocalActivityScope.current
     val navigator = LocalSettingsNavigator.current
 
@@ -317,7 +315,7 @@ fun SettingsSyncthingOptionsScreen(
                 summary = { Text(stringResource(R.string.webui_custom_cert_summary)) },
                 onClick = { navigator.navigateTo(SettingsRoute.CustomCertificate) },
                 // The custom certificate only matters when the GUI is served over HTTPS.
-                enabled = stService != null && Constants.osSupportsTLS12(),
+                enabled = Constants.osSupportsTLS12(),
             )
         }
         item {

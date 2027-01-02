@@ -24,7 +24,7 @@ import com.nutomic.syncthingandroid.util.Util;
 /**
  * Holds a WebView that shows the web ui of the local syncthing instance.
  */
-public class WebViewActivity extends SyncthingActivity {
+public class WebViewActivity extends ThemedAppCompatActivity {
 
     public static final String EXTRA_WEB_URL =
             ".activities.WebViewActivity.WEB_URL";

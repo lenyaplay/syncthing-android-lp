@@ -23,6 +23,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -31,6 +34,7 @@ import java.net.URL
 import java.security.KeyManagementException
 import java.security.NoSuchAlgorithmException
 import java.security.SecureRandom
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
 import javax.net.ssl.SSLContext
@@ -49,6 +53,7 @@ class SyncthingProcessController internal constructor(
     private val startupCoordinator: SyncthingStartupCoordinator,
     private val notificationHandler: NotificationHandler,
     private val configBackupManager: ConfigBackupManager,
+    private val runConditionController: RunConditionController,
     private val appScope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher,
     private val mainDispatcher: CoroutineDispatcher,
@@ -72,6 +77,7 @@ class SyncthingProcessController internal constructor(
         startupCoordinator: SyncthingStartupCoordinator,
         notificationHandler: NotificationHandler,
         configBackupManager: ConfigBackupManager,
+        runConditionController: RunConditionController,
         @ApplicationScope appScope: CoroutineScope,
     ) : this(
         preferences = preferences,
@@ -81,6 +87,7 @@ class SyncthingProcessController internal constructor(
         startupCoordinator = startupCoordinator,
         notificationHandler = notificationHandler,
         configBackupManager = configBackupManager,
+        runConditionController = runConditionController,
         appScope = appScope,
         ioDispatcher = Dispatchers.IO,
         mainDispatcher = Dispatchers.Main,
@@ -98,8 +105,7 @@ class SyncthingProcessController internal constructor(
 
     interface ServiceHost {
         fun requestStopSelf()
-        fun reevaluateRunConditions()
-        fun getObjectSyncConditionChecker(): ObjectSyncConditionChecker?
+        fun refreshNotification()
     }
 
     internal interface ProcessHandle {
@@ -165,14 +171,13 @@ class SyncthingProcessController internal constructor(
         data class ResetDatabase(val sessionGen: Long) : ProcessCommand
         data class ResetDeltas(val sessionGen: Long) : ProcessCommand
         data class RunMaintenance(
-            val sessionGen: Long,
             val ioTask: () -> Boolean,
             val reevaluateRunConditions: Boolean,
-            val listener: SyncthingService.OnConfigTransferListener,
+            val result: CompletableDeferred<Boolean>,
         ) : ProcessCommand
 
         data class CertMutation(
-            val sessionGen: Long,
+            val isCancelled: AtomicBoolean,
             val ioMutation: () -> Unit,
             val onWriteErrorRollback: () -> Unit,
             val onPendingStartCleanup: () -> Unit,
@@ -181,7 +186,6 @@ class SyncthingProcessController internal constructor(
         ) : ProcessCommand
 
         data class CertRollback(
-            val sessionGen: Long,
             val ioRollback: () -> Unit,
             val result: CompletableDeferred<Unit>,
         ) : ProcessCommand
@@ -208,11 +212,11 @@ class SyncthingProcessController internal constructor(
 
     private val commandChannel = Channel<ProcessCommand>(Channel.UNLIMITED)
 
+    private val _isServiceAttached = MutableStateFlow(false)
+    val isServiceAttached: StateFlow<Boolean> = _isServiceAttached.asStateFlow()
+
     val shouldRun: Boolean
         get() = synchronized(stateLock) { desiredShouldRun }
-
-    override val isDestroyed: Boolean
-        get() = synchronized(stateLock) { attachedHost == null }
 
     init {
         appScope.launch(ioDispatcher) {
@@ -235,6 +239,7 @@ class SyncthingProcessController internal constructor(
             stoppingForConfigError = false
             desiredShouldRun = false
             handledForceStopSeq = forceStopSeq
+            _isServiceAttached.value = true
         }
         // Keep restartHandler lock-free: SyncthingClientHolder invokes it while holding its own lock.
         clientHolder.setRestartHandler { requestRestart() }
@@ -253,6 +258,7 @@ class SyncthingProcessController internal constructor(
             waitingForStartupJob?.cancel()
             waitingForStartupJob = null
             proc = activeProcess
+            _isServiceAttached.value = false
         }
         clientHolder.setRestartHandler(null)
         startupCoordinator.cancel()
@@ -337,8 +343,18 @@ class SyncthingProcessController internal constructor(
         }
     }
 
+    fun refreshNotification() {
+        val host = synchronized(stateLock) { attachedHost } ?: return
+        appScope.launch(mainDispatcher) {
+            val current = synchronized(stateLock) { attachedHost }
+            if (current === host) {
+                current.refreshNotification()
+            }
+        }
+    }
+
     fun requestResetDatabase() {
-        val gen = currentSessionGen() ?: return
+        val gen = synchronized(stateLock) { sessionGeneration }
         commandChannel.trySend(ProcessCommand.ResetDatabase(gen))
     }
 
@@ -347,44 +363,32 @@ class SyncthingProcessController internal constructor(
         commandChannel.trySend(ProcessCommand.ResetDeltas(gen))
     }
 
-    fun exportConfig(listener: SyncthingService.OnConfigTransferListener) {
-        val gen = currentSessionGen()
-        if (gen == null) {
-            appScope.launch(mainDispatcher) { listener.onResult(false) }
-            return
-        }
+    suspend fun exportConfig(): Boolean {
+        val deferred = CompletableDeferred<Boolean>()
         commandChannel.trySend(
             ProcessCommand.RunMaintenance(
-                sessionGen = gen,
                 ioTask = configBackupManager::exportConfigFiles,
                 reevaluateRunConditions = false,
-                listener = listener,
+                result = deferred,
             ),
         )
+        return deferred.await()
     }
 
-    fun importConfig(listener: SyncthingService.OnConfigTransferListener) {
-        val gen = currentSessionGen()
-        if (gen == null) {
-            appScope.launch(mainDispatcher) { listener.onResult(false) }
-            return
-        }
+    suspend fun importConfig(): Boolean {
         // Precheck zip file I/O on background dispatcher before stopping the native binary.
-        appScope.launch(ioDispatcher) {
-            val validated = configBackupManager.validateBackupZip()
-            if (validated == null) {
-                withContext(mainDispatcher) { listener.onResult(false) }
-                return@launch
-            }
-            commandChannel.trySend(
-                ProcessCommand.RunMaintenance(
-                    sessionGen = gen,
-                    ioTask = { configBackupManager.extractImportedConfig(validated) },
-                    reevaluateRunConditions = true,
-                    listener = listener,
-                ),
-            )
-        }
+        val validated = withContext(ioDispatcher) {
+            configBackupManager.validateBackupZip()
+        } ?: return false
+        val deferred = CompletableDeferred<Boolean>()
+        commandChannel.trySend(
+            ProcessCommand.RunMaintenance(
+                ioTask = { configBackupManager.extractImportedConfig(validated) },
+                reevaluateRunConditions = true,
+                result = deferred,
+            ),
+        )
+        return deferred.await()
     }
 
     override suspend fun runCertMutation(
@@ -393,11 +397,11 @@ class SyncthingProcessController internal constructor(
         onPendingStartCleanup: () -> Unit,
         onAbortRollback: () -> Unit,
     ): HttpsCertificateManager.CertMutationOutcome {
-        val gen = currentSessionGen() ?: return HttpsCertificateManager.CertMutationOutcome.FailedNotOnline
+        val cancelled = AtomicBoolean(false)
         val deferred = CompletableDeferred<HttpsCertificateManager.CertMutationOutcome>()
         commandChannel.trySend(
             ProcessCommand.CertMutation(
-                sessionGen = gen,
+                isCancelled = cancelled,
                 ioMutation = ioMutation,
                 onWriteErrorRollback = onWriteErrorRollback,
                 onPendingStartCleanup = onPendingStartCleanup,
@@ -405,18 +409,19 @@ class SyncthingProcessController internal constructor(
                 result = deferred,
             ),
         )
-        return deferred.await()
+        return try {
+            deferred.await()
+        } catch (e: CancellationException) {
+            cancelled.set(true)
+            deferred.cancel(e)
+            throw e
+        }
     }
 
     override suspend fun runCertRollback(ioRollback: () -> Unit) {
-        val gen = currentSessionGen() ?: run {
-            withContext(ioDispatcher) { ioRollback() }
-            return
-        }
         val deferred = CompletableDeferred<Unit>()
         commandChannel.trySend(
             ProcessCommand.CertRollback(
-                sessionGen = gen,
                 ioRollback = ioRollback,
                 result = deferred,
             ),
@@ -564,26 +569,35 @@ class SyncthingProcessController internal constructor(
     }
 
     private suspend fun handleResetDatabase(sessionGen: Long) {
-        if (!isSessionActiveAndNotForceStopped(sessionGen) || clientHolder.isMaintenance) {
+        val wasAttached = synchronized(stateLock) {
+            attachedHost != null && sessionGeneration == sessionGen && forceStopSeq <= handledForceStopSeq
+        }
+        if (clientHolder.isMaintenance) {
             return
         }
-        if (clientHolder.isStarting) {
+        if (wasAttached && clientHolder.isStarting) {
             if (!awaitStartupSettled(sessionGen) || clientHolder.isMaintenance) {
                 return
             }
         }
         Log.i(TAG, "Invoking reset of database")
         if (!clientHolder.isOffline) {
-            shutdownBinaryLocked(keepRestarting = currentShouldRun(), markOffline = false)
+            shutdownBinaryLocked(
+                keepRestarting = wasAttached && currentShouldRun(),
+                markOffline = false,
+            )
         }
         var willRestart = false
         clientHolder.markMaintenance()
         try {
             withContext(ioDispatcher) { resetDatabaseRunner() }
-            if (isSessionActiveAndNotForceStopped(sessionGen) && currentShouldRun()) {
+            val liveGen = synchronized(stateLock) {
+                if (attachedHost != null && forceStopSeq <= handledForceStopSeq) sessionGeneration else null
+            }
+            if (liveGen != null && currentShouldRun()) {
                 willRestart = true
                 clientHolder.markRestarting()
-                launchBinaryLocked(sessionGen, SyncthingRunnable.Command.main)
+                launchBinaryLocked(liveGen, SyncthingRunnable.Command.main)
             }
         } finally {
             if (!willRestart && !clientHolder.isError) {
@@ -624,16 +638,19 @@ class SyncthingProcessController internal constructor(
     }
 
     private suspend fun handleRunMaintenance(command: ProcessCommand.RunMaintenance) {
-        if (!isSessionActiveAndNotForceStopped(command.sessionGen) ||
-            clientHolder.isMaintenance ||
-            clientHolder.isStarting
-        ) {
+        if (clientHolder.isMaintenance || clientHolder.isStarting) {
             Log.w(TAG, "runWithSyncthingStopped: Busy or starting, aborting")
-            withContext(mainDispatcher) { command.listener.onResult(false) }
+            command.result.complete(false)
             return
         }
+        val wasAttachedAndActive = synchronized(stateLock) {
+            attachedHost != null && forceStopSeq <= handledForceStopSeq
+        }
         if (!clientHolder.isOffline) {
-            shutdownBinaryLocked(keepRestarting = currentShouldRun(), markOffline = false)
+            shutdownBinaryLocked(
+                keepRestarting = wasAttachedAndActive && currentShouldRun(),
+                markOffline = false,
+            )
         }
         clientHolder.markMaintenance()
 
@@ -642,159 +659,227 @@ class SyncthingProcessController internal constructor(
         try {
             success = withContext(ioDispatcher) { command.ioTask() }
         } catch (e: CancellationException) {
+            clientHolder.markOffline()
+            command.result.cancel(e)
             throw e
         } catch (e: Throwable) {
             taskError = e
         }
 
-        var abortedForConfigError = false
-        if (isSessionActiveAndNotForceStopped(command.sessionGen)) {
-            val host = synchronized(stateLock) { attachedHost }
-            if (command.reevaluateRunConditions && host != null) {
-                withContext(mainDispatcher) { host.reevaluateRunConditions() }
+        try {
+            var abortedForConfigError = false
+            val liveSessionGen = synchronized(stateLock) {
+                if (attachedHost != null && forceStopSeq <= handledForceStopSeq) {
+                    sessionGeneration
+                } else {
+                    null
+                }
             }
-            if (isSessionActiveAndNotForceStopped(command.sessionGen) && host != null) {
-                if (command.reevaluateRunConditions && currentShouldRun()) {
-                    val checker = withContext(mainDispatcher) { host.getObjectSyncConditionChecker() }
-                    if (checker != null) {
-                        val error =
-                            customRunConditionsApplier.applyOfflineForStoppedBinary(checker)
-                                .exceptionOrNull()
-                        if (error is ConfigXml.OpenConfigException) {
-                            handleOpenConfigError(
-                                command.sessionGen,
-                                "runWithSyncthingStopped:OpenConfigException",
-                            )
-                            abortedForConfigError = true
-                        } else if (error != null) {
-                            Log.w(
-                                TAG,
-                                "runWithSyncthingStopped: Failed to apply custom run conditions",
-                                error,
-                            )
+            if (liveSessionGen != null) {
+                if (command.reevaluateRunConditions) {
+                    withContext(mainDispatcher) { runConditionController.evaluate() }
+                }
+                if (isSessionActiveAndNotForceStopped(liveSessionGen)) {
+                    if (command.reevaluateRunConditions && currentShouldRun()) {
+                        val checker = withContext(mainDispatcher) {
+                            runConditionController.getObjectSyncConditionChecker()
+                        }
+                        if (checker != null) {
+                            val error =
+                                customRunConditionsApplier.applyOfflineForStoppedBinary(checker)
+                                    .exceptionOrNull()
+                            if (error is ConfigXml.OpenConfigException) {
+                                handleOpenConfigError(
+                                    liveSessionGen,
+                                    "runWithSyncthingStopped:OpenConfigException",
+                                )
+                                abortedForConfigError = true
+                            } else if (error != null) {
+                                Log.w(
+                                    TAG,
+                                    "runWithSyncthingStopped: Failed to apply custom run conditions",
+                                    error,
+                                )
+                            }
                         }
                     }
-                }
-                if (!abortedForConfigError) {
-                    if (currentShouldRun() && isSessionActiveAndNotForceStopped(command.sessionGen)) {
-                        clientHolder.markRestarting()
-                        launchBinaryLocked(command.sessionGen, SyncthingRunnable.Command.main)
-                    } else {
-                        clientHolder.markOffline()
+                    if (!abortedForConfigError) {
+                        if (currentShouldRun() && isSessionActiveAndNotForceStopped(liveSessionGen)) {
+                            clientHolder.markRestarting()
+                            launchBinaryLocked(liveSessionGen, SyncthingRunnable.Command.main)
+                        } else {
+                            clientHolder.markOffline()
+                        }
                     }
+                } else {
+                    clientHolder.markOffline()
                 }
             } else {
+                // No live service session (offline maintenance, or destroyed/force-stopped during task).
                 clientHolder.markOffline()
             }
-        } else {
-            // Service was destroyed or force-stopped while maintenance was running; safe now
-            // to exit Transitioning.
-            clientHolder.markOffline()
+        } catch (e: CancellationException) {
+            if (!clientHolder.isOffline) {
+                clientHolder.markOffline()
+            }
+            command.result.cancel(e)
+            throw e
+        } catch (e: Throwable) {
+            if (!clientHolder.isOffline && !clientHolder.isError) {
+                clientHolder.markOffline()
+            }
+            if (taskError == null) {
+                taskError = e
+            }
         }
-        val result = success
-        withContext(mainDispatcher) { command.listener.onResult(result) }
+
         if (taskError != null) {
+            command.result.completeExceptionally(taskError)
             throw taskError
+        } else {
+            command.result.complete(success)
         }
     }
 
     private suspend fun handleCertMutation(command: ProcessCommand.CertMutation) {
         try {
-            if (!isSessionActiveAndNotForceStopped(command.sessionGen)) {
-                command.result.complete(HttpsCertificateManager.CertMutationOutcome.FailedNotOnline)
+            if (command.isCancelled.get() || command.result.isCompleted) {
                 return
             }
-            if (clientHolder.isStarting) {
-                if (!awaitStartupSettled(command.sessionGen)) {
+            val (attachedAtStart, genAtStart) = synchronized(stateLock) {
+                val attached = attachedHost != null && forceStopSeq <= handledForceStopSeq
+                attached to sessionGeneration
+            }
+            if (attachedAtStart && clientHolder.isStarting) {
+                if (!awaitStartupSettled(genAtStart)) {
                     command.result.complete(HttpsCertificateManager.CertMutationOutcome.FailedNotOnline)
                     return
                 }
             }
-            if (clientHolder.isMaintenance) {
+            if (command.isCancelled.get() || command.result.isCompleted) {
+                return
+            }
+            if (clientHolder.isMaintenance || clientHolder.isStarting) {
                 command.result.complete(HttpsCertificateManager.CertMutationOutcome.FailedNotOnline)
                 return
             }
 
-            val shouldRunBefore = currentShouldRun()
             if (!clientHolder.isOffline) {
-                shutdownBinaryLocked(keepRestarting = shouldRunBefore, markOffline = !shouldRunBefore)
+                shutdownBinaryLocked(keepRestarting = false, markOffline = false)
             }
+            if (command.isCancelled.get() || command.result.isCompleted) {
+                if (!clientHolder.isOffline && !clientHolder.isError) {
+                    clientHolder.markOffline()
+                }
+                return
+            }
+            clientHolder.markMaintenance()
 
             try {
                 withContext(ioDispatcher) { command.ioMutation() }
             } catch (e: IOException) {
                 withContext(ioDispatcher) { command.onWriteErrorRollback() }
-                if (currentShouldRun() && isSessionActiveAndNotForceStopped(command.sessionGen)) {
-                    if (clientHolder.isError) {
-                        clientHolder.markRestarting()
+                val liveGen = synchronized(stateLock) {
+                    if (attachedHost != null && forceStopSeq <= handledForceStopSeq) {
+                        sessionGeneration
+                    } else {
+                        null
                     }
-                    launchBinaryLocked(command.sessionGen, SyncthingRunnable.Command.main)
-                } else if (!clientHolder.isOffline) {
+                }
+                if (liveGen != null && currentShouldRun()) {
+                    clientHolder.markRestarting()
+                    launchBinaryLocked(liveGen, SyncthingRunnable.Command.main)
+                } else {
                     clientHolder.markOffline()
                 }
                 command.result.complete(HttpsCertificateManager.CertMutationOutcome.WriteFailed(e.message))
                 return
             }
 
-            if (!isSessionActiveAndNotForceStopped(command.sessionGen)) {
-                withContext(ioDispatcher) { command.onAbortRollback() }
-                if (!clientHolder.isOffline) {
+            val (liveGen, forceStopped) = synchronized(stateLock) {
+                val live = if (attachedHost != null) sessionGeneration else null
+                live to (forceStopSeq > handledForceStopSeq)
+            }
+            if (liveGen == null || forceStopped) {
+                if (attachedAtStart) {
+                    // Service was destroyed or force-stopped mid-mutation: preserve abort rollback.
+                    withContext(ioDispatcher) { command.onAbortRollback() }
                     clientHolder.markOffline()
+                    command.result.complete(HttpsCertificateManager.CertMutationOutcome.FailedNotOnline)
+                } else {
+                    // Clean offline mutation while no service was attached.
+                    withContext(ioDispatcher) { command.onPendingStartCleanup() }
+                    clientHolder.markOffline()
+                    command.result.complete(HttpsCertificateManager.CertMutationOutcome.PendingStart)
                 }
-                command.result.complete(HttpsCertificateManager.CertMutationOutcome.FailedNotOnline)
                 return
             }
 
             if (!currentShouldRun()) {
                 withContext(ioDispatcher) { command.onPendingStartCleanup() }
-                if (!clientHolder.isOffline) {
-                    clientHolder.markOffline()
-                }
+                clientHolder.markOffline()
                 command.result.complete(HttpsCertificateManager.CertMutationOutcome.PendingStart)
                 return
             }
 
-            if (clientHolder.isError) {
-                clientHolder.markRestarting()
-            }
+            clientHolder.markRestarting()
             val started: Boolean
             try {
-                started = launchBinaryLocked(command.sessionGen, SyncthingRunnable.Command.main)
+                started = launchBinaryLocked(liveGen, SyncthingRunnable.Command.main)
             } catch (e: RuntimeException) {
                 withContext(ioDispatcher) { command.onAbortRollback() }
+                if (!clientHolder.isOffline && !clientHolder.isError) {
+                    clientHolder.markOffline()
+                }
                 command.result.completeExceptionally(e)
                 return
             }
 
             val configError = synchronized(stateLock) { stoppingForConfigError }
-            if (!started || configError || !isSessionActiveAndNotForceStopped(command.sessionGen)) {
+            if (!started || configError || !isSessionActiveAndNotForceStopped(liveGen)) {
                 withContext(ioDispatcher) { command.onAbortRollback() }
+                if (!clientHolder.isOffline && !clientHolder.isError) {
+                    clientHolder.markOffline()
+                }
                 command.result.complete(HttpsCertificateManager.CertMutationOutcome.FailedNotOnline)
                 return
             }
 
             command.result.complete(HttpsCertificateManager.CertMutationOutcome.StartedForVerification)
         } catch (e: CancellationException) {
+            if (!clientHolder.isOffline && !clientHolder.isError) {
+                clientHolder.markOffline()
+            }
             command.result.cancel(e)
             throw e
         } catch (e: Exception) {
+            if (!clientHolder.isOffline && !clientHolder.isError) {
+                clientHolder.markOffline()
+            }
             command.result.completeExceptionally(e)
         }
     }
 
     private suspend fun handleCertRollback(command: ProcessCommand.CertRollback) {
         try {
-            val shouldRunNow = currentShouldRun()
+            val liveGen = synchronized(stateLock) {
+                if (attachedHost != null && forceStopSeq <= handledForceStopSeq) {
+                    sessionGeneration
+                } else {
+                    null
+                }
+            }
+            val shouldRunNow = liveGen != null && currentShouldRun()
             if (!clientHolder.isOffline && !clientHolder.isRestarting) {
                 shutdownBinaryLocked(keepRestarting = shouldRunNow, markOffline = !shouldRunNow)
             }
             withContext(ioDispatcher) { command.ioRollback() }
             val configError = synchronized(stateLock) { stoppingForConfigError }
-            if (!configError && isSessionActiveAndNotForceStopped(command.sessionGen) && shouldRunNow) {
+            if (!configError && liveGen != null && isSessionActiveAndNotForceStopped(liveGen) && shouldRunNow) {
                 if (clientHolder.isError) {
                     clientHolder.markRestarting()
                 }
-                launchBinaryLocked(command.sessionGen, SyncthingRunnable.Command.main)
+                launchBinaryLocked(liveGen, SyncthingRunnable.Command.main)
             } else if (!clientHolder.isOffline) {
                 clientHolder.markOffline()
             }

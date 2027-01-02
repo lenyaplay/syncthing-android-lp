@@ -1,11 +1,9 @@
 package com.nutomic.syncthingandroid.settings
 
-import android.content.ComponentName
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Bundle
-import android.os.IBinder
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.setContent
@@ -15,9 +13,7 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -25,7 +21,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.nutomic.syncthingandroid.SyncthingApp
 import com.nutomic.syncthingandroid.activities.LogActivity
-import com.nutomic.syncthingandroid.activities.SyncthingActivity
+import com.nutomic.syncthingandroid.activities.ThemedAppCompatActivity
 import com.nutomic.syncthingandroid.http.retrofit.DeviceRepository
 import com.nutomic.syncthingandroid.http.retrofit.FolderRepository
 import com.nutomic.syncthingandroid.http.retrofit.GuiRepository
@@ -35,8 +31,9 @@ import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingConnectionState
 import com.nutomic.syncthingandroid.http.retrofit.SystemRepository
 import com.nutomic.syncthingandroid.service.Constants
-import com.nutomic.syncthingandroid.service.NotificationHandler
-import com.nutomic.syncthingandroid.service.SyncthingService
+import com.nutomic.syncthingandroid.service.HttpsCertificateManager
+import com.nutomic.syncthingandroid.service.RunConditionController
+import com.nutomic.syncthingandroid.service.SyncthingProcessController
 import com.nutomic.syncthingandroid.settings.syncthingoptions.SettingsSyncthingOptionsViewModel
 import com.nutomic.syncthingandroid.theme.ApplicationTheme
 import com.nutomic.syncthingandroid.util.LocalActivityScope
@@ -45,11 +42,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import me.zhanghai.compose.preference.Preferences
 import me.zhanghai.compose.preference.ProvidePreferenceLocals
 
-val LocalSyncthingService = staticCompositionLocalOf<SyncthingService?> { null }
 val LocalSyncthingConnectionState =
     staticCompositionLocalOf<SyncthingConnectionState> { SyncthingConnectionState.Offline.Disabled }
 
-class SettingsActivity : SyncthingActivity() {
+class SettingsActivity : ThemedAppCompatActivity() {
     private val aboutViewModel: SettingsAboutViewModel by viewModels {
         val appContext = applicationContext
         val appVersion =
@@ -88,11 +84,24 @@ class SettingsActivity : SyncthingActivity() {
 
     private val importExportViewModel: SettingsImportExportViewModel by viewModels {
         SettingsImportExportViewModel.factory(
+            processController = processController,
             connectionState = syncthingClientHolder.connectionState,
             sharedPreferences = sharedPreferences,
         )
     }
+
+    private val customCertificateViewModel: SettingsCustomCertificateViewModel by viewModels {
+        SettingsCustomCertificateViewModel.factory(
+            httpsCertificateManager = httpsCertificateManager,
+            connectionState = syncthingClientHolder.connectionState,
+            certFile = Constants.getHttpsCertFile(applicationContext),
+        )
+    }
+
     @Inject lateinit var syncthingClientHolder: SyncthingClientHolder
+    @Inject lateinit var processController: SyncthingProcessController
+    @Inject lateinit var runConditionController: RunConditionController
+    @Inject lateinit var httpsCertificateManager: HttpsCertificateManager
     @Inject lateinit var sharedPreferences: SharedPreferences
     @Inject lateinit var optionsRepository: OptionsRepository
     @Inject lateinit var guiRepository: GuiRepository
@@ -101,10 +110,6 @@ class SettingsActivity : SyncthingActivity() {
     @Inject lateinit var ignoredConfigRepository: IgnoredConfigRepository
     @Inject lateinit var systemRepository: SystemRepository
     lateinit var prefFlow: MutableStateFlow<Preferences>
-
-    @Inject lateinit var notificationHandler: NotificationHandler
-
-    private var syncthingServiceState by mutableStateOf<SyncthingService?>(service)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         (application as SyncthingApp).component().inject(this)
@@ -170,13 +175,34 @@ class SettingsActivity : SyncthingActivity() {
                 }
             }
 
+            LaunchedEffect(customCertificateViewModel) {
+                lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    customCertificateViewModel.effects.collect { effect ->
+                        when (effect) {
+                            is SettingsCustomCertificateEffect.ShowToast -> {
+                                Toast.makeText(
+                                        applicationContext,
+                                        effect.messageRes,
+                                        Toast.LENGTH_LONG,
+                                    )
+                                    .show()
+                            }
+                            SettingsCustomCertificateEffect.NavigateUp -> {
+                                if (backStack.lastOrNull() == SettingsRoute.CustomCertificate) {
+                                    navigator.navigateUp()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             ApplicationTheme {
                 val connectionState by
                     syncthingClientHolder.connectionState.collectAsStateWithLifecycle()
                 CompositionLocalProvider(
                     LocalActivityScope provides activityScope,
                     LocalSettingsNavigator provides navigator,
-                    LocalSyncthingService provides syncthingServiceState,
                     LocalSyncthingConnectionState provides connectionState,
                 ) {
                     ProvidePreferenceLocals(flow = prefFlow) {
@@ -187,6 +213,10 @@ class SettingsActivity : SyncthingActivity() {
                             },
                             userInterfaceViewModel = { userInterfaceViewModel },
                             importExportViewModel = { importExportViewModel },
+                            customCertificateViewModel = { customCertificateViewModel },
+                            onEvaluateRunConditions = runConditionController::evaluate,
+                            onResetDatabase = processController::requestResetDatabase,
+                            onResetDeltas = processController::requestResetDeltas,
                             backStack = backStack,
                         )
                     }
@@ -195,20 +225,8 @@ class SettingsActivity : SyncthingActivity() {
         }
     }
 
-    override fun onServiceConnected(name: ComponentName, service: IBinder) {
-        super.onServiceConnected(name, service)
-        syncthingServiceState = this.service
-    }
-
-    override fun onServiceDisconnected(name: ComponentName) {
-        super.onServiceDisconnected(name)
-        syncthingServiceState = null
-    }
-
     override fun onStop() {
-        syncthingServiceState?.let {
-            notificationHandler.updatePersistentNotification(it)
-        }
+        processController.refreshNotification()
         super.onStop()
     }
 

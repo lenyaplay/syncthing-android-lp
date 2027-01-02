@@ -34,7 +34,7 @@ import java.util.List;
 /**
  * Shows the log information from Syncthing.
  */
-public class LogActivity extends SyncthingActivity {
+public class LogActivity extends ThemedAppCompatActivity {
 
     private final static String TAG = "LogActivity";
 

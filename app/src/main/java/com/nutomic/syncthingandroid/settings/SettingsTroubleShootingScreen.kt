@@ -29,16 +29,25 @@ import me.zhanghai.compose.preference.TextFieldPreference
 import me.zhanghai.compose.preference.rememberPreferenceState
 
 
-fun EntryProviderScope<SettingsRoute>.settingsTroubleshootingEntry() {
+fun EntryProviderScope<SettingsRoute>.settingsTroubleshootingEntry(
+    onResetDatabase: () -> Unit,
+    onResetDeltas: () -> Unit,
+) {
     entry<SettingsRoute.Troubleshooting> {
-        SettingsTroubleshootingScreen()
+        SettingsTroubleshootingScreen(
+            onResetDatabase = onResetDatabase,
+            onResetDeltas = onResetDeltas,
+        )
     }
 }
 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsTroubleshootingScreen() {
+fun SettingsTroubleshootingScreen(
+    onResetDatabase: () -> Unit,
+    onResetDeltas: () -> Unit,
+) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
 
@@ -96,10 +105,10 @@ fun SettingsTroubleshootingScreen() {
             )
         }
         item {
-            ResetDatabasePreference()
+            ResetDatabasePreference(onResetDatabase = onResetDatabase)
         }
         item {
-            ResetDeltasPreference()
+            ResetDeltasPreference(onResetDeltas = onResetDeltas)
         }
     }
 }
@@ -160,7 +169,7 @@ private fun restartApp(activity: Activity?) {
 }
 
 @Composable
-private fun ResetDatabasePreference() {
+private fun ResetDatabasePreference(onResetDatabase: () -> Unit) {
     val context = LocalContext.current
 
     var showAlert by rememberSaveable { mutableStateOf(false) }
@@ -178,10 +187,7 @@ private fun ResetDatabasePreference() {
                 TextButton(
                     onClick = {
                         showAlert = false
-                        val intent = Intent(context, SyncthingService::class.java).apply {
-                            action = SyncthingService.ACTION_RESET_DATABASE
-                        }
-                        context.startService(intent)
+                        onResetDatabase()
                         Toast.makeText(context, R.string.st_reset_database_done, Toast.LENGTH_LONG).show()
                     }
                 ) {
@@ -198,7 +204,7 @@ private fun ResetDatabasePreference() {
 }
 
 @Composable
-private fun ResetDeltasPreference() {
+private fun ResetDeltasPreference(onResetDeltas: () -> Unit) {
     val context = LocalContext.current
 
     var showAlert by rememberSaveable { mutableStateOf(false) }
@@ -216,10 +222,7 @@ private fun ResetDeltasPreference() {
                 TextButton(
                     onClick = {
                         showAlert = false
-                        val intent = Intent(context, SyncthingService::class.java).apply {
-                            action = SyncthingService.ACTION_RESET_DELTAS
-                        }
-                        context.startService(intent)
+                        onResetDeltas()
                         Toast.makeText(context, R.string.st_reset_deltas_done, Toast.LENGTH_LONG).show()
                     }
                 ) {

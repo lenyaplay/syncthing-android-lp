@@ -8,6 +8,7 @@ import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingConnectionState
 import com.nutomic.syncthingandroid.util.CertificateValidator
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -55,9 +56,10 @@ enum class HttpsCertReplaceResult {
     FAILED_NOT_ONLINE,
 }
 
-fun interface OnHttpsCertReplaceResultListener {
-    fun onResult(result: HttpsCertReplaceResult, errorDetail: String?)
-}
+data class HttpsCertOutcome(
+    val result: HttpsCertReplaceResult,
+    val errorDetail: String? = null,
+)
 
 /**
  * Manages replacing and resetting the Web GUI HTTPS certificate/key files with backup,
@@ -68,6 +70,7 @@ class HttpsCertificateManager internal constructor(
     private val certFile: File,
     private val keyFile: File,
     private val syncthingClientHolder: SyncthingClientHolder,
+    private val processHost: ProcessHost,
     private val appScope: CoroutineScope,
     private val mainDispatcher: CoroutineDispatcher,
     private val ioDispatcher: CoroutineDispatcher,
@@ -78,11 +81,13 @@ class HttpsCertificateManager internal constructor(
     constructor(
         context: Context,
         syncthingClientHolder: SyncthingClientHolder,
+        processHost: ProcessHost,
         @ApplicationScope appScope: CoroutineScope,
     ) : this(
         certFile = Constants.getHttpsCertFile(context),
         keyFile = Constants.getHttpsKeyFile(context),
         syncthingClientHolder = syncthingClientHolder,
+        processHost = processHost,
         appScope = appScope,
         mainDispatcher = Dispatchers.Main,
         ioDispatcher = Dispatchers.IO,
@@ -98,8 +103,6 @@ class HttpsCertificateManager internal constructor(
     }
 
     interface ProcessHost {
-        val isDestroyed: Boolean
-
         suspend fun runCertMutation(
             ioMutation: () -> Unit,
             onWriteErrorRollback: () -> Unit,
@@ -112,30 +115,28 @@ class HttpsCertificateManager internal constructor(
 
     private val fileLock = Any()
     private var operationInProgress: Boolean = false
-    private var activeListener: OnHttpsCertReplaceResultListener? = null
+    private var activeResult: CompletableDeferred<HttpsCertOutcome>? = null
     private var activeCertBak: File? = null
     private var activeKeyBak: File? = null
     private var operationJob: Job? = null
 
     /**
      * Replaces the Web GUI HTTPS certificate and key with the supplied PEM bytes, then restarts
-     * Syncthing so the new files take effect. If the restart fails to bring the Web GUI back
-     * online serving the supplied certificate, the previous certificate and key are restored
-     * automatically.
+     * Syncthing if a service is running so the new files take effect. If the restart fails to
+     * bring the Web GUI back online serving the supplied certificate, the previous certificate
+     * and key are restored automatically.
      *
      * The bytes are expected to already be validated (see [CertificateValidator]).
      */
-    fun replaceHttpsCertificate(
+    suspend fun replaceHttpsCertificate(
         certPem: ByteArray,
         keyPem: ByteArray,
-        host: ProcessHost,
-        listener: OnHttpsCertReplaceResultListener,
-    ) {
+    ): HttpsCertOutcome {
         val expectedFingerprint = fingerprintOf(certPem)
-        launchOperation(host, listener, expectedFingerprint) {
+        return runOperation(expectedFingerprint) {
             var certBak: File? = null
             var keyBak: File? = null
-            val outcome = host.runCertMutation(
+            val outcome = processHost.runCertMutation(
                 ioMutation = {
                     synchronized(fileLock) {
                         certBak = backupFile(certFile)
@@ -168,16 +169,14 @@ class HttpsCertificateManager internal constructor(
 
     /**
      * Deletes the user-supplied HTTPS certificate/key so Syncthing regenerates a fresh self-signed
-     * certificate at the next start, then restarts (with rollback on failure).
+     * certificate at the next start, then restarts (with rollback on failure) if a service is
+     * running.
      */
-    fun resetHttpsCertificate(
-        host: ProcessHost,
-        listener: OnHttpsCertReplaceResultListener,
-    ) {
-        launchOperation(host, listener, expectedFingerprint = null) {
+    suspend fun resetHttpsCertificate(): HttpsCertOutcome {
+        return runOperation(expectedFingerprint = null) {
             var certBak: File? = null
             var keyBak: File? = null
-            val outcome = host.runCertMutation(
+            val outcome = processHost.runCertMutation(
                 ioMutation = {
                     synchronized(fileLock) {
                         certBak = backupFile(certFile)
@@ -205,7 +204,7 @@ class HttpsCertificateManager internal constructor(
 
     /**
      * Cancels any in-flight certificate operation, restores unverified cert backups if present,
-     * notifies the active listener with [HttpsCertReplaceResult.FAILED_NOT_ONLINE], and resets
+     * resolves the active caller with [HttpsCertReplaceResult.FAILED_NOT_ONLINE], and resets
      * in-progress state so this singleton remains usable across service restarts.
      */
     @MainThread
@@ -220,15 +219,15 @@ class HttpsCertificateManager internal constructor(
             activeCertBak = null
             activeKeyBak = null
         }
-        val listener = activeListener
-        activeListener = null
+        val resultDeferred = activeResult
+        activeResult = null
         operationInProgress = false
         if (certBak != null || keyBak != null) {
             appScope.launch(ioDispatcher) {
                 restoreBackupsLocked(certBak, keyBak)
             }
         }
-        listener?.onResult(HttpsCertReplaceResult.FAILED_NOT_ONLINE, null)
+        resultDeferred?.complete(HttpsCertOutcome(HttpsCertReplaceResult.FAILED_NOT_ONLINE))
     }
 
     private fun restoreBackupsLocked(certBak: File?, keyBak: File?) {
@@ -255,79 +254,73 @@ class HttpsCertificateManager internal constructor(
         val keyBak: File?,
     )
 
-    private fun launchOperation(
-        host: ProcessHost,
-        listener: OnHttpsCertReplaceResultListener,
+    private suspend fun runOperation(
         expectedFingerprint: String?,
         performMutation: suspend () -> MutationResult,
-    ) {
+    ): HttpsCertOutcome {
+        val resultDeferred = CompletableDeferred<HttpsCertOutcome>()
         appScope.launch(mainDispatcher) {
-            if (host.isDestroyed) {
-                listener.onResult(HttpsCertReplaceResult.FAILED_NOT_ONLINE, null)
-                return@launch
-            }
             if (operationInProgress) {
                 Log.w(
                     TAG,
                     "HTTPS certificate operation already in progress; rejecting concurrent request",
                 )
-                listener.onResult(HttpsCertReplaceResult.FAILED, null)
+                resultDeferred.complete(HttpsCertOutcome(HttpsCertReplaceResult.FAILED))
                 return@launch
             }
             operationInProgress = true
-            activeListener = listener
+            activeResult = resultDeferred
             val job = launch(mainDispatcher) {
                 try {
                     val mutation = performMutation()
                     when (val outcome = mutation.outcome) {
                         CertMutationOutcome.PendingStart ->
-                            finishOperation(listener, HttpsCertReplaceResult.SUCCESS_PENDING_START)
+                            finishOperation(resultDeferred, HttpsCertReplaceResult.SUCCESS_PENDING_START)
 
                         is CertMutationOutcome.WriteFailed ->
                             finishOperation(
-                                listener,
+                                resultDeferred,
                                 HttpsCertReplaceResult.FAILED,
                                 outcome.errorDetail,
                             )
 
                         CertMutationOutcome.FailedNotOnline ->
-                            finishOperation(listener, HttpsCertReplaceResult.FAILED_NOT_ONLINE)
+                            finishOperation(resultDeferred, HttpsCertReplaceResult.FAILED_NOT_ONLINE)
 
                         CertMutationOutcome.StartedForVerification -> {
                             verifyAndMaybeRollback(
                                 certBak = mutation.certBak,
                                 keyBak = mutation.keyBak,
                                 expectedFingerprint = expectedFingerprint,
-                                host = host,
-                                listener = listener,
+                                resultDeferred = resultDeferred,
                             )
                         }
                     }
                 } catch (e: CancellationException) {
                     throw e
-                } catch (e: RuntimeException) {
-                    if (activeListener === listener) {
+                } catch (e: Throwable) {
+                    if (activeResult === resultDeferred) {
                         synchronized(fileLock) {
                             activeCertBak = null
                             activeKeyBak = null
                         }
-                        activeListener = null
+                        activeResult = null
                         operationJob = null
                         operationInProgress = false
                     }
-                    throw e
+                    resultDeferred.completeExceptionally(e)
                 }
             }
             operationJob = job
         }
+        return resultDeferred.await()
     }
 
     private suspend fun verifyAndMaybeRollback(
         certBak: File?,
         keyBak: File?,
         expectedFingerprint: String?,
-        host: ProcessHost,
-        listener: OnHttpsCertReplaceResultListener,
+        resultDeferred: CompletableDeferred<HttpsCertOutcome>,
     ) {
         val terminalState = withTimeoutOrNull(verifyTimeoutMs) {
             syncthingClientHolder.connectionState.first {
@@ -348,7 +341,7 @@ class HttpsCertificateManager internal constructor(
                 withContext(ioDispatcher) {
                     deleteBackupsLocked(certBak, keyBak)
                 }
-                finishOperation(listener, HttpsCertReplaceResult.SUCCESS)
+                finishOperation(resultDeferred, HttpsCertReplaceResult.SUCCESS)
                 return
             }
             Log.w(
@@ -356,34 +349,34 @@ class HttpsCertificateManager internal constructor(
                 "verifyAndMaybeRollback: Syncthing replaced the supplied certificate " +
                     "with a generated one; rolling back.",
             )
-            host.runCertRollback {
+            processHost.runCertRollback {
                 restoreBackupsLocked(certBak, keyBak)
             }
-            finishOperation(listener, HttpsCertReplaceResult.FAILED_CERT_REJECTED)
+            finishOperation(resultDeferred, HttpsCertReplaceResult.FAILED_CERT_REJECTED)
         } else {
-            host.runCertRollback {
+            processHost.runCertRollback {
                 restoreBackupsLocked(certBak, keyBak)
             }
-            finishOperation(listener, HttpsCertReplaceResult.FAILED_NOT_ONLINE)
+            finishOperation(resultDeferred, HttpsCertReplaceResult.FAILED_NOT_ONLINE)
         }
     }
 
     private fun finishOperation(
-        listener: OnHttpsCertReplaceResultListener,
+        resultDeferred: CompletableDeferred<HttpsCertOutcome>,
         result: HttpsCertReplaceResult,
         errorDetail: String? = null,
     ) {
-        if (activeListener !== listener) {
+        if (activeResult !== resultDeferred) {
             return
         }
         synchronized(fileLock) {
             activeCertBak = null
             activeKeyBak = null
         }
-        activeListener = null
+        activeResult = null
         operationJob = null
         operationInProgress = false
-        listener.onResult(result, errorDetail)
+        resultDeferred.complete(HttpsCertOutcome(result, errorDetail))
     }
 
     private fun certFileHasFingerprint(file: File, expected: String): Boolean {

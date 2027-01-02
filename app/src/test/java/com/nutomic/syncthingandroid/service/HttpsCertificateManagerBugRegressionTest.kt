@@ -4,6 +4,7 @@ import com.google.common.truth.Truth.assertThat
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -21,8 +22,7 @@ class HttpsCertificateManagerBugRegressionTest {
     val tempFolder = TemporaryFolder()
 
     private class FakeProcessHost(
-        override var isDestroyed: Boolean = false,
-        private val onMutation: suspend (
+        var onMutation: suspend (
             ioMutation: () -> Unit,
             onWriteErrorRollback: () -> Unit,
             onPendingStartCleanup: () -> Unit,
@@ -42,7 +42,7 @@ class HttpsCertificateManagerBugRegressionTest {
         }
     }
 
-    /** Review bug #1: cancelPending() while waiting in verification must notify active listener and unlock reuse. */
+    /** Review bug #1: cancelPending() while waiting in verification must notify active caller and unlock reuse. */
     @Test
     fun cancelPending_duringVerify_notifiesActiveListenerAndAllowsNextOperation() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
@@ -51,10 +51,15 @@ class HttpsCertificateManagerBugRegressionTest {
         val keyFile = tempFolder.newFile("https-key.pem").apply { writeText("old-key") }
         val holder = SyncthingClientHolder(Json { ignoreUnknownKeys = true }, scope)
         holder.markStarting()
+        val host = FakeProcessHost { ioMutation, _, _, _ ->
+            ioMutation()
+            HttpsCertificateManager.CertMutationOutcome.StartedForVerification
+        }
         val manager = HttpsCertificateManager(
             certFile = certFile,
             keyFile = keyFile,
             syncthingClientHolder = holder,
+            processHost = host,
             appScope = scope,
             mainDispatcher = dispatcher,
             ioDispatcher = dispatcher,
@@ -62,43 +67,38 @@ class HttpsCertificateManagerBugRegressionTest {
             fingerprintOf = { String(it) },
         )
 
-        val firstResults = mutableListOf<HttpsCertReplaceResult>()
-        val firstHost = FakeProcessHost { ioMutation, _, _, _ ->
-            ioMutation()
-            HttpsCertificateManager.CertMutationOutcome.StartedForVerification
+        val firstDeferred = async {
+            manager.replaceHttpsCertificate(
+                certPem = "new-cert".toByteArray(),
+                keyPem = "new-key".toByteArray(),
+            )
         }
-        manager.replaceHttpsCertificate(
-            certPem = "new-cert".toByteArray(),
-            keyPem = "new-key".toByteArray(),
-            host = firstHost,
-            listener = { result, _ -> firstResults.add(result) },
-        )
         runCurrent()
-        assertThat(firstResults).isEmpty()
+        assertThat(firstDeferred.isCompleted).isFalse()
         assertThat(certFile.readText()).isEqualTo("new-cert")
 
         manager.cancelPending()
         runCurrent()
-        assertThat(firstResults).containsExactly(HttpsCertReplaceResult.FAILED_NOT_ONLINE)
+        assertThat(firstDeferred.isCompleted).isTrue()
+        assertThat(firstDeferred.await().result).isEqualTo(HttpsCertReplaceResult.FAILED_NOT_ONLINE)
         assertThat(certFile.readText()).isEqualTo("old-cert")
         assertThat(keyFile.readText()).isEqualTo("old-key")
 
         // Singleton must be usable again after cancelPending()
         holder.markOffline()
-        val secondResults = mutableListOf<HttpsCertReplaceResult>()
-        val secondHost = FakeProcessHost { ioMutation, _, pendingCleanup, _ ->
+        host.onMutation = { ioMutation, _, pendingCleanup, _ ->
             ioMutation()
             pendingCleanup()
             HttpsCertificateManager.CertMutationOutcome.PendingStart
         }
-        manager.replaceHttpsCertificate(
-            certPem = "next-cert".toByteArray(),
-            keyPem = "next-key".toByteArray(),
-            host = secondHost,
-            listener = { result, _ -> secondResults.add(result) },
-        )
+        val secondDeferred = async {
+            manager.replaceHttpsCertificate(
+                certPem = "next-cert".toByteArray(),
+                keyPem = "next-key".toByteArray(),
+            )
+        }
         runCurrent()
-        assertThat(secondResults).containsExactly(HttpsCertReplaceResult.SUCCESS_PENDING_START)
+        assertThat(secondDeferred.await().result).isEqualTo(HttpsCertReplaceResult.SUCCESS_PENDING_START)
         assertThat(certFile.readText()).isEqualTo("next-cert")
     }
 
@@ -124,6 +124,7 @@ class HttpsCertificateManagerBugRegressionTest {
             certFile = certFile,
             keyFile = keyFile,
             syncthingClientHolder = holder,
+            processHost = host,
             appScope = throwingScope,
             mainDispatcher = dispatcher,
             ioDispatcher = dispatcher,
@@ -131,35 +132,34 @@ class HttpsCertificateManagerBugRegressionTest {
             fingerprintOf = { String(it) },
         )
 
-        throwingManager.replaceHttpsCertificate(
-            certPem = "new-cert".toByteArray(),
-            keyPem = "new-key".toByteArray(),
-            host = host,
-            listener = { _, _ -> },
-        )
+        val firstResult = runCatching {
+            throwingManager.replaceHttpsCertificate(
+                certPem = "new-cert".toByteArray(),
+                keyPem = "new-key".toByteArray(),
+            )
+        }
         runCurrent()
 
-        assertThat(uncaught.isCompleted).isTrue()
-        assertThat(uncaught.await()).isInstanceOf(IllegalStateException::class.java)
+        assertThat(uncaught.isCompleted).isFalse()
+        assertThat(firstResult.exceptionOrNull()).isInstanceOf(IllegalStateException::class.java)
         assertThat(certFile.readText()).isEqualTo("old-cert")
         assertThat(keyFile.readText()).isEqualTo("old-key")
         assertThat(File(tempFolder.root, "https-cert.pem.bak").exists()).isFalse()
         assertThat(File(tempFolder.root, "https-key.pem.bak").exists()).isFalse()
 
         // Manager must accept a subsequent operation after the exception
-        val nextResults = mutableListOf<HttpsCertReplaceResult>()
-        val okHost = FakeProcessHost { ioMutation, _, pendingCleanup, _ ->
+        host.onMutation = { ioMutation, _, pendingCleanup, _ ->
             ioMutation()
             pendingCleanup()
             HttpsCertificateManager.CertMutationOutcome.PendingStart
         }
-        throwingManager.replaceHttpsCertificate(
-            certPem = "ok-cert".toByteArray(),
-            keyPem = "ok-key".toByteArray(),
-            host = okHost,
-            listener = { result, _ -> nextResults.add(result) },
-        )
+        val nextDeferred = async {
+            throwingManager.replaceHttpsCertificate(
+                certPem = "ok-cert".toByteArray(),
+                keyPem = "ok-key".toByteArray(),
+            )
+        }
         runCurrent()
-        assertThat(nextResults).containsExactly(HttpsCertReplaceResult.SUCCESS_PENDING_START)
+        assertThat(nextDeferred.await().result).isEqualTo(HttpsCertReplaceResult.SUCCESS_PENDING_START)
     }
 }
