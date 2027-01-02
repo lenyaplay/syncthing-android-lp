@@ -358,9 +358,10 @@ class SyncthingProcessController internal constructor(
         commandChannel.trySend(ProcessCommand.ResetDatabase(gen))
     }
 
-    fun requestResetDeltas() {
-        val gen = currentSessionGen() ?: return
+    fun requestResetDeltas(): Boolean {
+        val gen = currentSessionGen() ?: return false
         commandChannel.trySend(ProcessCommand.ResetDeltas(gen))
+        return true
     }
 
     suspend fun exportConfig(): Boolean {
@@ -1176,7 +1177,9 @@ class SyncthingProcessController internal constructor(
     }
 
     private fun currentSessionGen(): Long? =
-        if (attachedHost != null) sessionGeneration else null
+        synchronized(stateLock) {
+            if (attachedHost != null) sessionGeneration else null
+        }
 
     private fun currentShouldRun(): Boolean = synchronized(stateLock) { desiredShouldRun }
 

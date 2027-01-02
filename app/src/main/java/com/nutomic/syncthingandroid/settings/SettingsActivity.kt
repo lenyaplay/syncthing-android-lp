@@ -34,6 +34,7 @@ import com.nutomic.syncthingandroid.service.Constants
 import com.nutomic.syncthingandroid.service.HttpsCertificateManager
 import com.nutomic.syncthingandroid.service.RunConditionController
 import com.nutomic.syncthingandroid.service.SyncthingProcessController
+import com.nutomic.syncthingandroid.service.SyncthingService
 import com.nutomic.syncthingandroid.settings.syncthingoptions.SettingsSyncthingOptionsViewModel
 import com.nutomic.syncthingandroid.theme.ApplicationTheme
 import com.nutomic.syncthingandroid.util.LocalActivityScope
@@ -216,12 +217,21 @@ class SettingsActivity : ThemedAppCompatActivity() {
                             customCertificateViewModel = { customCertificateViewModel },
                             onEvaluateRunConditions = runConditionController::evaluate,
                             onResetDatabase = processController::requestResetDatabase,
-                            onResetDeltas = processController::requestResetDeltas,
+                            onResetDeltas = ::resetDeltas,
                             backStack = backStack,
                         )
                     }
                 }
             }
+        }
+    }
+
+    private fun resetDeltas() {
+        if (!processController.requestResetDeltas()) {
+            val intent = Intent(this, SyncthingService::class.java).apply {
+                action = SyncthingService.ACTION_RESET_DELTAS
+            }
+            startService(intent)
         }
     }
 
