@@ -746,4 +746,10 @@
     <string name="category_battery">Akku</string>
     <string name="device_id_qr_code">Geräte ID QR Code</string>
     <string name="local_network_permission_title">Berechtigung für das lokale Netzwerk</string>
+    <string name="config_import_failed_busy">Konfiguration kann nicht importiert werden, während Syncthing startet oder beschäftigt ist. Bitte versuche es gleich erneut.</string>
+    <string name="config_import_failed_zip_not_found">Konfigurationsarchiv wurde unter dem angegebenen Pfad nicht gefunden.</string>
+    <string name="config_import_failed_wrong_password">Falsches Passwort oder Verschlüsselungsfehler für das Konfigurationsarchiv.</string>
+    <string name="config_import_failed_unsupported_version">Dieses Konfigurationsarchiv wurde von einer neueren App-Version erstellt. Bitte aktualisiere zuerst die App.</string>
+    <string name="config_import_failed_invalid_archive">Das Konfigurationsarchiv ist ungültig oder beschädigt. Öffne Einstellungen - Fehlerbehebung - Protokoll öffnen für Details.</string>
+    <string name="config_import_failed_io_error">Importierte Konfiguration konnte nicht angewendet werden; die vorherige Konfiguration wurde wiederhergestellt. Details findest du im Protokoll.</string>
 </resources>

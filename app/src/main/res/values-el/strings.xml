@@ -306,4 +306,10 @@
     <string name="browse">Περιήγηση</string>
     <string name="no_sub_folder_is_selected">Δεν έχει επιλεγεί υποφάκελος</string>
     <string name="share_device_id_chooser">Διαμοιρασμός ID συσκευής με</string>
+    <string name="config_import_failed_busy">Δεν είναι δυνατή η εισαγωγή των ρυθμίσεων όσο το Syncthing ξεκινά ή είναι απασχολημένο. Δοκιμάστε ξανά σε λίγο.</string>
+    <string name="config_import_failed_zip_not_found">Το αρχείο ρυθμίσεων δεν βρέθηκε στην καθορισμένη διαδρομή.</string>
+    <string name="config_import_failed_wrong_password">Λάθος κωδικός πρόσβασης ή ασυμφωνία κρυπτογράφησης για το αρχείο ρυθμίσεων.</string>
+    <string name="config_import_failed_unsupported_version">Αυτό το αρχείο ρυθμίσεων δημιουργήθηκε από νεότερη έκδοση της εφαρμογής. Ενημερώστε πρώτα την εφαρμογή.</string>
+    <string name="config_import_failed_invalid_archive">Το αρχείο ρυθμίσεων δεν είναι έγκυρο ή είναι κατεστραμμένο. Μεταβείτε στις Ρυθμίσεις - Αντιμετώπιση προβλημάτων - Άνοιγμα αρχείου καταγραφής για λεπτομέρειες.</string>
+    <string name="config_import_failed_io_error">Αποτυχία εφαρμογής των εισαγόμενων ρυθμίσεων· η προηγούμενη διαμόρφωση αποκαταστάθηκε. Ελέγξτε το αρχείο καταγραφής για λεπτομέρειες.</string>
 </resources>

@@ -750,4 +750,10 @@
         <item quantity="other">Lokalnie: %1$d plików • %2$s</item>
     </plurals>
     <string name="show_quick_exit_button_title">Wyświetl przycisk szybkiego wyjścia w widoku głównym</string>
+    <string name="config_import_failed_busy">Nie można zaimportować konfiguracji, gdy Syncthing się uruchamia lub jest zajęty. Spróbuj ponownie za chwilę.</string>
+    <string name="config_import_failed_zip_not_found">Nie znaleziono archiwum konfiguracji w podanej ścieżce.</string>
+    <string name="config_import_failed_wrong_password">Błędne hasło lub niezgodność szyfrowania archiwum konfiguracji.</string>
+    <string name="config_import_failed_unsupported_version">To archiwum konfiguracji zostało utworzone przez nowszą wersję aplikacji. Najpierw zaktualizuj aplikację.</string>
+    <string name="config_import_failed_invalid_archive">Archiwum konfiguracji jest nieprawidłowe lub uszkodzone. Przejdź do Ustawienia - Rozwiązywanie problemów - Otwórz dziennik, aby zobaczyć szczegóły.</string>
+    <string name="config_import_failed_io_error">Nie udało się zastosować zaimportowanej konfiguracji; przywrócono poprzednią konfigurację. Sprawdź dziennik, aby uzyskać szczegóły.</string>
 </resources>

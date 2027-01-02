@@ -644,4 +644,10 @@
     <string name="category_mobile_data">Мобільний інтернет</string>
     <string name="category_schedule">Розклад</string>
     <string name="toggle_password_visibility">Переключити видимість пароля</string>
+    <string name="config_import_failed_busy">Неможливо імпортувати конфігурацію, поки Syncthing запускається або зайнятий. Спробуйте ще раз за мить.</string>
+    <string name="config_import_failed_zip_not_found">Архів конфігурації не знайдено за вказаним шляхом.</string>
+    <string name="config_import_failed_wrong_password">Неправильний пароль або невідповідність шифрування для архіву конфігурації.</string>
+    <string name="config_import_failed_unsupported_version">Цей архів конфігурації створено новішою версією застосунку. Спочатку оновіть застосунок.</string>
+    <string name="config_import_failed_invalid_archive">Архів конфігурації недійсний або пошкоджений. Перейдіть до Налаштування - Усунення несправностей - Відкрити журнал для деталей.</string>
+    <string name="config_import_failed_io_error">Не вдалося застосувати імпортовану конфігурацію; попередню конфігурацію відновлено. Перевірте журнал для деталей.</string>
 </resources>

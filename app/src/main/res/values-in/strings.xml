@@ -293,4 +293,10 @@
     <string name="open_file_no_compatible_app">Aplikasi pembuka berkas tidak ditemukan.</string>
     <string name="suggest_file_manager_app_dialog_text">Kami rekomendasikan Anda untuk menginstal aplikasi pengelola berkas bersumber terbuka, yaitu \'Material Files\'. Anda ingin membuka laman Play Store?</string>
     <string name="no_devices_configured">Tidak ada perangat yang dikonfigurasi.\nMemulai penambahan perangkat sekarang.</string>
+    <string name="config_import_failed_busy">Tidak dapat mengimpor konfigurasi saat Syncthing sedang dimulai atau sibuk. Coba lagi sebentar lagi.</string>
+    <string name="config_import_failed_zip_not_found">Arsip konfigurasi tidak ditemukan pada lokasi yang ditentukan.</string>
+    <string name="config_import_failed_wrong_password">Kata sandi salah atau enkripsi tidak cocok untuk arsip konfigurasi.</string>
+    <string name="config_import_failed_unsupported_version">Arsip konfigurasi ini dibuat oleh versi aplikasi yang lebih baru. Harap perbarui aplikasi terlebih dahulu.</string>
+    <string name="config_import_failed_invalid_archive">Arsip konfigurasi tidak valid atau rusak. Buka Setelan - Pemecahan masalah - Buka log untuk melihat detailnya.</string>
+    <string name="config_import_failed_io_error">Gagal menerapkan konfigurasi yang diimpor; konfigurasi sebelumnya telah dipulihkan. Periksa log untuk detailnya.</string>
 </resources>

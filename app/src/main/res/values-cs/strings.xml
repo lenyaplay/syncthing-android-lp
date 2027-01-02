@@ -673,4 +673,10 @@
     <string name="allow_overwrite_files_summary">Když jiná aplikace uloží soubory do některé z našich složek.</string>
     <string name="sttrace_none_selected">Bez ladicích funkcí</string>
     <string name="state_loading">Načítání...</string>
+    <string name="config_import_failed_busy">Konfiguraci nelze importovat, dokud se Syncthing spouští nebo je zaneprázdněn. Zkuste to za chvíli znovu.</string>
+    <string name="config_import_failed_zip_not_found">Archiv konfigurace nebyl na zadané cestě nalezen.</string>
+    <string name="config_import_failed_wrong_password">Chybné heslo nebo nesoulad šifrování pro archiv konfigurace.</string>
+    <string name="config_import_failed_unsupported_version">Tento archiv konfigurace byl vytvořen novější verzí aplikace. Nejprve prosím aplikaci aktualizujte.</string>
+    <string name="config_import_failed_invalid_archive">Archiv konfigurace je neplatný nebo poškozený. Podrobnosti najdete v Nastavení - Řešení potíží - Otevřít protokol.</string>
+    <string name="config_import_failed_io_error">Nepodařilo se použít importovanou konfiguraci; předchozí konfigurace byla obnovena. Podrobnosti najdete v protokolu.</string>
 </resources>

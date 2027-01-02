@@ -733,4 +733,10 @@
     <string name="allow_overwrite_files_summary">Când o altă aplicație partajează fișiere într-unul din dosarele noastre.</string>
     <string name="backup_password_summary">ℹ️ Recomandat:\nIntrodu o parolă puternică folosită pentru a cripta/decripta configurația în timpul exportului/importului. Păstrează această parolă într-un loc sigur pentru procesul de recuperare. Vei avea nevoie de ea pentru a utiliza funcția de import.\n\n⚠️ Nerecomandat\nDacă nu folosești o parolă, alte aplicații pot să citească și să manipuleze configurația de sincronizare. Expunerea configurației implică riscul ca un răufăcător să obțină acces neautorizat la fișierele tale folosind configurațiile furate.</string>
     <string name="backup_password_set_masked">✅ Setare parolă - Atinge pentru a modifica</string>
+    <string name="config_import_failed_busy">Configurația nu poate fi importată cât timp Syncthing pornește sau este ocupat. Încercați din nou în câteva momente.</string>
+    <string name="config_import_failed_zip_not_found">Arhiva de configurare nu a fost găsită la calea specificată.</string>
+    <string name="config_import_failed_wrong_password">Parolă greșită sau neconcordanță de criptare pentru arhiva de configurare.</string>
+    <string name="config_import_failed_unsupported_version">Această arhivă de configurare a fost creată de o versiune mai nouă a aplicației. Vă rugăm să actualizați aplicația mai întâi.</string>
+    <string name="config_import_failed_invalid_archive">Arhiva de configurare este invalidă sau coruptă. Accesați Setări - Depanare - Deschide jurnalul pentru detalii.</string>
+    <string name="config_import_failed_io_error">Aplicarea configurației importate a eșuat; configurația anterioară a fost restaurată. Verificați jurnalul pentru detalii.</string>
 </resources>

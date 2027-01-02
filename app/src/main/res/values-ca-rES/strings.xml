@@ -705,4 +705,10 @@
     <string name="folder_type_receive_encrypted">Rebre xifrat</string>
     <string name="pull_order_type_oldestFirst_description">Fitxers d\'extracció ordenats per hora de modificació. Els més antics primer respectivament.</string>
     <string name="button_force_stop">FORÇA ATURADA\nIGNORA LES CONDICIONS D\'EXECUCIÓ</string>
+    <string name="config_import_failed_busy">No es pot importar la configuració mentre Syncthing s\'està iniciant o està ocupat. Torneu-ho a provar d\'aquí a un moment.</string>
+    <string name="config_import_failed_zip_not_found">No s\'ha trobat l\'arxiu de configuració al camí especificat.</string>
+    <string name="config_import_failed_wrong_password">Contrasenya incorrecta o error de coincidència de xifratge per a l\'arxiu de configuració.</string>
+    <string name="config_import_failed_unsupported_version">Aquest arxiu de configuració es va crear amb una versió més recent de l\'aplicació. Primer actualitzeu l\'aplicació.</string>
+    <string name="config_import_failed_invalid_archive">L\'arxiu de configuració no és vàlid o està malmès. Aneu a Configuració - Solució de problemes - Obre el registre per veure\'n els detalls.</string>
+    <string name="config_import_failed_io_error">No s\'ha pogut aplicar la configuració importada; s\'ha restaurat la configuració anterior. Comproveu el registre per veure\'n els detalls.</string>
 </resources>

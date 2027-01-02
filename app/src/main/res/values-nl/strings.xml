@@ -676,4 +676,10 @@
     <string name="qs_forced_to_stop">Stop geforceerd</string>
     <string name="qs_schedule_disabled">Schema uitgezet</string>
     <string name="custom_sync_conditions_description">Geeft je de mogelijkheid uitzonderingen op de normale syncvoorwaarden in te stellen.</string>
+    <string name="config_import_failed_busy">Kan configuratie niet importeren terwijl Syncthing start of bezig is. Probeer het zo opnieuw.</string>
+    <string name="config_import_failed_zip_not_found">Configuratiearchief niet gevonden op het opgegeven pad.</string>
+    <string name="config_import_failed_wrong_password">Onjuist wachtwoord of versleuteling komt niet overeen voor het configuratiearchief.</string>
+    <string name="config_import_failed_unsupported_version">Dit configuratiearchief is gemaakt door een nieuwere versie van de app. Werk de app eerst bij.</string>
+    <string name="config_import_failed_invalid_archive">Configuratiearchief is ongeldig of beschadigd. Ga naar Instellingen - Probleemoplossing - Logboek openen voor details.</string>
+    <string name="config_import_failed_io_error">Toepassen van geïmporteerde configuratie mislukt; vorige configuratie is hersteld. Bekijk het logboek voor details.</string>
 </resources>

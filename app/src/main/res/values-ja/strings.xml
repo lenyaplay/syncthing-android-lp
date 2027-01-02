@@ -560,4 +560,10 @@
     <string name="deviceEncryptionPasswordHint">信頼できない場合は暗号化パスワードを入力してください</string>
     <string name="folder_pause">フォルダを一時停止</string>
     <string name="folder_run_script_caption">スクリプトを実行</string>
+    <string name="config_import_failed_busy">Syncthing の起動中または処理中は設定をインポートできません。しばらくしてからもう一度お試しください。</string>
+    <string name="config_import_failed_zip_not_found">指定されたパスに設定アーカイブが見つかりません。</string>
+    <string name="config_import_failed_wrong_password">設定アーカイブのパスワードが間違っているか、暗号化設定が一致しません。</string>
+    <string name="config_import_failed_unsupported_version">この設定アーカイブは新しいバージョンのアプリで作成されています。先にアプリを更新してください。</string>
+    <string name="config_import_failed_invalid_archive">設定アーカイブが無効または破損しています。詳細は 設定 - トラブルシューティング - ログを開く を確認してください。</string>
+    <string name="config_import_failed_io_error">インポートした設定の適用に失敗したため、以前の設定を復元しました。詳細はログを確認してください。</string>
 </resources>

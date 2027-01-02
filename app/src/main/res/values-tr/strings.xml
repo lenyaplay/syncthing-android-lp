@@ -626,4 +626,10 @@
     <string name="toggle_password_visibility">Parola görünürlüğünü değiştir</string>
     <string name="allow_overwrite_files_title">Varolan dosyaların üzerine yazılmasına izin ver</string>
     <string name="allow_overwrite_files_summary">Başka bir uygulama, klasörlerimizden birinde dosyaları paylaştığında.</string>
+    <string name="config_import_failed_busy">Syncthing başlatılırken veya meşgulken yapılandırma içe aktarılamaz. Biraz sonra tekrar deneyin.</string>
+    <string name="config_import_failed_zip_not_found">Yapılandırma arşivi belirtilen yolda bulunamadı.</string>
+    <string name="config_import_failed_wrong_password">Yapılandırma arşivi için yanlış parola veya şifreleme uyuşmazlığı.</string>
+    <string name="config_import_failed_unsupported_version">Bu yapılandırma arşivi uygulamanın daha yeni bir sürümüyle oluşturulmuş. Lütfen önce uygulamayı güncelleyin.</string>
+    <string name="config_import_failed_invalid_archive">Yapılandırma arşivi geçersiz veya bozuk. Ayrıntılar için Ayarlar - Sorun giderme - Günlüğü aç bölümüne gidin.</string>
+    <string name="config_import_failed_io_error">İçe aktarılan yapılandırma uygulanamadı; önceki yapılandırma geri yüklendi. Ayrıntılar için günlüğü kontrol edin.</string>
 </resources>

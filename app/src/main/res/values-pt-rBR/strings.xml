@@ -721,4 +721,10 @@
     <string name="category_advanced">Avançado</string>
     <string name="sttrace_none_selected">Sem opção de depuração</string>
     <string name="state_loading">Carregando...</string>
+    <string name="config_import_failed_busy">Não é possível importar a configuração enquanto o Syncthing está iniciando ou ocupado. Tente novamente em instantes.</string>
+    <string name="config_import_failed_zip_not_found">Arquivo de configuração não encontrado no caminho especificado.</string>
+    <string name="config_import_failed_wrong_password">Senha incorreta ou incompatibilidade de criptografia para o arquivo de configuração.</string>
+    <string name="config_import_failed_unsupported_version">Este arquivo de configuração foi criado por uma versão mais recente do aplicativo. Atualize o aplicativo primeiro.</string>
+    <string name="config_import_failed_invalid_archive">O arquivo de configuração é inválido ou está corrompido. Vá para Configurações - Solução de problemas - Abrir log para ver detalhes.</string>
+    <string name="config_import_failed_io_error">Falha ao aplicar a configuração importada; a configuração anterior foi restaurada. Verifique o log para mais detalhes.</string>
 </resources>

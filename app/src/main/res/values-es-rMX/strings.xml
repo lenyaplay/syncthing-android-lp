@@ -197,4 +197,10 @@
     <string name="status_outofsync">No sincronizado</string>
     <!-- Format string for folder size, eg "500 MiB / 1 GiB" -->
     <string name="folder_size_format">%1$s / %2$s</string>
+    <string name="config_import_failed_busy">No se puede importar la configuración mientras Syncthing se está iniciando o está ocupado. Inténtalo de nuevo en un momento.</string>
+    <string name="config_import_failed_zip_not_found">No se encontró el archivo de configuración en la ruta especificada.</string>
+    <string name="config_import_failed_wrong_password">Contraseña incorrecta o error de cifrado en el archivo de configuración.</string>
+    <string name="config_import_failed_unsupported_version">Este archivo de configuración fue creado por una versión más reciente de la aplicación. Actualiza la aplicación primero.</string>
+    <string name="config_import_failed_invalid_archive">El archivo de configuración no es válido o está dañado. Ve a Configuración - Solución de problemas - Abrir registro para ver los detalles.</string>
+    <string name="config_import_failed_io_error">No se pudo aplicar la configuración importada; se restauró la configuración anterior. Revisa el registro para ver los detalles.</string>
 </resources>

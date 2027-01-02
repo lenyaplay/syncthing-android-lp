@@ -626,4 +626,10 @@
     <string name="toggle_password_visibility">Превключване видимостта на паролата</string>
     <string name="allow_overwrite_files_title">Презаписване на съществуващи файлове</string>
     <string name="allow_overwrite_files_summary">Когато друго приложение споделя файлове в някоя от управляваните папки.</string>
+    <string name="config_import_failed_busy">Конфигурацията не може да бъде импортирана, докато Syncthing се стартира или е зает. Опитайте отново след малко.</string>
+    <string name="config_import_failed_zip_not_found">Архивът с конфигурацията не е намерен на посочения път.</string>
+    <string name="config_import_failed_wrong_password">Грешна парола или несъответствие в криптирането на архива с конфигурацията.</string>
+    <string name="config_import_failed_unsupported_version">Този архив с конфигурацията е създаден от по-нова версия на приложението. Моля, първо актуализирайте приложението.</string>
+    <string name="config_import_failed_invalid_archive">Архивът с конфигурацията е невалиден или повреден. Отидете в Настройки - Отстраняване на неизправности - Отваряне на дневника за подробности.</string>
+    <string name="config_import_failed_io_error">Неуспешно прилагане на импортираната конфигурация; предишната конфигурация беше възстановена. Проверете дневника за подробности.</string>
 </resources>

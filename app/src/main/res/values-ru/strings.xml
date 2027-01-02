@@ -721,4 +721,10 @@
     <string name="state_loading">Загрузка...</string>
     <string name="state_saving">Сохранение...</string>
     <string name="no_app_to_open_link">Не найдено приложение для открытия данной ссылки.</string>
+    <string name="config_import_failed_busy">Невозможно импортировать конфигурацию, пока Syncthing запускается или занят. Повторите попытку через несколько секунд.</string>
+    <string name="config_import_failed_zip_not_found">Архив конфигурации не найден по указанному пути.</string>
+    <string name="config_import_failed_wrong_password">Неверный пароль или несовпадение шифрования для архива конфигурации.</string>
+    <string name="config_import_failed_unsupported_version">Этот архив конфигурации создан более новой версией приложения. Сначала обновите приложение.</string>
+    <string name="config_import_failed_invalid_archive">Архив конфигурации повреждён или имеет неверный формат. Откройте Настройки — Устранение неполадок — Открыть журнал для подробностей.</string>
+    <string name="config_import_failed_io_error">Не удалось применить импортированную конфигурацию; прежняя конфигурация восстановлена. Проверьте журнал для подробностей.</string>
 </resources>

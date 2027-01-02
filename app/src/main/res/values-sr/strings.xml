@@ -467,4 +467,10 @@
     <string name="could_not_access_deviceid">Нисам могао да приступим ID уређаја.</string>
     <string name="browse">Прегледај</string>
     <string name="no_sub_folder_is_selected">Нема изабране подфасцикле</string>
+    <string name="config_import_failed_busy">Није могуће увести конфигурацију док се Syncthing покреће или је заузет. Покушајте поново за тренутак.</string>
+    <string name="config_import_failed_zip_not_found">Архива конфигурације није пронађена на наведеној путањи.</string>
+    <string name="config_import_failed_wrong_password">Погрешна лозинка или неусклађеност шифровања за архиву конфигурације.</string>
+    <string name="config_import_failed_unsupported_version">Ова архива конфигурације је направљена новијом верзијом апликације. Прво ажурирајте апликацију.</string>
+    <string name="config_import_failed_invalid_archive">Архива конфигурације је неважећа или оштећена. Идите на Подешавања - Решавање проблема - Отвори дневник за детаље.</string>
+    <string name="config_import_failed_io_error">Примена увезене конфигурације није успела; претходна конфигурација је враћена. Проверите дневник за детаље.</string>
 </resources>

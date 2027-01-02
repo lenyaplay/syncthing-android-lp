@@ -751,4 +751,10 @@
     <string name="category_battery">Batteria</string>
     <string name="category_connections">Connessioni</string>
     <string name="state_loading">Caricamento...</string>
+    <string name="config_import_failed_busy">Impossibile importare la configurazione mentre Syncthing si sta avviando o è occupato. Riprova tra un momento.</string>
+    <string name="config_import_failed_zip_not_found">Archivio di configurazione non trovato nel percorso specificato.</string>
+    <string name="config_import_failed_wrong_password">Password errata o mancata corrispondenza della crittografia per l\'archivio di configurazione.</string>
+    <string name="config_import_failed_unsupported_version">Questo archivio di configurazione è stato creato da una versione più recente dell\'app. Aggiorna prima l\'app.</string>
+    <string name="config_import_failed_invalid_archive">L\'archivio di configurazione non è valido o è danneggiato. Vai in Impostazioni - Risoluzione problemi - Apri registro per i dettagli.</string>
+    <string name="config_import_failed_io_error">Impossibile applicare la configurazione importata; la configurazione precedente è stata ripristinata. Controlla il registro per i dettagli.</string>
 </resources>

@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="usage_reporting_save_failed">Non se puido gardar a configuración dos informes de uso. Volverase preguntar no próximo inicio.</string>
+    <string name="config_import_failed_busy">Non se pode importar a configuración mentres Syncthing se está iniciando ou está ocupado. Téntao de novo nun momento.</string>
+    <string name="config_import_failed_zip_not_found">Non se atopou o arquivo de configuración na ruta especificada.</string>
+    <string name="config_import_failed_wrong_password">Contrasinal incorrecto ou erro de cifrado no arquivo de configuración.</string>
+    <string name="config_import_failed_unsupported_version">Este arquivo de configuración creouse cunha versión máis recente da aplicación. Actualiza primeiro a aplicación.</string>
+    <string name="config_import_failed_invalid_archive">O arquivo de configuración non é válido ou está danado. Vai a Axustes - Solución de problemas - Abrir rexistro para ver os detalles.</string>
+    <string name="config_import_failed_io_error">Non se puido aplicar a configuración importada; restaurouse a configuración anterior. Revisa o rexistro para ver os detalles.</string>
 </resources>

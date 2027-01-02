@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="usage_reporting_save_failed">İstifadə hesabatı ayarını yadda saxlamaq alınmadı. Növbəti başlatmada yenidən soruşulacaq.</string>
+    <string name="config_import_failed_busy">Syncthing başladılanda və ya məşğul olanda konfiqurasiyanı idxal etmək mümkün deyil. Bir az sonra yenidən cəhd edin.</string>
+    <string name="config_import_failed_zip_not_found">Göstərilən yolda konfiqurasiya arxivi tapılmadı.</string>
+    <string name="config_import_failed_wrong_password">Konfiqurasiya arxivi üçün yanlış parol və ya şifrələmə uyğunsuzluğu.</string>
+    <string name="config_import_failed_unsupported_version">Bu konfiqurasiya arxivi tətbiqin daha yeni versiyası ilə yaradılıb. Əvvəlcə tətbiqi yeniləyin.</string>
+    <string name="config_import_failed_invalid_archive">Konfiqurasiya arxivi etibarsızdır və ya zədələnib. Təfərrüatlar üçün Parametrlər - Nasazlıqların aradan qaldırılması - Jurnalı aç bölməsinə keçin.</string>
+    <string name="config_import_failed_io_error">İdxal edilmiş konfiqurasiyanı tətbiq etmək alınmadı; əvvəlki konfiqurasiya bərpa edildi. Təfərrüatlar üçün jurnalı yoxlayın.</string>
 </resources>

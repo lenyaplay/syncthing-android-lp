@@ -7,6 +7,7 @@ import androidx.preference.PreferenceManager;
 
 import com.nutomic.syncthingandroid.events.PendingOffersNotificationSyncer;
 import com.nutomic.syncthingandroid.events.SyncthingEventProcessor;
+import com.nutomic.syncthingandroid.service.ConfigBackupManager;
 import com.nutomic.syncthingandroid.util.RecentTasksController;
 
 import javax.inject.Inject;
@@ -15,6 +16,9 @@ public class SyncthingApp extends Application {
 
     @Inject
     DaggerComponent mComponent;
+
+    @Inject
+    ConfigBackupManager mConfigBackupManager;
 
     @Inject
     SyncthingEventProcessor mEventProcessor;
@@ -30,6 +34,9 @@ public class SyncthingApp extends Application {
         super.onCreate();
 
         DaggerDaggerComponent.factory().create(this, new SyncthingModule(this)).inject(this);
+
+        // Fast-path synchronous crash recovery before any Activity or repository reads config.xml.
+        mConfigBackupManager.recoverInterruptedImportSyncIfNeeded();
 
         mEventProcessor.start();
         mPendingOffersNotificationSyncer.start();

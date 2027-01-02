@@ -353,4 +353,10 @@
     <string name="versioning_type_simple">Enkel</string>
     <string name="keep_versions_description">Antall gamle versjoner å beholde, pr fil.</string>
     <string name="config_file_missing">En kritisk konfigurasjonsfil mangler</string>
+    <string name="config_import_failed_busy">Kan ikke importere konfigurasjon mens Syncthing starter eller er opptatt. Prøv igjen om et øyeblikk.</string>
+    <string name="config_import_failed_zip_not_found">Konfigurasjonsarkivet ble ikke funnet på den angitte banen.</string>
+    <string name="config_import_failed_wrong_password">Feil passord eller krypteringsavvik for konfigurasjonsarkivet.</string>
+    <string name="config_import_failed_unsupported_version">Dette konfigurasjonsarkivet ble opprettet av en nyere versjon av appen. Vennligst oppdater appen først.</string>
+    <string name="config_import_failed_invalid_archive">Konfigurasjonsarkivet er ugyldig eller ødelagt. Gå til Innstillinger - Feilsøking - Åpne logg for detaljer.</string>
+    <string name="config_import_failed_io_error">Kunne ikke bruke importert konfigurasjon; forrige konfigurasjon ble gjenopprettet. Sjekk loggen for detaljer.</string>
 </resources>

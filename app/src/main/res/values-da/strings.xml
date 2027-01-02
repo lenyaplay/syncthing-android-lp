@@ -498,4 +498,10 @@
     <string name="dialog_confirm_skip_ignore_doze_permission">Vær forsigtig: Hvis SyncthingNative bliver afbrudt og gør noget mærkeligt, er det din skyld. Spring kun over, hvis din enhed ikke understøtter tilladelsen. Vil du virkelig springe over?</string>
     <string name="dialog_all_files_access_not_supported">Din enhed understøtter ikke adgang til alle filer</string>
     <string name="ignore_doze_permission_os_notice">Android TV\'er er kendt for lejlighedsvis at afslutte appen, når den kører i baggrunden. En løsning er tilgængelig på wikien på \'%1$s/%2$s\'.</string>
+    <string name="config_import_failed_busy">Kan ikke importere konfigurationen, mens Syncthing starter eller er optaget. Prøv igen om et øjeblik.</string>
+    <string name="config_import_failed_zip_not_found">Konfigurationsarkivet blev ikke fundet på den angivne sti.</string>
+    <string name="config_import_failed_wrong_password">Forkert adgangskode eller krypteringsuoverensstemmelse for konfigurationsarkivet.</string>
+    <string name="config_import_failed_unsupported_version">Dette konfigurationsarkiv blev oprettet af en nyere version af appen. Opdater venligst appen først.</string>
+    <string name="config_import_failed_invalid_archive">Konfigurationsarkivet er ugyldigt eller beskadiget. Gå til Indstillinger - Fejlfinding - Åbn log for at se detaljer.</string>
+    <string name="config_import_failed_io_error">Kunne ikke anvende den importerede konfiguration; den tidligere konfiguration blev gendannet. Tjek loggen for detaljer.</string>
 </resources>

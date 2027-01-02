@@ -435,4 +435,10 @@
         <item quantity="other">Synkronointi: %1$d %% valmis, %2$d laitetta verkossa</item>
     </plurals>
     <string name="device_syncing_percent_bytes">Synkronoidaan (%1$d %%, %2$s)</string>
+    <string name="config_import_failed_busy">Määrityksiä ei voi tuoda Syncthingin käynnistyessä tai ollessa varattu. Yritä hetken kuluttua uudelleen.</string>
+    <string name="config_import_failed_zip_not_found">Määritysarkistoa ei löytynyt määritetystä polusta.</string>
+    <string name="config_import_failed_wrong_password">Väärä salasana tai salauksen ristiriita määritysarkistossa.</string>
+    <string name="config_import_failed_unsupported_version">Tämä määritysarkisto on luotu sovelluksen uudemmalla versiolla. Päivitä sovellus ensin.</string>
+    <string name="config_import_failed_invalid_archive">Määritysarkisto on virheellinen tai vioittunut. Katso tiedot kohdasta Asetukset - Vianmääritys - Avaa loki.</string>
+    <string name="config_import_failed_io_error">Tuotujen määritysten käyttöönotto epäonnistui; aiemmat määritykset palautettiin. Tarkista loki saadaksesi lisätietoja.</string>
 </resources>

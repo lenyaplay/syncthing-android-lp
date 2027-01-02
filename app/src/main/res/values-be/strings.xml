@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="usage_reporting_save_failed">Не ўдалося захаваць наладу адпраўкі справаздач аб выкарыстанні. Запыт паўторыцца пры наступным запуску.</string>
+    <string name="config_import_failed_busy">Немагчыма імпартаваць канфігурацыю, пакуль Syncthing запускаецца або заняты. Паўтарыце спробу праз хвіліну.</string>
+    <string name="config_import_failed_zip_not_found">Архіў канфігурацыі не знойдзены па паказаным шляху.</string>
+    <string name="config_import_failed_wrong_password">Няправільны пароль або неадпаведнасць шыфравання архіва канфігурацыі.</string>
+    <string name="config_import_failed_unsupported_version">Гэты архіў канфігурацыі быў створаны ў больш новай версіі праграмы. Спачатку абнавіце праграму.</string>
+    <string name="config_import_failed_invalid_archive">Архіў канфігурацыі несапраўдны або пашкоджаны. Перайдзіце ў Налады - Выпраўленне непаладак - Адкрыць журнал для падрабязнасцяў.</string>
+    <string name="config_import_failed_io_error">Не ўдалося ўжыць імпартаваную канфігурацыю; папярэдняя канфігурацыя адноўлена. Праверце журнал для падрабязнасцяў.</string>
 </resources>

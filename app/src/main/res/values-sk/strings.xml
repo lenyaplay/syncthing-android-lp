@@ -183,4 +183,10 @@
     <string name="state_error">Chyba</string>
     <string name="state_unknown">Neznámy</string>
     <string name="status_outofsync">Nesynchronizované</string>
+    <string name="config_import_failed_busy">Konfiguráciu nie je možné importovať, kým sa Syncthing spúšťa alebo je zaneprázdnený. Skúste to o chvíľu znova.</string>
+    <string name="config_import_failed_zip_not_found">Archív konfigurácie sa na zadanej ceste nenašiel.</string>
+    <string name="config_import_failed_wrong_password">Nesprávne heslo alebo nesúlad šifrovania archívu konfigurácie.</string>
+    <string name="config_import_failed_unsupported_version">Tento archív konfigurácie bol vytvorený novšou verziou aplikácie. Najprv aplikáciu aktualizujte.</string>
+    <string name="config_import_failed_invalid_archive">Archív konfigurácie je neplatný alebo poškodený. Podrobnosti nájdete v Nastavenia - Riešenie problémov - Otvoriť denník.</string>
+    <string name="config_import_failed_io_error">Nepodarilo sa použiť importovanú konfiguráciu; predchádzajúca konfigurácia bola obnovená. Podrobnosti nájdete v denníku.</string>
 </resources>

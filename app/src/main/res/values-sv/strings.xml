@@ -688,4 +688,10 @@
     <string name="allow_overwrite_files_summary">När en annan app delar filer till en av våra mappar.</string>
     <string name="backup_password_set_masked">✅ Lösenord inställt – tryck för att ändra</string>
     <string name="toggle_password_visibility">Växla lösenordssynlighet</string>
+    <string name="config_import_failed_busy">Det går inte att importera konfigurationen medan Syncthing startar eller är upptagen. Försök igen om en stund.</string>
+    <string name="config_import_failed_zip_not_found">Konfigurationsarkivet hittades inte på den angivna sökvägen.</string>
+    <string name="config_import_failed_wrong_password">Fel lösenord eller krypteringsfel för konfigurationsarkivet.</string>
+    <string name="config_import_failed_unsupported_version">Detta konfigurationsarkiv skapades av en nyare version av appen. Uppdatera appen först.</string>
+    <string name="config_import_failed_invalid_archive">Konfigurationsarkivet är ogiltigt eller skadat. Gå till Inställningar - Felsökning - Öppna logg för detaljer.</string>
+    <string name="config_import_failed_io_error">Det gick inte att tillämpa importerad konfiguration; föregående konfiguration återställdes. Kontrollera loggen för detaljer.</string>
 </resources>

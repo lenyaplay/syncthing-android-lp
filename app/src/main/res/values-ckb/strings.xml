@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
     <string name="usage_reporting_save_failed">پاشەکەوتکردنی ڕێکخستنی ڕاپۆرتی بەکارهێنان سەرکەوتوو نەبوو. لە دەستپێکردنی داهاتوودا دیسان پرسیارت لێ دەکرێتەوە.</string>
+    <string name="config_import_failed_busy">ناتوانرێت ڕێکخستنەکان هاوردە بکرێن کاتێک Syncthing دەستپێدەکات یان سەرقاڵە. دوای کەمێکی تر دووبارە هەوڵ بدەرەوە.</string>
+    <string name="config_import_failed_zip_not_found">ئەرشیفی ڕێکخستنەکان لە ڕێڕەوی دیاریکراودا نەدۆزرایەوە.</string>
+    <string name="config_import_failed_wrong_password">وشەی نهێنی هەڵەیە یان نەگونجانی نهێنیکردن هەیە بۆ ئەرشیفی ڕێکخستنەکان.</string>
+    <string name="config_import_failed_unsupported_version">ئەم ئەرشیفی ڕێکخستنانە بە وەشانێکی نوێتری ئەپەکە دروست کراوە. تکایە سەرەتا ئەپەکە نوێ بکەرەوە.</string>
+    <string name="config_import_failed_invalid_archive">ئەرشیفی ڕێکخستنەکان نادروستە یان تێکچووە. بڕۆ بۆ ڕێکخستنەکان - چارەسەرکردنی کێشەکان - کردنەوەی تۆمار بۆ بینینی وردەکارییەکان.</string>
+    <string name="config_import_failed_io_error">جێبەجێکردنی ڕێکخستنی هاوردەکراو سەرکەوتوو نەبوو؛ ڕێکخستنی پێشوو گەڕێندرایەوە. تۆمار بپشکنە بۆ وردەکارییەکان.</string>
 </resources>

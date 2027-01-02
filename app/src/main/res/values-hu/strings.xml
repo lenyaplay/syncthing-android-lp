@@ -692,4 +692,10 @@
     <string name="qs_following_run_conditions">A futási feltételek betartása</string>
     <string name="qs_schedule_label">Futtatás 5 percig</string>
     <string name="qs_schedule_disabled">Ütemezés letiltva</string>
+    <string name="config_import_failed_busy">A konfiguráció nem importálható, amíg a Syncthing indul vagy elfoglalt. Próbáld újra egy pillanat múlva.</string>
+    <string name="config_import_failed_zip_not_found">A konfigurációs archívum nem található a megadott útvonalon.</string>
+    <string name="config_import_failed_wrong_password">Hibás jelszó vagy titkosítási eltérés a konfigurációs archívumnál.</string>
+    <string name="config_import_failed_unsupported_version">Ezt a konfigurációs archívumot az alkalmazás újabb verziója hozta létre. Kérjük, először frissítsd az alkalmazást.</string>
+    <string name="config_import_failed_invalid_archive">A konfigurációs archívum érvénytelen vagy sérült. A részletekért nyisd meg: Beállítások - Hibaelhárítás - Napló megnyitása.</string>
+    <string name="config_import_failed_io_error">Nem sikerült alkalmazni az importált konfigurációt; az előző konfiguráció vissza lett állítva. A részletekért nézd meg a naplót.</string>
 </resources>

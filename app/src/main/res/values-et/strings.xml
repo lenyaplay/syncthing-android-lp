@@ -368,4 +368,10 @@
     <string name="toast_invalid_socks_proxy_address">Sisend ei vasta proksi süntaksile - socks5://[IP/HOSTNAME]:[PORT]</string>
     <string name="toast_invalid_http_proxy_address">Sisend ei vasta proksi süntaksile - http://[IP/HOSTNAME]:[PORT]</string>
     <string name="usage_reporting_save_failed">Kasutusaruandluse sätte salvestamine ebaõnnestus. Järgmisel käivitamisel küsitakse uuesti.</string>
+    <string name="config_import_failed_busy">Konfiguratsiooni ei saa importida, kui Syncthing käivitub või on hõivatud. Proovi hetke pärast uuesti.</string>
+    <string name="config_import_failed_zip_not_found">Konfiguratsiooniarhiivi ei leitud määratud asukohast.</string>
+    <string name="config_import_failed_wrong_password">Vale parool või konfiguratsiooniarhiivi krüpteerimise mittevastavus.</string>
+    <string name="config_import_failed_unsupported_version">See konfiguratsiooniarhiiv on loodud rakenduse uuema versiooniga. Palun uuenda esmalt rakendust.</string>
+    <string name="config_import_failed_invalid_archive">Konfiguratsiooniarhiiv on vigane või rikutud. Üksikasjade nägemiseks ava Seaded - Tõrkeotsing - Ava logi.</string>
+    <string name="config_import_failed_io_error">Imporditud konfiguratsiooni rakendamine ebaõnnestus; eelmine konfiguratsioon taastati. Üksikasjad leiad logist.</string>
 </resources>

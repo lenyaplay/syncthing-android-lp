@@ -587,4 +587,10 @@
     <string name="toggle_password_visibility">إظهار أو إخفاء كلمة المرور</string>
     <string name="sttrace_none_selected">لا توجد خاصية تصحيح الأخطاء</string>
     <string name="state_loading">التحميل جارٍ...</string>
+    <string name="config_import_failed_busy">لا يمكن استيراد الإعدادات أثناء بدء تشغيل Syncthing أو انشغاله. حاول مرة أخرى بعد قليل.</string>
+    <string name="config_import_failed_zip_not_found">لم يتم العثور على أرشيف الإعدادات في المسار المحدد.</string>
+    <string name="config_import_failed_wrong_password">كلمة المرور غير صحيحة أو هناك عدم تطابق في التشفير لأرشيف الإعدادات.</string>
+    <string name="config_import_failed_unsupported_version">تم إنشاء أرشيف الإعدادات هذا بواسطة إصدار أحدث من التطبيق. يُرجى تحديث التطبيق أولاً.</string>
+    <string name="config_import_failed_invalid_archive">أرشيف الإعدادات غير صالح أو تالف. انتقل إلى الإعدادات - استكشاف الأخطاء وإصلاحها - فتح السجل لعرض التفاصيل.</string>
+    <string name="config_import_failed_io_error">فشل تطبيق الإعدادات المستوردة؛ تمت استعادة الإعدادات السابقة. تحقق من السجل لعرض التفاصيل.</string>
 </resources>

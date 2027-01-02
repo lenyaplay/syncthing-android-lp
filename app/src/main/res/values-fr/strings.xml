@@ -683,4 +683,10 @@
     <string name="category_connections">Connexions</string>
     <string name="category_advanced">Avancé</string>
     <string name="state_loading">Chargement…</string>
+    <string name="config_import_failed_busy">Impossible d\'importer la configuration pendant le démarrage ou l\'activité de Syncthing. Réessayez dans un instant.</string>
+    <string name="config_import_failed_zip_not_found">Archive de configuration introuvable au chemin indiqué.</string>
+    <string name="config_import_failed_wrong_password">Mot de passe incorrect ou chiffrement incompatible pour l\'archive de configuration.</string>
+    <string name="config_import_failed_unsupported_version">Cette archive de configuration a été créée par une version plus récente de l\'application. Veuillez d\'abord mettre à jour l\'application.</string>
+    <string name="config_import_failed_invalid_archive">L\'archive de configuration est invalide ou corrompue. Allez dans Paramètres - Dépannage - Ouvrir le journal pour voir les détails.</string>
+    <string name="config_import_failed_io_error">Échec de l\'application de la configuration importée ; la configuration précédente a été restaurée. Consultez le journal pour plus de détails.</string>
 </resources>

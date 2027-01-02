@@ -544,4 +544,10 @@
     <string name="backup_password_summary">ℹ️ מומלץ:\nהזן סיסמה חזקה אשר תשמש להצפנת התצורה שלך במהלך הייצוא והפענוח בייבוא. שמור את הסיסמה במקום בטוח עבור תהליך השחזור. תצטרך אותה כדי להשתמש בתכונת הייבוא.\n\n⚠️ לא מומלץ:\nלא להשתמש בסיסמה, יישומים אחרים עשויים לקרוא ולהשפיע על תצורת ה-Syncthing שלך. חשיפת התצורה נושאת סיכון שגורם רע עשוי להשיג גישה לא מורשת לקבצים שלך באמצעות ייצוא תצורה שנגנב.</string>
     <string name="backup_password_set_masked">✅ הוגדרה סיסמה - לחץ כדי לשנות</string>
     <string name="toggle_password_visibility">שנה מצב נראות של הסיסמה</string>
+    <string name="config_import_failed_busy">לא ניתן לייבא הגדרות בזמן ש-Syncthing מופעל או עסוק. נסה שוב בעוד רגע.</string>
+    <string name="config_import_failed_zip_not_found">ארכיון ההגדרות לא נמצא בנתיב שצוין.</string>
+    <string name="config_import_failed_wrong_password">סיסמה שגויה או אי-התאמה בהצפנה של ארכיון ההגדרות.</string>
+    <string name="config_import_failed_unsupported_version">ארכיון הגדרות זה נוצר על ידי גרסה חדשה יותר של האפליקציה. אנא עדכן את האפליקציה תחילה.</string>
+    <string name="config_import_failed_invalid_archive">ארכיון ההגדרות לא תקין או פגום. עבור אל הגדרות - פתרון בעיות - פתח יומן לפרטים נוספים.</string>
+    <string name="config_import_failed_io_error">החלת ההגדרות המיובאות נכשלה; ההגדרות הקודמות שוחזרו. בדוק את היומן לפרטים נוספים.</string>
 </resources>

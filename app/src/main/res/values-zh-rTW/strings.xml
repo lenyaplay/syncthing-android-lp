@@ -369,4 +369,10 @@
     <string name="open_source_licenses_title">開放原始碼授權</string>
     <string name="open_source_licenses_summary">顯示被使用的開放原始碼授權</string>
     <string name="exception_known_bug_notice">遇到了尚未解決的已知錯誤。查看 %1$s/%2$s 以獲得更多資訊。請精準描述錯誤發生前的情況。</string>
+    <string name="config_import_failed_busy">Syncthing 正在啟動或忙碌，無法匯入設定。請稍後重試。</string>
+    <string name="config_import_failed_zip_not_found">在指定路徑找不到設定壓縮檔。</string>
+    <string name="config_import_failed_wrong_password">設定壓縮檔的密碼錯誤或加密方式不相符。</string>
+    <string name="config_import_failed_unsupported_version">此設定壓縮檔由較新版本的應用程式建立，請先更新應用程式。</string>
+    <string name="config_import_failed_invalid_archive">設定壓縮檔無效或已損毀。請前往 設定 - 疑難排解 - 開啟日誌 查看詳情。</string>
+    <string name="config_import_failed_io_error">套用匯入的設定失敗，已還原先前的設定。請查看日誌瞭解詳情。</string>
 </resources>

@@ -170,10 +170,12 @@ class SyncthingProcessController internal constructor(
 
         data class ResetDatabase(val sessionGen: Long) : ProcessCommand
         data class ResetDeltas(val sessionGen: Long) : ProcessCommand
-        data class RunMaintenance(
-            val ioTask: () -> Boolean,
+        data class RunMaintenance<T>(
+            val ioTask: () -> T,
+            val isSuccess: (T) -> Boolean,
+            val busyResult: T,
             val reevaluateRunConditions: Boolean,
-            val result: CompletableDeferred<Boolean>,
+            val result: CompletableDeferred<T>,
         ) : ProcessCommand
 
         data class CertMutation(
@@ -220,6 +222,13 @@ class SyncthingProcessController internal constructor(
 
     init {
         appScope.launch(ioDispatcher) {
+            try {
+                configBackupManager.recoverInterruptedImportIfNeeded()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to recover interrupted config import", e)
+            }
             for (command in commandChannel) {
                 try {
                     handleCommand(command)
@@ -369,6 +378,8 @@ class SyncthingProcessController internal constructor(
         commandChannel.trySend(
             ProcessCommand.RunMaintenance(
                 ioTask = configBackupManager::exportConfigFiles,
+                isSuccess = { it },
+                busyResult = false,
                 reevaluateRunConditions = false,
                 result = deferred,
             ),
@@ -376,15 +387,21 @@ class SyncthingProcessController internal constructor(
         return deferred.await()
     }
 
-    suspend fun importConfig(): Boolean {
+    suspend fun importConfig(): ImportConfigResult {
         // Precheck zip file I/O on background dispatcher before stopping the native binary.
-        val validated = withContext(ioDispatcher) {
+        val validation = withContext(ioDispatcher) {
             configBackupManager.validateBackupZip()
-        } ?: return false
-        val deferred = CompletableDeferred<Boolean>()
+        }
+        val validated = when (validation) {
+            is ConfigBackupManager.BackupValidationResult.Valid -> validation.backup
+            is ConfigBackupManager.BackupValidationResult.Invalid -> return validation.error
+        }
+        val deferred = CompletableDeferred<ImportConfigResult>()
         commandChannel.trySend(
             ProcessCommand.RunMaintenance(
                 ioTask = { configBackupManager.extractImportedConfig(validated) },
+                isSuccess = { it == ImportConfigResult.SUCCESS },
+                busyResult = ImportConfigResult.BUSY,
                 reevaluateRunConditions = true,
                 result = deferred,
             ),
@@ -441,7 +458,7 @@ class SyncthingProcessController internal constructor(
             is ProcessCommand.Stop -> handleStop(command)
             is ProcessCommand.ResetDatabase -> handleResetDatabase(command.sessionGen)
             is ProcessCommand.ResetDeltas -> handleResetDeltas(command.sessionGen)
-            is ProcessCommand.RunMaintenance -> handleRunMaintenance(command)
+            is ProcessCommand.RunMaintenance<*> -> handleRunMaintenance(command)
             is ProcessCommand.CertMutation -> handleCertMutation(command)
             is ProcessCommand.CertRollback -> handleCertRollback(command)
             is ProcessCommand.DestroyShutdown -> handleDestroyShutdown(command)
@@ -638,10 +655,10 @@ class SyncthingProcessController internal constructor(
         }
     }
 
-    private suspend fun handleRunMaintenance(command: ProcessCommand.RunMaintenance) {
+    private suspend fun <T> handleRunMaintenance(command: ProcessCommand.RunMaintenance<T>) {
         if (clientHolder.isMaintenance || clientHolder.isStarting) {
             Log.w(TAG, "runWithSyncthingStopped: Busy or starting, aborting")
-            command.result.complete(false)
+            command.result.complete(command.busyResult)
             return
         }
         val wasAttachedAndActive = synchronized(stateLock) {
@@ -655,10 +672,12 @@ class SyncthingProcessController internal constructor(
         }
         clientHolder.markMaintenance()
 
-        var success = false
+        var taskResult: T = command.busyResult
+        var taskSucceeded = false
         var taskError: Throwable? = null
         try {
-            success = withContext(ioDispatcher) { command.ioTask() }
+            taskResult = withContext(ioDispatcher) { command.ioTask() }
+            taskSucceeded = command.isSuccess(taskResult)
         } catch (e: CancellationException) {
             clientHolder.markOffline()
             command.result.cancel(e)
@@ -677,11 +696,11 @@ class SyncthingProcessController internal constructor(
                 }
             }
             if (liveSessionGen != null) {
-                if (command.reevaluateRunConditions) {
+                if (command.reevaluateRunConditions && taskSucceeded) {
                     withContext(mainDispatcher) { runConditionController.evaluate() }
                 }
                 if (isSessionActiveAndNotForceStopped(liveSessionGen)) {
-                    if (command.reevaluateRunConditions && currentShouldRun()) {
+                    if (command.reevaluateRunConditions && taskSucceeded && currentShouldRun()) {
                         val checker = withContext(mainDispatcher) {
                             runConditionController.getObjectSyncConditionChecker()
                         }
@@ -738,7 +757,7 @@ class SyncthingProcessController internal constructor(
             command.result.completeExceptionally(taskError)
             throw taskError
         } else {
-            command.result.complete(success)
+            command.result.complete(taskResult)
         }
     }
 

@@ -201,4 +201,10 @@
     <string name="status_outofsync">Ikkje synkronisert</string>
     <!-- Format string for folder size, eg "500 MiB / 1 GiB" -->
     <string name="folder_size_format">%1$s / %2$s</string>
+    <string name="config_import_failed_busy">Kan ikkje importera konfigurasjon medan Syncthing startar eller er oppteken. Prøv igjen om ein augneblink.</string>
+    <string name="config_import_failed_zip_not_found">Konfigurasjonsarkivet vart ikkje funne på den oppgjevne stigen.</string>
+    <string name="config_import_failed_wrong_password">Feil passord eller krypteringsavvik for konfigurasjonsarkivet.</string>
+    <string name="config_import_failed_unsupported_version">Dette konfigurasjonsarkivet vart laga av ein nyare versjon av appen. Ver venleg og oppdater appen først.</string>
+    <string name="config_import_failed_invalid_archive">Konfigurasjonsarkivet er ugyldig eller øydelagt. Gå til Innstillingar - Feilsøking - Opna logg for detaljar.</string>
+    <string name="config_import_failed_io_error">Kunne ikkje bruka importert konfigurasjon; førre konfigurasjon vart gjenoppretta. Sjekk loggen for detaljar.</string>
 </resources>

@@ -504,4 +504,10 @@
     <string name="device_name_required">O nome do dispositivo não pode ficar em branco</string>
     <string name="device_addresses_invalid">Os endereços do dispositivo não estão bem formatados. Tente novamente. Veja a documentação do Syncthing para mais informação.</string>
     <string name="device_id_invalid">O ID do dispositivo não está bem formatado. Tente novamente e coloque o ID certo.</string>
+    <string name="config_import_failed_busy">Não é possível importar a configuração enquanto o Syncthing está a iniciar ou ocupado. Tente novamente dentro de momentos.</string>
+    <string name="config_import_failed_zip_not_found">Arquivo de configuração não encontrado no caminho especificado.</string>
+    <string name="config_import_failed_wrong_password">Palavra-passe incorreta ou incompatibilidade de encriptação para o arquivo de configuração.</string>
+    <string name="config_import_failed_unsupported_version">Este arquivo de configuração foi criado por uma versão mais recente da aplicação. Atualize primeiro a aplicação.</string>
+    <string name="config_import_failed_invalid_archive">O arquivo de configuração é inválido ou está corrompido. Aceda a Definições - Resolução de problemas - Abrir registo para ver detalhes.</string>
+    <string name="config_import_failed_io_error">Falha ao aplicar a configuração importada; a configuração anterior foi restaurada. Verifique o registo para mais detalhes.</string>
 </resources>

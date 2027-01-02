@@ -1172,4 +1172,10 @@
     <string name="hide_from_recents_title">Hide from recent apps</string>
     <string name="hide_from_recents_summary">Default: Disabled. Hide the app\'s tasks from the recent apps switcher. This only changes task visibility, not synchronization or Android\'s background restrictions.</string>
     <string name="show_quick_exit_button_title">Show quick exit button in main view</string>
+    <string name="config_import_failed_busy">Cannot import config while Syncthing is starting or busy. Try again in a moment.</string>
+    <string name="config_import_failed_zip_not_found">Config archive not found at the specified path.</string>
+    <string name="config_import_failed_wrong_password">Wrong password or encryption mismatch for the config archive.</string>
+    <string name="config_import_failed_unsupported_version">This config archive was created by a newer version of the app. Please update the app first.</string>
+    <string name="config_import_failed_invalid_archive">Config archive is invalid or corrupted. Go to Settings - Troubleshooting - Open log to see details.</string>
+    <string name="config_import_failed_io_error">Failed to apply imported config; previous configuration was restored. Check the log for details.</string>
 </resources>
