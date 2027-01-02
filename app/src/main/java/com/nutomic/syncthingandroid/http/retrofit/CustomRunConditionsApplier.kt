@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -152,16 +153,16 @@ class CustomRunConditionsApplier(
     }
 
     /**
-     * Synchronously applies custom run conditions directly to `config.xml` when the caller
-     * (`SyncthingService`) guarantees the native binary is stopped — including pre-startup
-     * maintenance restart while [SyncthingClientHolder.connectionState] is still
+     * Suspends and applies custom run conditions directly to `config.xml` when the caller
+     * guarantees the native binary is stopped — including pre-startup maintenance restart while
+     * [SyncthingClientHolder.connectionState] is still
      * [SyncthingConnectionState.Transitioning.Restarting].
      *
      * Intentionally does NOT acquire [applyMutex] so the caller cannot block behind an in-flight
      * online REST call; invalidating earlier generations guarantees any concurrent async run sees
      * itself as stale and aborts before touching `config.xml`.
      */
-    fun applyOfflineForStoppedBinaryBlocking(checker: ObjectSyncConditionChecker): Result<Unit> {
+    suspend fun applyOfflineForStoppedBinary(checker: ObjectSyncConditionChecker): Result<Unit> {
         val req =
             synchronized(stateLock) {
                 val gen = ++latestGeneration
@@ -170,13 +171,24 @@ class CustomRunConditionsApplier(
                 queued = null
                 PendingRequest(checker, gen)
             }
-        return runBlocking(ioDispatcher) {
+        return withContext(ioDispatcher) {
             applyOfflineAtomic(
                 req = req,
                 canWrite = { !isStrictlySuperseded(req) },
             ).map { }
         }
     }
+
+    /**
+     * Synchronously applies custom run conditions directly to `config.xml` when the caller
+     * (`SyncthingService`) guarantees the native binary is stopped — including pre-startup
+     * maintenance restart while [SyncthingClientHolder.connectionState] is still
+     * [SyncthingConnectionState.Transitioning.Restarting].
+     */
+    fun applyOfflineForStoppedBinaryBlocking(checker: ObjectSyncConditionChecker): Result<Unit> =
+        runBlocking(ioDispatcher) {
+            applyOfflineForStoppedBinary(checker)
+        }
 
     /**
      * Java-friendly variant of [applyOfflineForStoppedBinaryBlocking] that returns `null` on
