@@ -39,7 +39,7 @@ class MainViewModelBugRegressionTest {
 
     private val testDispatcher = StandardTestDispatcher()
     private val connectionState =
-        MutableStateFlow<SyncthingConnectionState>(SyncthingConnectionState.Offline)
+        MutableStateFlow<SyncthingConnectionState>(SyncthingConnectionState.Offline.Disabled)
     private val optionsFlow = MutableStateFlow<OptionsConfigDto?>(null)
     private val urVersionMaxFlow = MutableStateFlow<Int?>(null)
     private val syncedConnectionStateFlow = MutableStateFlow<SyncthingConnectionState?>(null)
@@ -174,7 +174,7 @@ class MainViewModelBugRegressionTest {
 
         val vm = createVm()
         optionsFlow.value = OptionsConfigDto(urAccepted = 0)
-        syncedConnectionStateFlow.value = SyncthingConnectionState.Offline
+        syncedConnectionStateFlow.value = SyncthingConnectionState.Offline.Disabled
         connectionState.value = online
         runCurrent()
 

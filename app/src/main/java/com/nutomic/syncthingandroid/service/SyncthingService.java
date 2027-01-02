@@ -20,6 +20,8 @@ import com.nutomic.syncthingandroid.http.retrofit.IgnoredConfigRepository;
 import com.nutomic.syncthingandroid.http.retrofit.SyncStatusRepository;
 import com.nutomic.syncthingandroid.http.retrofit.SyncSummary;
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder;
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingConnectionState;
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingConnectionStateKt;
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingStartupCoordinator;
 import com.nutomic.syncthingandroid.http.retrofit.SystemRepository;
 import com.nutomic.syncthingandroid.http.retrofit.VersioningCleanupManager;
@@ -54,10 +56,10 @@ import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.Arrays;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -235,19 +237,19 @@ public class SyncthingService extends Service {
     }
 
     /**
-     * Initialize the service with State.DISABLED as {@link RunConditionMonitor} will
-     * send an update if we should run the binary after it got instantiated in
-     * {@link #onStartCommand}.
+     * Runtime state is owned solely by {@link SyncthingClientHolder}; {@link State} is a pure
+     * projection of {@link SyncthingClientHolder#getConnectionState()} for legacy listeners.
      */
-    private State mCurrentState = State.DISABLED;
     private volatile @Nullable GuiConfigDto mStartupGui = null;
     private Thread mSyncthingRunnableThread = null;
     private Handler mHandler;
 
-    private final HashSet<OnServiceStateChangeListener> mOnServiceStateChangeListeners =
-        new HashSet<>();
+    private final CopyOnWriteArraySet<OnServiceStateChangeListener> mOnServiceStateChangeListeners =
+        new CopyOnWriteArraySet<>();
     private final SyncthingServiceBinder mBinder = new SyncthingServiceBinder(this);
 
+    private @Nullable Job mStateObserverJob = null;
+    private @Nullable State mLastNotifiedState = null;
     private @Nullable Job mSyncSummaryJob = null;
     private int mLastOnlineDeviceCount = -1;
     private int mLastTotalSyncCompletion = -2;
@@ -285,12 +287,7 @@ public class SyncthingService extends Service {
     private @Nullable Runnable mDeferredShutdown = null;
 
     private final ExecutorService mMaintenanceExecutor = Executors.newSingleThreadExecutor();
-    private boolean mMaintenanceInProgress = false;
     private volatile boolean mDestroyed = false;
-    /**
-     * Object that must be locked upon accessing mCurrentState
-     */
-    private final Object mStateLock = new Object();
 
     /**
      * Stores the result of the last should run decision received by OnShouldRunChangedListener.
@@ -322,12 +319,16 @@ public class SyncthingService extends Service {
         if (mNotificationHandler != null) {
             mNotificationHandler.setAppShutdownInProgress(false);
         }
+        mSyncthingClientHolder.resetErrorIfStopped();
+        mLastNotifiedState = getCurrentState();
+        mStateObserverJob = mSyncthingClientHolder.observeConnectionState(
+            this::onConnectionStateChanged);
         mSyncthingClientHolder.setRestartHandler(() -> {
             mHandler.removeCallbacks(mDeferredRestart);
             mHandler.post(mDeferredRestart);
         });
         mSyncSummaryJob = mSyncStatusRepository.observeSyncSummary(summary -> {
-            if (mDestroyed || mCurrentState != State.ACTIVE || mNotificationHandler == null) {
+            if (mDestroyed || !mSyncthingClientHolder.isOnline() || mNotificationHandler == null) {
                 return;
             }
             int onlineDeviceCount = summary.getOnlineDeviceCount();
@@ -384,19 +385,13 @@ public class SyncthingService extends Service {
             if (intent.getBooleanExtra(EXTRA_STOP_AFTER_CRASHED_NATIVE, false)) {
                 /**
                  * We were requested to stop the service because the syncthing native binary
-                 * crashed.
-                 * Changing mCurrentState prevents the "defer until syncthing is started" routine
-                 * we normally
-                 * use for clean shutdown to take place. Instead, we will immediately shutdown
-                 * the crashed
-                 * instance forcefully.
+                 * crashed. Force immediate shutdown instead of deferring while STARTING.
                  */
-                mCurrentState = State.ERROR;
-                shutdown(State.DISABLED);
+                shutdownInternal(false, true, true);
             } else {
                 // Graceful shutdown.
-                if (mCurrentState == State.STARTING || mCurrentState == State.ACTIVE) {
-                    shutdown(State.DISABLED);
+                if (mSyncthingClientHolder.isStarting() || mSyncthingClientHolder.isOnline()) {
+                    shutdownInternal(false, false, true);
                 }
             }
         } else if (ACTION_RESET_DATABASE.equals(intent.getAction())) {
@@ -432,9 +427,9 @@ public class SyncthingService extends Service {
             } else {
                 mNotificationHandler.cancelPendingFolderNotification(deviceId, folderId);
             }
-        } else if (ACTION_OVERRIDE_CHANGES.equals(intent.getAction()) && mCurrentState == State.ACTIVE) {
+        } else if (ACTION_OVERRIDE_CHANGES.equals(intent.getAction()) && mSyncthingClientHolder.isOnline()) {
             mSystemRepository.overrideFolderAsync(intent.getStringExtra(EXTRA_FOLDER_ID));
-        } else if (ACTION_REVERT_LOCAL_CHANGES.equals(intent.getAction()) && mCurrentState == State.ACTIVE) {
+        } else if (ACTION_REVERT_LOCAL_CHANGES.equals(intent.getAction()) && mSyncthingClientHolder.isOnline()) {
             mSystemRepository.revertFolderAsync(intent.getStringExtra(EXTRA_FOLDER_ID));
         } else {
             afterFreshServiceInstanceStart();
@@ -443,17 +438,18 @@ public class SyncthingService extends Service {
     }
 
     private void handleRestartAction() {
-        if (mMaintenanceInProgress) {
+        if (mSyncthingClientHolder.isMaintenance()) {
             return;
         }
-        if (mCurrentState == State.ACTIVE) {
-            shutdown(State.INIT);
+        if (mSyncthingClientHolder.isOnline()
+                || (mSyncthingClientHolder.isRestarting() && mSyncthingRunnable != null)) {
+            shutdownInternal(true, false, false);
             launchStartupTask(SyncthingRunnable.Command.main);
-        } else if (mCurrentState == State.STARTING) {
+        } else if (mSyncthingClientHolder.isStarting()) {
             Log.w(TAG, "Deferring ACTION_RESTART until State.STARTING is left");
             mHandler.removeCallbacks(mDeferredRestart);
             mHandler.postDelayed(mDeferredRestart, 1000);
-        } else {
+        } else if (!mSyncthingClientHolder.isOffline()) {
             mSyncthingClientHolder.markOffline();
         }
     }
@@ -464,30 +460,31 @@ public class SyncthingService extends Service {
      * 3. Relaunch syncthing native if it was previously running.
      */
     private void handleResetDatabaseAction() {
-        if (mMaintenanceInProgress) {
+        if (mSyncthingClientHolder.isMaintenance()) {
             return;
         }
-        if (mCurrentState == State.STARTING) {
+        if (mSyncthingClientHolder.isStarting()) {
             Log.w(TAG, "Deferring ACTION_RESET_DATABASE until State.STARTING is left");
             mHandler.removeCallbacks(mDeferredResetDatabase);
             mHandler.postDelayed(mDeferredResetDatabase, 1000);
             return;
         }
         Log.i(TAG, "Invoking reset of database");
-        if (mCurrentState != State.DISABLED) {
+        if (!mSyncthingClientHolder.isOffline()) {
             // Shutdown synchronously.
-            shutdown(mLastDeterminedShouldRun ? State.INIT : State.DISABLED);
+            shutdownInternal(mLastDeterminedShouldRun, false, false);
         }
         boolean willRestart = false;
-        mSyncthingClientHolder.markRestarting();
+        mSyncthingClientHolder.markMaintenance();
         try {
             new SyncthingRunnable(this, SyncthingRunnable.Command.resetdatabase).run();
             if (mLastDeterminedShouldRun) {
                 willRestart = true;
+                mSyncthingClientHolder.markRestarting();
                 launchStartupTask(SyncthingRunnable.Command.main);
             }
         } finally {
-            if (!willRestart) {
+            if (!willRestart && !mSyncthingClientHolder.isError()) {
                 mSyncthingClientHolder.markOffline();
             }
         }
@@ -506,22 +503,22 @@ public class SyncthingService extends Service {
      *      be shutdown synchronously.
      */
     private void handleResetDeltasAction() {
-        if (mMaintenanceInProgress) {
+        if (mSyncthingClientHolder.isMaintenance()) {
             return;
         }
-        if (mCurrentState == State.STARTING) {
+        if (mSyncthingClientHolder.isStarting()) {
             Log.w(TAG, "Deferring ACTION_RESET_DELTAS until State.STARTING is left");
             mHandler.removeCallbacks(mDeferredResetDeltas);
             mHandler.postDelayed(mDeferredResetDeltas, 1000);
             return;
         }
         Log.i(TAG, "Invoking reset of delta indexes");
-        if (mCurrentState != State.DISABLED) {
-            shutdown(State.INIT);
+        if (!mSyncthingClientHolder.isOffline()) {
+            shutdownInternal(true, false, false);
         }
         launchStartupTask(SyncthingRunnable.Command.resetdeltas);
         if (!mLastDeterminedShouldRun) {
-            shutdown(State.DISABLED);
+            shutdownInternal(false, false, true);
         }
     }
 
@@ -531,17 +528,15 @@ public class SyncthingService extends Service {
      * and SyncthingNative may be starting in the background meanwhilst or non-present.
      */
     private void afterFreshServiceInstanceStart() {
-        LogV("afterFreshServiceInstanceStart: Service started from scratch, SyncthingNative is " + "going to STATE_" + mCurrentState + " meanwhilst ...");
-        if (mCurrentState == State.DISABLED) {
+        LogV("afterFreshServiceInstanceStart: Service started from scratch, SyncthingNative is " + "going to STATE_" + getCurrentState() + " meanwhilst ...");
+        if (getCurrentState() == State.DISABLED) {
             // Read and parse the config from disk.
             try {
                 mLocalConfigDataSource.prepareStartupConfigBlocking(null);
             } catch (ConfigXml.OpenConfigException e) {
                 mNotificationHandler.showCrashedNotification(R.string.config_read_failed,
                     "afterFreshServiceInstanceStart:OpenConfigException");
-                synchronized (mStateLock) {
-                    onServiceStateChange(State.ERROR);
-                }
+                mSyncthingClientHolder.markError();
                 stopSelf();
                 return;
             }
@@ -552,7 +547,6 @@ public class SyncthingService extends Service {
      * After run conditions monitored by {@link RunConditionMonitor} changed and
      * it had an influence on the decision to run/terminate syncthing, this
      * function is called to notify this class to run/terminate the syncthing binary.
-     * {@link #onServiceStateChange} is called while applying the decision change.
      */
     private void onShouldRunDecisionChanged(boolean newShouldRunDecision) {
         if (newShouldRunDecision != mLastDeterminedShouldRun) {
@@ -560,31 +554,25 @@ public class SyncthingService extends Service {
                 "shouldRun decision changed to " + newShouldRunDecision + " according to " +
                     "configured run conditions.");
             mLastDeterminedShouldRun = newShouldRunDecision;
-            if (mMaintenanceInProgress) {
+            if (mSyncthingClientHolder.isMaintenance()) {
                 return;
             }
 
+            SyncthingConnectionState state = mSyncthingClientHolder.getConnectionState().getValue();
             // React to the shouldRun condition change.
             if (newShouldRunDecision) {
                 // Start syncthing.
-                switch (mCurrentState) {
-                    case DISABLED:
-                    case INIT:
-                        launchStartupTask(SyncthingRunnable.Command.main);
-                        break;
-                    case STARTING:
-                    case ACTIVE:
-                    case ERROR:
-                        break;
-                    default:
-                        break;
+                if (state == SyncthingConnectionState.Offline.Disabled.INSTANCE
+                        || (state == SyncthingConnectionState.Transitioning.Restarting.INSTANCE
+                            && mSyncthingRunnable == null)) {
+                    launchStartupTask(SyncthingRunnable.Command.main);
                 }
             } else {
                 // Stop syncthing.
-                if (mCurrentState == State.DISABLED) {
+                if (state instanceof SyncthingConnectionState.Offline) {
                     return;
                 }
-                shutdown(State.DISABLED);
+                shutdownInternal(false, false, true);
             }
         }
     }
@@ -602,18 +590,17 @@ public class SyncthingService extends Service {
      * </ul>
      */
     private void applyCustomRunConditions(RunConditionMonitor runConditionMonitor) {
-        if (mDestroyed || mMaintenanceInProgress) {
+        if (mDestroyed || mSyncthingClientHolder.isMaintenance()) {
             return;
         }
-        State currentState;
-        synchronized (mStateLock) {
-            currentState = mCurrentState;
-        }
-        if (currentState == State.ACTIVE || currentState == State.STARTING) {
+        SyncthingConnectionState state = mSyncthingClientHolder.getConnectionState().getValue();
+        if (state instanceof SyncthingConnectionState.Online
+                || state == SyncthingConnectionState.Transitioning.Starting.INSTANCE) {
             mCustomRunConditionsApplier.applyAsync(runConditionMonitor::checkObjectSyncConditions);
             return;
         }
-        if (currentState != State.DISABLED && currentState != State.INIT) {
+        if (state != SyncthingConnectionState.Offline.Disabled.INSTANCE
+                && state != SyncthingConnectionState.Transitioning.Restarting.INSTANCE) {
             return;
         }
 
@@ -622,9 +609,7 @@ public class SyncthingService extends Service {
         if (error instanceof ConfigXml.OpenConfigException) {
             mNotificationHandler.showCrashedNotification(R.string.config_read_failed,
                 "applyCustomRunConditions:OpenConfigException");
-            synchronized (mStateLock) {
-                onServiceStateChange(State.ERROR);
-            }
+            mSyncthingClientHolder.markError();
             stopSelf();
         } else if (error != null) {
             Log.w(TAG, "applyCustomRunConditions: Failed to apply offline", error);
@@ -635,17 +620,10 @@ public class SyncthingService extends Service {
      * Prepares to launch the syncthing binary.
      */
     private void launchStartupTask(SyncthingRunnable.Command srCommand) {
-        State wrongState = null;
-        synchronized (mStateLock) {
-            if (mCurrentState != State.DISABLED && mCurrentState != State.INIT) {
-                wrongState = mCurrentState;
-            }
-        }
-        if (wrongState != null) {
-            Log.e(TAG, "launchStartupTask: Wrong state " + wrongState + " detected. Cancelling.");
-            if (wrongState == State.ERROR) {
-                mSyncthingClientHolder.markOffline();
-            }
+        SyncthingConnectionState state = mSyncthingClientHolder.getConnectionState().getValue();
+        if (state != SyncthingConnectionState.Offline.Disabled.INSTANCE
+                && state != SyncthingConnectionState.Transitioning.Restarting.INSTANCE) {
+            Log.e(TAG, "launchStartupTask: Wrong state " + state + " detected. Cancelling.");
             return;
         }
 
@@ -658,10 +636,7 @@ public class SyncthingService extends Service {
         } catch (ConfigXml.OpenConfigException e) {
             mNotificationHandler.showCrashedNotification(R.string.config_read_failed,
                 "launchStartupTask:OpenConfigException");
-            synchronized (mStateLock) {
-                onServiceStateChange(State.ERROR);
-            }
-            mSyncthingClientHolder.markOffline();
+            mSyncthingClientHolder.markError();
             stopSelf();
             return;
         } catch (RuntimeException e) {
@@ -688,20 +663,14 @@ public class SyncthingService extends Service {
                     "unavailable. Second instance?");
             mNotificationHandler.showCrashedNotification(R.string.webui_tcp_port_unavailable,
                 Integer.toString(webGuiTcpPort));
-            synchronized (mStateLock) {
-                onServiceStateChange(State.ERROR);
-            }
-            mSyncthingClientHolder.markOffline();
+            mSyncthingClientHolder.markError();
             return;
         }
 
         // Check mSyncthingRunnable lifecycle and create singleton.
         if (mSyncthingRunnable != null || mSyncthingRunnableThread != null) {
             Log.e(TAG, "onStartupTaskCompleteListener: Syncthing binary lifecycle violated");
-            synchronized (mStateLock) {
-                onServiceStateChange(State.ERROR);
-            }
-            mSyncthingClientHolder.markOffline();
+            mSyncthingClientHolder.markError();
             return;
         }
 
@@ -715,10 +684,7 @@ public class SyncthingService extends Service {
             throw e;
         }
 
-        synchronized (mStateLock) {
-            mStartupGui = startupGui;
-            onServiceStateChange(State.STARTING);
-        }
+        mStartupGui = startupGui;
 
         Log.i(TAG, "Web GUI will be available at " + webGuiUrl);
 
@@ -733,12 +699,7 @@ public class SyncthingService extends Service {
                     ex);
                 mNotificationHandler.showCrashedNotification(R.string.executable_not_found,
                     Constants.FILENAME_SYNCTHING_BINARY);
-                mHandler.post(() -> {
-                    synchronized (mStateLock) {
-                        mCurrentState = State.ERROR;
-                    }
-                    shutdown(State.DISABLED);
-                });
+                mHandler.post(() -> shutdownInternal(false, true, true));
             };
         mSyncthingRunnableThread = new Thread(mSyncthingRunnable);
         mSyncthingRunnableThread.setUncaughtExceptionHandler(syncthingRunnableThreadExceptionHandler);
@@ -800,17 +761,14 @@ public class SyncthingService extends Service {
      * `/rest/system/status`.
      */
     private void onApiAvailable(String localDeviceId, String version) {
-        synchronized (mStateLock) {
-            if (mCurrentState != State.STARTING || mStartupGui == null) {
-                Log.e(TAG,
-                    "onApiAvailable: Wrong state " + mCurrentState + " detected. Cancelling " +
-                        "callback.");
-                return;
-            }
-            final GuiConfigDto startupGui = mStartupGui;
-            configureClientHolder(this, startupGui.buildWebGuiUrl(), startupGui.getApiKey());
-            onServiceStateChange(State.ACTIVE);
+        if (!mSyncthingClientHolder.isStarting() || mStartupGui == null) {
+            Log.e(TAG,
+                "onApiAvailable: Wrong state " + mSyncthingClientHolder.getConnectionState().getValue()
+                    + " detected. Cancelling callback.");
+            return;
         }
+        final GuiConfigDto startupGui = mStartupGui;
+        configureClientHolder(this, startupGui.buildWebGuiUrl(), startupGui.getApiKey());
 
         mStartupCoordinator.syncConfigOnOnline(localDeviceId, version, false);
     }
@@ -862,32 +820,34 @@ public class SyncthingService extends Service {
             mHandler.removeCallbacks(mDeferredShutdown);
             mDeferredShutdown = null;
         }
-        mMulticastLockController.setSyncthingRunning(false);
         // If maintenance (e.g. importConfig) is still extracting on mMaintenanceExecutor, keep
         // connectionState Transitioning so repositories cannot read/write config.xml underneath
         // it; runWithSyncthingStopped's finally block will call markOffline().
-        shutdownInternal(State.DISABLED, true, !mMaintenanceInProgress);
+        boolean maintenanceInProgress = mSyncthingClientHolder.isMaintenance();
+        shutdownInternal(false, true, !maintenanceInProgress);
+        if (mNotificationHandler != null) {
+            mNotificationHandler.updatePersistentNotification(this);
+        }
+        if (mStateObserverJob != null) {
+            mStateObserverJob.cancel(null);
+            mStateObserverJob = null;
+        }
         super.onDestroy();
     }
 
     /**
      * Stop SyncthingNative and all helpers like event processor and api handler.
-     * Sets {@link #mCurrentState} to newState.
      * Performs a synchronous shutdown of the native binary.
      */
-    private void shutdown(State newState) {
-        shutdownInternal(newState, false, true);
-    }
-
-    private void shutdownInternal(State newState, boolean force, boolean markOffline) {
-        if (!force && mCurrentState == State.STARTING) {
+    private void shutdownInternal(boolean keepRestarting, boolean force, boolean markOffline) {
+        if (!force && mSyncthingClientHolder.isStarting()) {
             Log.w(TAG, "Deferring shutdown until State.STARTING was left");
             if (mDeferredShutdown != null) {
                 mHandler.removeCallbacks(mDeferredShutdown);
             }
             mDeferredShutdown = () -> {
                 mDeferredShutdown = null;
-                shutdownInternal(newState, false, markOffline);
+                shutdownInternal(keepRestarting, false, markOffline);
             };
             mHandler.postDelayed(mDeferredShutdown, 1000);
             return;
@@ -900,16 +860,12 @@ public class SyncthingService extends Service {
 
         boolean startupInProgress = mStartupCoordinator.isStartupInProgress();
         mStartupCoordinator.cancel();
+        mStartupGui = null;
 
-        if (newState == State.INIT) {
+        if (keepRestarting) {
             mSyncthingClientHolder.markRestarting();
         } else if (mSyncthingRunnable != null || mSyncthingClientHolder.isOnline() || startupInProgress) {
             mSyncthingClientHolder.markStopping();
-        }
-
-        synchronized (mStateLock) {
-            mStartupGui = null;
-            onServiceStateChange(newState);
         }
 
         if (mNotificationHandler != null) {
@@ -943,7 +899,7 @@ public class SyncthingService extends Service {
             mSyncthingRunnable = null;
         }
 
-        if (markOffline && (newState == State.DISABLED || newState == State.ERROR)) {
+        if (markOffline && !keepRestarting) {
             mSyncthingClientHolder.markOffline();
         }
     }
@@ -972,7 +928,7 @@ public class SyncthingService extends Service {
          * Initially send the current state to the new subscriber to make sure it doesn't stay
          * in undefined state forever until the state next change occurs.
          */
-        listener.onServiceStateChange(mCurrentState);
+        listener.onServiceStateChange(getCurrentState());
         mOnServiceStateChangeListeners.add(listener);
     }
 
@@ -986,36 +942,37 @@ public class SyncthingService extends Service {
     }
 
     /**
-     * Called to notify listeners of an API change.
+     * Called on the main thread whenever {@link SyncthingClientHolder#getConnectionState()}
+     * emits. Projects the state to legacy {@link State} and notifies listeners only on change.
      */
-    private void onServiceStateChange(State newState) {
-        if (newState == mCurrentState) {
-            Log.d(TAG, "onServiceStateChange: Called with unchanged state " + newState);
+    private void onConnectionStateChanged(SyncthingConnectionState connectionState) {
+        State projected = SyncthingConnectionStateKt.toLegacyServiceState(connectionState);
+        if (projected == mLastNotifiedState) {
+            Log.d(TAG, "onConnectionStateChanged: Called with unchanged projected state " + projected);
             return;
         }
-        Log.i(TAG, "onServiceStateChange: from " + mCurrentState + " to " + newState);
-        mCurrentState = newState;
-        if (newState != State.ACTIVE) {
+        Log.i(TAG, "onConnectionStateChanged: from " + mLastNotifiedState + " to " + projected);
+        mLastNotifiedState = projected;
+        if (projected != State.ACTIVE) {
             mLastOnlineDeviceCount = -1;
             mLastTotalSyncCompletion = -2;
         }
-        mMulticastLockController.setSyncthingRunning(newState == State.STARTING || newState == State.ACTIVE);
-        mHandler.post(() -> {
+        if (!mDestroyed && mNotificationHandler != null) {
             mNotificationHandler.updatePersistentNotification(this);
-            Iterator<OnServiceStateChangeListener> it = mOnServiceStateChangeListeners.iterator();
-            while (it.hasNext()) {
-                OnServiceStateChangeListener listener = it.next();
-                if (listener != null) {
-                    listener.onServiceStateChange(mCurrentState);
-                } else {
-                    it.remove();
-                }
+        }
+        for (OnServiceStateChangeListener listener : mOnServiceStateChangeListeners) {
+            if (listener != null) {
+                listener.onServiceStateChange(projected);
+            } else {
+                mOnServiceStateChangeListeners.remove(listener);
             }
-        });
+        }
     }
 
     public State getCurrentState() {
-        return mCurrentState;
+        return mSyncthingClientHolder != null
+            ? mSyncthingClientHolder.getLegacyServiceState()
+            : State.DISABLED;
     }
 
     public SyncSummary getCurrentSyncSummary() {
@@ -1059,20 +1016,17 @@ public class SyncthingService extends Service {
                                          boolean reevaluateRunConditions,
                                          OnConfigTransferListener listener) {
         mHandler.post(() -> {
-            if (mDestroyed || mMaintenanceInProgress || mCurrentState == State.STARTING) {
+            if (mDestroyed
+                    || mSyncthingClientHolder.isMaintenance()
+                    || mSyncthingClientHolder.isStarting()) {
                 Log.w(TAG, "runWithSyncthingStopped: Busy or starting, aborting");
                 listener.onResult(false);
                 return;
             }
-            mMaintenanceInProgress = true;
-            if (mCurrentState != State.DISABLED) {
-                shutdownInternal(mLastDeterminedShouldRun ? State.INIT : State.DISABLED, false, false);
+            if (!mSyncthingClientHolder.isOffline()) {
+                shutdownInternal(mLastDeterminedShouldRun, false, false);
             }
-            if (mLastDeterminedShouldRun) {
-                mSyncthingClientHolder.markRestarting();
-            } else {
-                mSyncthingClientHolder.markStopping();
-            }
+            mSyncthingClientHolder.markMaintenance();
 
             try {
                 mMaintenanceExecutor.execute(() -> {
@@ -1085,7 +1039,6 @@ public class SyncthingService extends Service {
                             if (!mDestroyed && reevaluateRunConditions) {
                                 evaluateRunConditions();
                             }
-                            mMaintenanceInProgress = false;
                             if (!mDestroyed) {
                                 if (reevaluateRunConditions && mLastDeterminedShouldRun && mRunConditionMonitor != null) {
                                     Throwable error = mCustomRunConditionsApplier
@@ -1095,10 +1048,7 @@ public class SyncthingService extends Service {
                                         mNotificationHandler.showCrashedNotification(
                                             R.string.config_read_failed,
                                             "runWithSyncthingStopped:OpenConfigException");
-                                        synchronized (mStateLock) {
-                                            onServiceStateChange(State.ERROR);
-                                        }
-                                        mSyncthingClientHolder.markOffline();
+                                        mSyncthingClientHolder.markError();
                                         stopSelf();
                                         listener.onResult(result);
                                         return;
@@ -1109,13 +1059,9 @@ public class SyncthingService extends Service {
                                     }
                                 }
                                 if (mLastDeterminedShouldRun) {
+                                    mSyncthingClientHolder.markRestarting();
                                     launchStartupTask(SyncthingRunnable.Command.main);
                                 } else {
-                                    if (mCurrentState == State.INIT) {
-                                        synchronized (mStateLock) {
-                                            onServiceStateChange(State.DISABLED);
-                                        }
-                                    }
                                     mSyncthingClientHolder.markOffline();
                                 }
                             } else {
@@ -1128,7 +1074,6 @@ public class SyncthingService extends Service {
                     }
                 });
             } catch (RejectedExecutionException e) {
-                mMaintenanceInProgress = false;
                 mSyncthingClientHolder.markOffline();
                 listener.onResult(false);
             }
@@ -1409,7 +1354,7 @@ public class SyncthingService extends Service {
                                            byte[] keyPem,
                                            OnHttpsCertReplaceResultListener listener) {
         // shutdown() defers while STARTING; wait it out so our file writes don't race the binary.
-        if (mCurrentState == State.STARTING || mMaintenanceInProgress) {
+        if (mSyncthingClientHolder.isStarting() || mSyncthingClientHolder.isMaintenance()) {
             mHandler.postDelayed(() -> doReplaceHttpsCertificate(certPem, keyPem, listener), 1000);
             return;
         }
@@ -1418,8 +1363,8 @@ public class SyncthingService extends Service {
         final File keyFile = Constants.getHttpsKeyFile(this);
 
         // Stop the binary so it releases the cert/key before we overwrite them.
-        if (mCurrentState != State.DISABLED) {
-            shutdown(mLastDeterminedShouldRun ? State.INIT : State.DISABLED);
+        if (!mSyncthingClientHolder.isOffline()) {
+            shutdownInternal(mLastDeterminedShouldRun, false, false);
         }
 
         final File certBak = backupFile(certFile);
@@ -1434,6 +1379,9 @@ public class SyncthingService extends Service {
             restoreFile(certBak, certFile);
             restoreFile(keyBak, keyFile);
             if (mLastDeterminedShouldRun) {
+                if (mSyncthingClientHolder.isError()) {
+                    mSyncthingClientHolder.markRestarting();
+                }
                 launchStartupTask(SyncthingRunnable.Command.main);
             }
             listener.onResult(HttpsCertReplaceResult.FAILED, e.getMessage());
@@ -1453,7 +1401,7 @@ public class SyncthingService extends Service {
     }
 
     private void doResetHttpsCertificate(OnHttpsCertReplaceResultListener listener) {
-        if (mCurrentState == State.STARTING || mMaintenanceInProgress) {
+        if (mSyncthingClientHolder.isStarting() || mSyncthingClientHolder.isMaintenance()) {
             mHandler.postDelayed(() -> doResetHttpsCertificate(listener), 1000);
             return;
         }
@@ -1461,8 +1409,8 @@ public class SyncthingService extends Service {
         final File certFile = Constants.getHttpsCertFile(this);
         final File keyFile = Constants.getHttpsKeyFile(this);
 
-        if (mCurrentState != State.DISABLED) {
-            shutdown(mLastDeterminedShouldRun ? State.INIT : State.DISABLED);
+        if (!mSyncthingClientHolder.isOffline()) {
+            shutdownInternal(mLastDeterminedShouldRun, false, false);
         }
 
         final File certBak = backupFile(certFile);
@@ -1530,12 +1478,15 @@ public class SyncthingService extends Service {
             // serving a certificate that differs from the file on disk; restoring the file
             // underneath a live instance would leave SyncthingTrustManager pinning against a
             // certificate that is not the one being served, so any request in that window fails.
-            if (mCurrentState != State.DISABLED && mCurrentState != State.INIT) {
+            if (!mSyncthingClientHolder.isOffline() && !mSyncthingClientHolder.isRestarting()) {
                 // Force stop even if hung in State.STARTING before restoring cert backups.
-                shutdownInternal(State.INIT, true, false);
+                shutdownInternal(true, true, false);
             }
             restoreFile(certBak, certFile);
             restoreFile(keyBak, keyFile);
+            if (mSyncthingClientHolder.isError()) {
+                mSyncthingClientHolder.markRestarting();
+            }
             // Bring the previous, known-good certificate back online.
             launchStartupTask(SyncthingRunnable.Command.main);
             listener.onResult(failureReason[0], null);
@@ -1561,7 +1512,7 @@ public class SyncthingService extends Service {
             }
             resolved[0] = true;
             unregisterOnServiceStateChangeListener(verifyListener[0]);
-            if (mCurrentState == State.ACTIVE) {
+            if (mSyncthingClientHolder.isOnline()) {
                 finishSuccess.run();
             } else {
                 finishFailure.run();
@@ -1595,8 +1546,11 @@ public class SyncthingService extends Service {
             });
         };
 
-        // registerOnServiceStateChangeListener replays the current state (DISABLED) synchronously;
-        // that is ignored because sawStarting is still false.
+        if (mSyncthingClientHolder.isError()) {
+            mSyncthingClientHolder.markRestarting();
+        }
+        // registerOnServiceStateChangeListener replays the current state synchronously;
+        // clearing Error first prevents verifyListener from immediately rolling back.
         registerOnServiceStateChangeListener(verifyListener[0]);
         mHandler.postDelayed(watchdog[0], HTTPS_CERT_VERIFY_TIMEOUT_MS);
         launchStartupTask(SyncthingRunnable.Command.main);
@@ -1851,7 +1805,7 @@ public class SyncthingService extends Service {
         if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0) {
             return;
         }
-        writer.println("st.state=" + mCurrentState);
+        writer.println("st.state=" + getCurrentState());
         writer.println("st.shouldRun=" + mLastDeterminedShouldRun);
         writer.println("st.apiOnline=" + mSyncthingClientHolder.isOnline());
         writer.println("st.reason=" + getRunDecisionExplanation().replace("\n", " | "));

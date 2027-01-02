@@ -35,7 +35,7 @@ import org.junit.Test
 class IgnoredConfigBugRegressionTest {
     private val json = NetworkModule().provideJson()
     private val connectionState =
-        MutableStateFlow<SyncthingConnectionState>(SyncthingConnectionState.Offline)
+        MutableStateFlow<SyncthingConnectionState>(SyncthingConnectionState.Offline.Disabled)
     private lateinit var clientHolder: SyncthingClientHolder
     private lateinit var configApi: SyncthingConfigApi
     private lateinit var localConfig: LocalConfigDataSource

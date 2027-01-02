@@ -43,7 +43,7 @@ class SyncStatusRepositoryBugRegressionTest {
         every { Log.w(any(), any<String>()) } returns 0
         every { Log.e(any(), any<String>()) } returns 0
 
-        connectionState = MutableStateFlow(SyncthingConnectionState.Offline)
+        connectionState = MutableStateFlow(SyncthingConnectionState.Offline.Disabled)
         onlineState =
             SyncthingConnectionState.Online(
                 configApi = mockk<SyncthingConfigApi>(relaxed = true),
@@ -133,7 +133,7 @@ class SyncStatusRepositoryBugRegressionTest {
         repo.setLocalFolderStatus(folder.id, FolderStatus().apply { state = "idle" })
         assertThat(repo.syncSummary.value).isEqualTo(SyncSummary(onlineDeviceCount = 1, totalSyncCompletion = 100))
 
-        connectionState.value = SyncthingConnectionState.Offline
+        connectionState.value = SyncthingConnectionState.Offline.Disabled
         scope.runCurrent()
 
         assertThat(repo.syncSummary.value).isEqualTo(SyncSummary(onlineDeviceCount = 0, totalSyncCompletion = -1))
@@ -276,7 +276,7 @@ class SyncStatusRepositoryBugRegressionTest {
         val folder = FolderConfigDto(id = "f-stale", path = "/storage/f-stale", type = "sendreceive")
 
         // Leave Online and receive late writes while Offline.
-        connectionState.value = SyncthingConnectionState.Offline
+        connectionState.value = SyncthingConnectionState.Offline.Disabled
         repo.updateFromConfig(listOf(folder), listOf(staleDev))
         repo.updateRemoteDeviceConnected(staleDev.deviceID, true)
         repo.setLocalFolderStatus(folder.id, FolderStatus().apply { state = "scanning" })

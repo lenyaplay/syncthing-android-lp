@@ -35,7 +35,7 @@ import retrofit2.Response
 class OptionsAndGuiRepositoryBugRegressionTest {
 
     private val connectionState =
-        MutableStateFlow<SyncthingConnectionState>(SyncthingConnectionState.Offline)
+        MutableStateFlow<SyncthingConnectionState>(SyncthingConnectionState.Offline.Disabled)
     private lateinit var clientHolder: SyncthingClientHolder
     private lateinit var configApi: SyncthingConfigApi
     private lateinit var dbApi: SyncthingDbApi

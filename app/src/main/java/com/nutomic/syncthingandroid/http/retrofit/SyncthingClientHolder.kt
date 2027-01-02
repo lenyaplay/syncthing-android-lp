@@ -1,15 +1,24 @@
 package com.nutomic.syncthingandroid.http.retrofit
 
 import android.net.TrafficStats
+import androidx.core.util.Consumer
+import com.nutomic.syncthingandroid.ApplicationScope
 import com.nutomic.syncthingandroid.http.retrofit.TrafficTags.addStatsTagInterceptor
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingClusterApi
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingConfigApi
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingDbApi
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingEventsApi
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingSystemApi
+import com.nutomic.syncthingandroid.service.SyncthingService
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import okhttp3.Dispatcher
 import okhttp3.MediaType.Companion.toMediaType
@@ -40,7 +49,14 @@ object TrafficTags {
 }
 
 @Singleton
-class SyncthingClientHolder @Inject constructor(private val json: Json) {
+class SyncthingClientHolder @Inject constructor(
+    private val json: Json,
+    @ApplicationScope private val appScope: CoroutineScope,
+) {
+    constructor(json: Json) : this(
+        json = json,
+        appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    )
 
     @Volatile
     var client: OkHttpClient? = null
@@ -49,7 +65,7 @@ class SyncthingClientHolder @Inject constructor(private val json: Json) {
     private var eventsClient: OkHttpClient? = null
     private var restartHandler: Runnable? = null
     private val _connectionState =
-        MutableStateFlow<SyncthingConnectionState>(SyncthingConnectionState.Offline)
+        MutableStateFlow<SyncthingConnectionState>(SyncthingConnectionState.Offline.Disabled)
     val connectionState: StateFlow<SyncthingConnectionState> = _connectionState.asStateFlow()
 
     val onlineOrNull: SyncthingConnectionState.Online?
@@ -57,6 +73,35 @@ class SyncthingClientHolder @Inject constructor(private val json: Json) {
 
     val isOnline: Boolean
         get() = onlineOrNull != null
+
+    val isOffline: Boolean
+        get() = _connectionState.value is SyncthingConnectionState.Offline
+
+    val isError: Boolean
+        get() = _connectionState.value is SyncthingConnectionState.Offline.Error
+
+    val isStarting: Boolean
+        get() = _connectionState.value is SyncthingConnectionState.Transitioning.Starting
+
+    val isRestarting: Boolean
+        get() = _connectionState.value is SyncthingConnectionState.Transitioning.Restarting
+
+    val isMaintenance: Boolean
+        get() = _connectionState.value is SyncthingConnectionState.Transitioning.Maintenance
+
+    fun getLegacyServiceState(): SyncthingService.State =
+        _connectionState.value.toLegacyServiceState()
+
+    @JvmOverloads
+    fun observeConnectionState(
+        onState: Consumer<SyncthingConnectionState>,
+        dispatcher: CoroutineDispatcher = Dispatchers.Main,
+    ): Job =
+        appScope.launch(dispatcher) {
+            connectionState.collect { state ->
+                onState.accept(state)
+            }
+        }
 
     val dbApi: SyncthingDbApi?
         get() = onlineOrNull?.dbApi
@@ -183,7 +228,19 @@ class SyncthingClientHolder @Inject constructor(private val json: Json) {
     @Synchronized
     fun markRestarting() = transitionTo(SyncthingConnectionState.Transitioning.Restarting)
 
-    @Synchronized fun markOffline() = transitionTo(SyncthingConnectionState.Offline)
+    @Synchronized
+    fun markMaintenance() = transitionTo(SyncthingConnectionState.Transitioning.Maintenance)
+
+    @Synchronized fun markOffline() = transitionTo(SyncthingConnectionState.Offline.Disabled)
+
+    @Synchronized fun markError() = transitionTo(SyncthingConnectionState.Offline.Error)
+
+    @Synchronized
+    fun resetErrorIfStopped() {
+        if (_connectionState.value is SyncthingConnectionState.Offline.Error) {
+            transitionTo(SyncthingConnectionState.Offline.Disabled)
+        }
+    }
 
     @Synchronized
     fun requestRestartIfOnline(): Boolean {
@@ -237,6 +294,7 @@ class SyncthingClientHolder @Inject constructor(private val json: Json) {
      * the task before calling `shutdown()` to avoid `RejectedExecutionException`.
      */
     private fun shutdownClient(oldClient: OkHttpClient) {
+        oldClient.dispatcher.cancelAll()
         oldClient.dispatcher.executorService.execute {
             oldClient.connectionPool.evictAll()
         }

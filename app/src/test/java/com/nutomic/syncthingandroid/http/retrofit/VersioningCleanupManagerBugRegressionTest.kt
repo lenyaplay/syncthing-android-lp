@@ -50,7 +50,7 @@ class VersioningCleanupManagerBugRegressionTest {
         explicitNulls = false
     }
     private val connectionState =
-        MutableStateFlow<SyncthingConnectionState>(SyncthingConnectionState.Offline)
+        MutableStateFlow<SyncthingConnectionState>(SyncthingConnectionState.Offline.Disabled)
     private val configReplaced = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     private lateinit var clientHolder: SyncthingClientHolder
     private lateinit var configApi: SyncthingConfigApi
@@ -196,7 +196,7 @@ class VersioningCleanupManagerBugRegressionTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         prefStore[Constants.PREF_PENDING_VERSIONING_CLEANUP_RESTORE] =
             json.encodeToString(mapOf("f1" to 3600))
-        connectionState.value = SyncthingConnectionState.Offline
+        connectionState.value = SyncthingConnectionState.Offline.Disabled
 
         val enteredApply = CompletableDeferred<Unit>()
         val proceedApply = CompletableDeferred<Unit>()
@@ -435,7 +435,7 @@ class VersioningCleanupManagerBugRegressionTest {
         runCurrent()
         assertThat(getFoldersCalls.get()).isEqualTo(1)
 
-        connectionState.value = SyncthingConnectionState.Offline
+        connectionState.value = SyncthingConnectionState.Offline.Disabled
         runCurrent()
 
         // Re-emitting the same Online instance only runs again if lastHandledOnline was cleared.

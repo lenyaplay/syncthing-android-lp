@@ -41,7 +41,7 @@ class SyncStatusRepositoryFetchBugRegressionTest {
 
     private val mainDispatcher = StandardTestDispatcher()
     private val connectionState =
-        MutableStateFlow<SyncthingConnectionState>(SyncthingConnectionState.Offline)
+        MutableStateFlow<SyncthingConnectionState>(SyncthingConnectionState.Offline.Disabled)
     private lateinit var clientHolder: SyncthingClientHolder
     private lateinit var folderRepository: FolderRepository
     private lateinit var preferences: SharedPreferences

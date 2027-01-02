@@ -5,12 +5,14 @@ import android.net.wifi.WifiManager
 import android.util.Log
 import com.nutomic.syncthingandroid.ApplicationScope
 import com.nutomic.syncthingandroid.http.retrofit.OptionsRepository
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingConnectionState
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 private const val TAG = "MulticastLockController"
@@ -20,6 +22,7 @@ class MulticastLockController
 @Inject
 constructor(
     context: Context,
+    clientHolder: SyncthingClientHolder,
     optionsRepository: OptionsRepository,
     @ApplicationScope appScope: CoroutineScope,
 ) {
@@ -28,20 +31,20 @@ constructor(
             ?.createMulticastLock("multicastLock")
             ?.apply { setReferenceCounted(false) }
 
-    private val isRunning = MutableStateFlow(false)
-
     init {
         appScope.launch {
-            combine(isRunning, optionsRepository.options) { running, options ->
+            combine(
+                    clientHolder.connectionState.map {
+                        it is SyncthingConnectionState.Transitioning.Starting ||
+                            it is SyncthingConnectionState.Online
+                    },
+                    optionsRepository.options,
+                ) { running, options ->
                     running && (options?.localAnnounceEnabled == true)
                 }
                 .distinctUntilChanged()
                 .collect { shouldHold -> updateLock(shouldHold) }
         }
-    }
-
-    fun setSyncthingRunning(running: Boolean) {
-        isRunning.value = running
     }
 
     @Synchronized

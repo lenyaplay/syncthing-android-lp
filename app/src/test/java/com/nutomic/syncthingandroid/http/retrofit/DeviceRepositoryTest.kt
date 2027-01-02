@@ -46,7 +46,7 @@ import java.io.IOException
 class DeviceRepositoryTest {
 
     private val connectionState =
-        MutableStateFlow<SyncthingConnectionState>(SyncthingConnectionState.Offline)
+        MutableStateFlow<SyncthingConnectionState>(SyncthingConnectionState.Offline.Disabled)
     private lateinit var clientHolder: SyncthingClientHolder
     private lateinit var configApi: SyncthingConfigApi
     private lateinit var systemApi: SyncthingSystemApi

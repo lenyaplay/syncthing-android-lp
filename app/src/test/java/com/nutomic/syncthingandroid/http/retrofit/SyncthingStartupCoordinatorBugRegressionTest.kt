@@ -38,7 +38,7 @@ class SyncthingStartupCoordinatorBugRegressionTest {
 
     private val mainDispatcher = StandardTestDispatcher()
     private val connectionState =
-        MutableStateFlow<SyncthingConnectionState>(SyncthingConnectionState.Offline)
+        MutableStateFlow<SyncthingConnectionState>(SyncthingConnectionState.Offline.Disabled)
     private lateinit var clientHolder: SyncthingClientHolder
     private lateinit var folderRepository: FolderRepository
     private lateinit var deviceRepository: DeviceRepository
@@ -248,7 +248,7 @@ class SyncthingStartupCoordinatorBugRegressionTest {
         runCurrent()
         coVerify(exactly = 1) { folderRepository.reloadFolders(false) }
 
-        connectionState.value = SyncthingConnectionState.Offline
+        connectionState.value = SyncthingConnectionState.Offline.Disabled
         advanceTimeBy(10_000L)
         runCurrent()
 

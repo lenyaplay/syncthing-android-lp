@@ -5,10 +5,18 @@ import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingConfigApi
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingDbApi
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingEventsApi
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingSystemApi
+import com.nutomic.syncthingandroid.service.SyncthingService
+import java.util.concurrent.atomic.AtomicLong
 
 sealed interface SyncthingConnectionState {
     /** The native binary is guaranteed to be stopped — safe to read and write `config.xml`. */
-    data object Offline : SyncthingConnectionState
+    sealed interface Offline : SyncthingConnectionState {
+        /** Stopped normally (initial state, run conditions not met, or stopped). */
+        data object Disabled : Offline
+
+        /** Stopped due to a fatal error (unreadable config, port unavailable, etc.). */
+        data object Error : Offline
+    }
 
     /** Transitional state — writing to `config.xml` and sending REST mutations are not allowed. */
     sealed interface Transitioning : SyncthingConnectionState {
@@ -17,6 +25,8 @@ sealed interface SyncthingConnectionState {
         data object Stopping : Transitioning
 
         data object Restarting : Transitioning
+
+        data object Maintenance : Transitioning
     }
 
     /**
@@ -28,8 +38,26 @@ sealed interface SyncthingConnectionState {
         val systemApi: SyncthingSystemApi,
         val clusterApi: SyncthingClusterApi,
         val eventsApi: SyncthingEventsApi? = null,
+        val sessionId: Long = nextSessionId(),
     ) : SyncthingConnectionState
+
+    companion object {
+        private val sessionIdGenerator = AtomicLong(0L)
+
+        fun nextSessionId(): Long = sessionIdGenerator.incrementAndGet()
+    }
 }
+
+fun SyncthingConnectionState.toLegacyServiceState(): SyncthingService.State =
+    when (this) {
+        SyncthingConnectionState.Offline.Disabled -> SyncthingService.State.DISABLED
+        SyncthingConnectionState.Offline.Error -> SyncthingService.State.ERROR
+        SyncthingConnectionState.Transitioning.Starting -> SyncthingService.State.STARTING
+        SyncthingConnectionState.Transitioning.Stopping -> SyncthingService.State.DISABLED
+        SyncthingConnectionState.Transitioning.Restarting -> SyncthingService.State.INIT
+        SyncthingConnectionState.Transitioning.Maintenance -> SyncthingService.State.INIT
+        is SyncthingConnectionState.Online -> SyncthingService.State.ACTIVE
+    }
 
 class SyncthingTransitioningException(
     val state: SyncthingConnectionState.Transitioning,

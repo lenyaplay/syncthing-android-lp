@@ -72,7 +72,7 @@ class EventProcessorBugRegressionTest {
         every { Log.e(any(), any<String>()) } returns 0
         every { Log.e(any(), any<String>(), any()) } returns 0
 
-        connectionState = MutableStateFlow(SyncthingConnectionState.Offline)
+        connectionState = MutableStateFlow(SyncthingConnectionState.Offline.Disabled)
         clientHolder = mockk()
         every { clientHolder.connectionState } returns connectionState
         every { clientHolder.onlineOrNull } answers {
@@ -486,7 +486,7 @@ class EventProcessorBugRegressionTest {
         scope.runCurrent()
         assertThat(seenSincesA).containsExactly(0L, 12L).inOrder()
 
-        connectionState.value = SyncthingConnectionState.Offline
+        connectionState.value = SyncthingConnectionState.Offline.Disabled
         scope.runCurrent()
         connectionState.value = newOnlineState(eventsApiB)
         scope.runCurrent()

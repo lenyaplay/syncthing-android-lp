@@ -44,7 +44,7 @@ import java.util.concurrent.atomic.AtomicInteger
 @OptIn(ExperimentalCoroutinesApi::class)
 class CustomRunConditionsApplierBugRegressionTest {
     private val connectionState =
-        MutableStateFlow<SyncthingConnectionState>(SyncthingConnectionState.Offline)
+        MutableStateFlow<SyncthingConnectionState>(SyncthingConnectionState.Offline.Disabled)
     private lateinit var clientHolder: SyncthingClientHolder
     private lateinit var configApi: SyncthingConfigApi
     private lateinit var systemApi: SyncthingSystemApi
@@ -235,7 +235,7 @@ class CustomRunConditionsApplierBugRegressionTest {
         runCurrent()
 
         // Transition back to Offline; destroyed checker must never be replayed.
-        connectionState.value = SyncthingConnectionState.Offline
+        connectionState.value = SyncthingConnectionState.Offline.Disabled
         runCurrent()
 
         assertThat(destroyedCheckerCalls.get()).isEqualTo(0)
@@ -246,7 +246,7 @@ class CustomRunConditionsApplierBugRegressionTest {
     @Test
     fun applyOfflineIfStillOffline_skipsWriteWhenStateBecomesStarting() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        connectionState.value = SyncthingConnectionState.Offline
+        connectionState.value = SyncthingConnectionState.Offline.Disabled
         enableCustomConditions(Constants.PREF_OBJECT_PREFIX_FOLDER + "f1")
 
         var canWriteResult = true
@@ -281,7 +281,7 @@ class CustomRunConditionsApplierBugRegressionTest {
     @Test
     fun applyOfflineIfStillOffline_retriesOnlineOnDirectOfflineToOnlineTransition() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
-        connectionState.value = SyncthingConnectionState.Offline
+        connectionState.value = SyncthingConnectionState.Offline.Disabled
         enableCustomConditions(Constants.PREF_OBJECT_PREFIX_FOLDER + "f1")
 
         coEvery { localConfig.applyPausedStatesAtomic(any(), any()) } coAnswers {

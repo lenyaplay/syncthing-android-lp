@@ -3,6 +3,10 @@ package com.nutomic.syncthingandroid.http.retrofit
 import com.google.common.truth.Truth.assertThat
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.GuiConfigDto
 import com.nutomic.syncthingandroid.service.Constants
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import org.junit.Test
 import java.net.URL
@@ -74,5 +78,45 @@ class SyncthingClientHolderAndGuiParseTest {
 
         holder.markOffline()
         assertThat(holder.eventsApi).isNull()
+    }
+
+    /** Verifies reviewer finding #3: state observer callback never runs under holder's monitor lock. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun observeConnectionState_doesNotInvokeCallbackUnderHolderLock() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val holder = SyncthingClientHolder(Json { ignoreUnknownKeys = true }, backgroundScope)
+        val seenStates = mutableListOf<SyncthingConnectionState>()
+        var lockHeldDuringCallback = false
+
+        val job =
+            holder.observeConnectionState(
+                onState = { state ->
+                    if (Thread.holdsLock(holder)) {
+                        lockHeldDuringCallback = true
+                    }
+                    seenStates += state
+                },
+                dispatcher = dispatcher,
+            )
+
+        testScheduler.runCurrent()
+        holder.markStarting()
+        testScheduler.runCurrent()
+        holder.markError()
+        testScheduler.runCurrent()
+        holder.resetErrorIfStopped()
+        testScheduler.runCurrent()
+        job.cancel()
+
+        assertThat(lockHeldDuringCallback).isFalse()
+        assertThat(seenStates)
+            .containsExactly(
+                SyncthingConnectionState.Offline.Disabled,
+                SyncthingConnectionState.Transitioning.Starting,
+                SyncthingConnectionState.Offline.Error,
+                SyncthingConnectionState.Offline.Disabled,
+            )
+            .inOrder()
     }
 }
