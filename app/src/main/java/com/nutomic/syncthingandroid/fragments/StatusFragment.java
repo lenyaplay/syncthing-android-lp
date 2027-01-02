@@ -23,6 +23,7 @@ import com.nutomic.syncthingandroid.activities.MainActivity;
 import com.nutomic.syncthingandroid.activities.SyncthingActivity;
 import com.nutomic.syncthingandroid.http.retrofit.SyncStatusRepository;
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder;
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingConnectionState;
 import com.nutomic.syncthingandroid.http.retrofit.SystemRepository;
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.SystemStatusDto;
 import com.nutomic.syncthingandroid.model.Connection;
@@ -47,7 +48,7 @@ import static com.nutomic.syncthingandroid.service.RunConditionMonitor.ACTION_UP
 /**
  * Displays why syncthing is running or disabled.
  */
-public class StatusFragment extends ListFragment implements SyncthingService.OnServiceStateChangeListener {
+public class StatusFragment extends ListFragment {
 
     private static final String TAG = "StatusFragment";
 
@@ -68,7 +69,6 @@ public class StatusFragment extends ListFragment implements SyncthingService.OnS
 
     private MainActivity mActivity;
     private ArrayAdapter mAdapter;
-    private SyncthingService.State mServiceState = SyncthingService.State.INIT;
     private final Handler mRestApiQueryHandler = new Handler();
     private Boolean mLastVisibleToUser = false;
     private SegmentedButton btnForceStartStop;
@@ -133,12 +133,6 @@ public class StatusFragment extends ListFragment implements SyncthingService.OnS
     }
 
     @Override
-    public void onServiceStateChange(SyncthingService.State currentState) {
-        mServiceState = currentState;
-        updateStatus();
-    }
-
-    @Override
     public View onCreateView(LayoutInflater inflater, ViewGroup container,
             Bundle savedInstanceState) {
         return inflater.inflate(R.layout.fragment_status, container, false);
@@ -150,6 +144,7 @@ public class StatusFragment extends ListFragment implements SyncthingService.OnS
         mAdapter = new ArrayAdapter(getActivity(), android.R.layout.simple_list_item_1);
         setListAdapter(mAdapter);
         setHasOptionsMenu(true);
+        mClientHolder.observeConnectionState(getViewLifecycleOwner(), state -> updateStatus());
         updateStatus();
     }
 
@@ -212,35 +207,30 @@ public class StatusFragment extends ListFragment implements SyncthingService.OnS
         }
 
         // Add status line showing the syncthing service state.
+        SyncthingConnectionState state = mClientHolder.getConnectionState().getValue();
         ArrayList<String> statusItems = new ArrayList<String>();
-        switch (mServiceState) {
-            case INIT:
-            case STARTING:
-                statusItems.add(getString(R.string.syncthing_starting));
-                break;
-            case ACTIVE:
-                statusItems.add(getString(R.string.syncthing_running));
-                break;
-            case DISABLED:
-                statusItems.add(getString(R.string.syncthing_not_running));
-                break;
-            case ERROR:
-                statusItems.add(getString(R.string.syncthing_has_crashed));
-                break;
+        if (state instanceof SyncthingConnectionState.Transitioning.Starting
+                || state instanceof SyncthingConnectionState.Transitioning.Restarting
+                || state instanceof SyncthingConnectionState.Transitioning.Maintenance) {
+            statusItems.add(getString(R.string.syncthing_starting));
+        } else if (state instanceof SyncthingConnectionState.Online) {
+            statusItems.add(getString(R.string.syncthing_running));
+        } else if (state instanceof SyncthingConnectionState.Offline.Error) {
+            statusItems.add(getString(R.string.syncthing_has_crashed));
+        } else {
+            statusItems.add(getString(R.string.syncthing_not_running));
         }
 
         // Add explanation why syncthing is (not) running.
-        switch (mServiceState) {
-            case ACTIVE:
-            case DISABLED:
-                statusItems.add(getString(R.string.reason) + "\n" +
-                    "- " + syncthingService.getRunDecisionExplanation().trim().replace("\n", "\n- "));
-            default:
-                break;
+        if (state instanceof SyncthingConnectionState.Online
+                || state instanceof SyncthingConnectionState.Offline.Disabled
+                || state instanceof SyncthingConnectionState.Transitioning.Stopping) {
+            statusItems.add(getString(R.string.reason) + "\n" +
+                "- " + syncthingService.getRunDecisionExplanation().trim().replace("\n", "\n- "));
         }
 
         // Add status holders refreshed by callbacks to the list.
-        if (mServiceState == SyncthingService.State.ACTIVE) {
+        if (state instanceof SyncthingConnectionState.Online) {
             synchronized (mStatusHolderLock) {
                 if (!TextUtils.isEmpty(mUptime)) {
                     statusItems.add(getString(R.string.uptime) + ": " + mUptime);
@@ -279,11 +269,8 @@ public class StatusFragment extends ListFragment implements SyncthingService.OnS
         if (mainActivity.isFinishing()) {
             return;
         }
-        if (mServiceState != SyncthingService.State.ACTIVE) {
-            updateStatus();
-            return;
-        }
         if (!mClientHolder.isOnline()) {
+            updateStatus();
             return;
         }
 
@@ -325,7 +312,7 @@ public class StatusFragment extends ListFragment implements SyncthingService.OnS
                 mUptime = String.format(Locale.getDefault(), "%dm", uptimeMinutes);
             }
 
-            Connection total = (mServiceState == SyncthingService.State.ACTIVE && mClientHolder.isOnline())
+            Connection total = mClientHolder.isOnline()
                     ? mSyncStatusRepository.getTotalConnectionStatistic()
                     : new Connection();
 

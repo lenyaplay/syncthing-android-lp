@@ -2,6 +2,10 @@ package com.nutomic.syncthingandroid.http.retrofit
 
 import android.net.TrafficStats
 import androidx.core.util.Consumer
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.nutomic.syncthingandroid.ApplicationScope
 import com.nutomic.syncthingandroid.http.retrofit.TrafficTags.addStatsTagInterceptor
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingClusterApi
@@ -9,7 +13,6 @@ import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingConfigApi
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingDbApi
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingEventsApi
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingSystemApi
-import com.nutomic.syncthingandroid.service.SyncthingService
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -89,8 +92,20 @@ class SyncthingClientHolder @Inject constructor(
     val isMaintenance: Boolean
         get() = _connectionState.value is SyncthingConnectionState.Transitioning.Maintenance
 
-    fun getLegacyServiceState(): SyncthingService.State =
-        _connectionState.value.toLegacyServiceState()
+    val isTransitioning: Boolean
+        get() = _connectionState.value is SyncthingConnectionState.Transitioning
+
+    fun observeConnectionState(
+        owner: LifecycleOwner,
+        onState: Consumer<SyncthingConnectionState>,
+    ): Job =
+        owner.lifecycleScope.launch(Dispatchers.Main) {
+            owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                connectionState.collect { state ->
+                    onState.accept(state)
+                }
+            }
+        }
 
     @JvmOverloads
     fun observeConnectionState(

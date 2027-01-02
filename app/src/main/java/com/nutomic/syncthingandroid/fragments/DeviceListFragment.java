@@ -36,7 +36,7 @@ import javax.inject.Inject;
 /**
  * Displays a list of all existing devices.
  */
-public class DeviceListFragment extends ListFragment implements SyncthingService.OnServiceStateChangeListener,
+public class DeviceListFragment extends ListFragment implements
         ListView.OnItemClickListener {
 
     private final static String TAG = "DeviceListFragment";
@@ -60,7 +60,6 @@ public class DeviceListFragment extends ListFragment implements SyncthingService
     private final Handler mUpdateListHandler = new Handler();
     private Boolean mLastVisibleToUser = false;
     private DevicesAdapter mAdapter;
-    private SyncthingService.State mServiceState = SyncthingService.State.INIT;
 
     @Override
     public void onCreate(@Nullable Bundle savedInstanceState) {
@@ -108,11 +107,6 @@ public class DeviceListFragment extends ListFragment implements SyncthingService
     private void stopUpdateListHandler() {
         LogV("stopUpdateListHandler");
         mUpdateListHandler.removeCallbacks(mUpdateListRunnable);
-    }
-
-    @Override
-    public void onServiceStateChange(SyncthingService.State currentState) {
-        mServiceState = currentState;
     }
 
     @Override
@@ -176,7 +170,7 @@ public class DeviceListFragment extends ListFragment implements SyncthingService
         if (activity == null || getView() == null || activity.isFinishing()) {
             return;
         }
-        if (mServiceState == SyncthingService.State.ACTIVE && mClientHolder.isOnline()) {
+        if (mClientHolder.isOnline()) {
             mSyncStatusRepository.refreshRemoteDeviceStatusAsync();
         }
 

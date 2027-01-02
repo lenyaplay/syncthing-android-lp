@@ -60,22 +60,31 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.view.ViewCompat
 import androidx.fragment.app.Fragment
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 import com.nutomic.syncthingandroid.R
+import com.nutomic.syncthingandroid.SyncthingApp
 import com.nutomic.syncthingandroid.activities.MainActivity
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingConnectionState
 import com.nutomic.syncthingandroid.recentchanges.RecentChangesActivity
 import com.nutomic.syncthingandroid.webgui.WebGuiActivity
 import com.nutomic.syncthingandroid.service.Constants
 import com.nutomic.syncthingandroid.service.SyncthingService
-import com.nutomic.syncthingandroid.service.SyncthingService.OnServiceStateChangeListener
 import com.nutomic.syncthingandroid.settings.SettingsActivity
 import com.nutomic.syncthingandroid.theme.ApplicationTheme
 import com.nutomic.syncthingandroid.util.isTelevision
+import javax.inject.Inject
 
-class DrawerFragment : Fragment(), OnServiceStateChangeListener {
+class DrawerFragment : Fragment() {
 
-    private val stServiceRunning = mutableStateOf(false)
+    @Inject lateinit var clientHolder: SyncthingClientHolder
     private val focusRequested = mutableStateOf(false)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        (requireActivity().application as SyncthingApp).component().inject(this)
+    }
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -85,8 +94,9 @@ class DrawerFragment : Fragment(), OnServiceStateChangeListener {
         setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
 
         setContent {
+            val connectionState by clientHolder.connectionState.collectAsStateWithLifecycle()
             ApplicationTheme {
-                DrawerContent(stServiceRunning.value, focusRequested)
+                DrawerContent(connectionState is SyncthingConnectionState.Online, focusRequested)
             }
         }
     }
@@ -114,10 +124,6 @@ class DrawerFragment : Fragment(), OnServiceStateChangeListener {
         drawerContainer.layoutParams = drawerContainer.layoutParams.apply {
             width = desiredWidth
         }
-    }
-
-    override fun onServiceStateChange(currentState: SyncthingService.State?) {
-        stServiceRunning.value = currentState == SyncthingService.State.ACTIVE
     }
 
     fun drawerOpened() {

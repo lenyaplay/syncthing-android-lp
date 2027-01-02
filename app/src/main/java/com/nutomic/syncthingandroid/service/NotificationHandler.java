@@ -18,10 +18,10 @@ import com.nutomic.syncthingandroid.R;
 import com.nutomic.syncthingandroid.device.DeviceActivity;
 import com.nutomic.syncthingandroid.folder.FolderActivity;
 import com.nutomic.syncthingandroid.http.retrofit.SyncSummary;
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingConnectionState;
 import com.nutomic.syncthingandroid.activities.LogActivity;
 import com.nutomic.syncthingandroid.activities.MainActivity;
 import com.nutomic.syncthingandroid.onboarding.OnboardingActivity;
-import com.nutomic.syncthingandroid.service.SyncthingService.State;
 
 public class NotificationHandler {
 
@@ -107,9 +107,9 @@ public class NotificationHandler {
 
     public void updatePersistentNotification(SyncthingService service, SyncSummary syncSummary) {
         boolean startServiceOnBoot = mPreferences.getBoolean(Constants.PREF_START_SERVICE_ON_BOOT, false);
-        State currentServiceState = service.getCurrentState();
-        boolean syncthingRunning = currentServiceState == SyncthingService.State.ACTIVE ||
-                    currentServiceState == SyncthingService.State.STARTING;
+        SyncthingConnectionState connectionState = service.getConnectionState();
+        boolean syncthingRunning = connectionState instanceof SyncthingConnectionState.Online
+                || connectionState == SyncthingConnectionState.Transitioning.Starting.INSTANCE;
         boolean startForegroundService = false;
         if (!appShutdownInProgress) {
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
@@ -142,10 +142,10 @@ public class NotificationHandler {
             }
         }
 
-        // Prepare notification builder using pure rendering from (serviceState, syncSummary).
+        // Prepare notification builder using pure rendering from (connectionState, syncSummary).
         String text = PersistentNotificationTextRenderer.render(
                 mContext,
-                currentServiceState,
+                connectionState,
                 syncSummary != null ? syncSummary : new SyncSummary());
 
         /**

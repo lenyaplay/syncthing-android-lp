@@ -15,12 +15,12 @@ import androidx.appcompat.app.AppCompatDelegate
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.nutomic.syncthingandroid.SyncthingApp
@@ -32,6 +32,7 @@ import com.nutomic.syncthingandroid.http.retrofit.GuiRepository
 import com.nutomic.syncthingandroid.http.retrofit.IgnoredConfigRepository
 import com.nutomic.syncthingandroid.http.retrofit.OptionsRepository
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingConnectionState
 import com.nutomic.syncthingandroid.http.retrofit.SystemRepository
 import com.nutomic.syncthingandroid.service.Constants
 import com.nutomic.syncthingandroid.service.NotificationHandler
@@ -45,7 +46,8 @@ import me.zhanghai.compose.preference.Preferences
 import me.zhanghai.compose.preference.ProvidePreferenceLocals
 
 val LocalSyncthingService = staticCompositionLocalOf<SyncthingService?> { null }
-val LocalServiceUpdateTick = staticCompositionLocalOf { 0 }
+val LocalSyncthingConnectionState =
+    staticCompositionLocalOf<SyncthingConnectionState> { SyncthingConnectionState.Offline.Disabled }
 
 class SettingsActivity : SyncthingActivity() {
     private val aboutViewModel: SettingsAboutViewModel by viewModels {
@@ -103,12 +105,6 @@ class SettingsActivity : SyncthingActivity() {
     @Inject lateinit var notificationHandler: NotificationHandler
 
     private var syncthingServiceState by mutableStateOf<SyncthingService?>(service)
-
-    // The ticker will help update the ui whenever the state of syncthing service updates
-    private var serviceUpdateTick by mutableIntStateOf(0)
-    val stateChangeListener = SyncthingService.OnServiceStateChangeListener {
-        serviceUpdateTick++
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         (application as SyncthingApp).component().inject(this)
@@ -175,11 +171,13 @@ class SettingsActivity : SyncthingActivity() {
             }
 
             ApplicationTheme {
+                val connectionState by
+                    syncthingClientHolder.connectionState.collectAsStateWithLifecycle()
                 CompositionLocalProvider(
                     LocalActivityScope provides activityScope,
                     LocalSettingsNavigator provides navigator,
                     LocalSyncthingService provides syncthingServiceState,
-                    LocalServiceUpdateTick provides serviceUpdateTick,
+                    LocalSyncthingConnectionState provides connectionState,
                 ) {
                     ProvidePreferenceLocals(flow = prefFlow) {
                         SettingsNavDisplay(
@@ -200,15 +198,11 @@ class SettingsActivity : SyncthingActivity() {
     override fun onServiceConnected(name: ComponentName, service: IBinder) {
         super.onServiceConnected(name, service)
         syncthingServiceState = this.service
-        syncthingServiceState?.registerOnServiceStateChangeListener(stateChangeListener)
-        serviceUpdateTick++
     }
 
     override fun onServiceDisconnected(name: ComponentName) {
-        syncthingServiceState?.unregisterOnServiceStateChangeListener(stateChangeListener)
         super.onServiceDisconnected(name)
         syncthingServiceState = null
-        serviceUpdateTick++
     }
 
     override fun onStop() {
@@ -216,11 +210,6 @@ class SettingsActivity : SyncthingActivity() {
             notificationHandler.updatePersistentNotification(it)
         }
         super.onStop()
-    }
-
-    override fun onDestroy() {
-        syncthingServiceState?.unregisterOnServiceStateChangeListener(stateChangeListener)
-        super.onDestroy()
     }
 
     companion object {

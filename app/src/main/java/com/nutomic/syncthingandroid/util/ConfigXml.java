@@ -1884,14 +1884,36 @@ public class ConfigXml {
                 }
 
                 if (!configTempFile.renameTo(mConfigFile)) {
-                    throw new IOException("Failed to rename temporary config file "
-                        + configTempFile + " to " + mConfigFile);
+                    // Fallback for platforms where renameTo() refuses to overwrite an existing
+                    // target (e.g. Windows JVM unit tests): move the original to a backup file
+                    // instead of deleting it, and restore it if the second rename fails.
+                    File backupFile = new File(mConfigFile.getParentFile(),
+                        mConfigFile.getName() + ".bak");
+                    if (backupFile.exists()) {
+                        backupFile.delete();
+                    }
+                    boolean movedOriginal = mConfigFile.exists() && mConfigFile.renameTo(backupFile);
+                    if (mConfigFile.exists() && !movedOriginal) {
+                        throw new IOException("Failed to replace config file " + mConfigFile);
+                    }
+                    if (!configTempFile.renameTo(mConfigFile)) {
+                        if (movedOriginal) {
+                            backupFile.renameTo(mConfigFile);
+                        }
+                        throw new IOException("Failed to rename temporary config file "
+                            + configTempFile + " to " + mConfigFile);
+                    }
+                    if (movedOriginal) {
+                        backupFile.delete();
+                    }
                 }
             } catch (TransformerException e) {
                 configTempFile.delete();
                 throw new IOException("Failed to transform config XML", e);
             } catch (IOException e) {
-                configTempFile.delete();
+                if (mConfigFile.exists()) {
+                    configTempFile.delete();
+                }
                 throw e;
             }
         }

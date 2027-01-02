@@ -29,6 +29,7 @@ import com.google.common.io.Files;
 import com.nutomic.syncthingandroid.R;
 import com.nutomic.syncthingandroid.SyncthingApp;
 import com.nutomic.syncthingandroid.http.retrofit.FolderRepository;
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder;
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto;
 import com.nutomic.syncthingandroid.service.AppPrefs;
 import com.nutomic.syncthingandroid.service.Constants;
@@ -62,8 +63,7 @@ import static com.nutomic.syncthingandroid.service.RunConditionMonitor.EXTRA_BEG
  * {@link #getDisplayNameForUri} and {@link #getDisplayNameFromContentResolver} are taken from
  * ownCloud Android {@see https://github.com/owncloud/android/blob/master/owncloudApp/src/main/java/com/owncloud/android/utils/UriUtils.java}
  */
-public class ShareActivity extends SyncthingActivity
-        implements SyncthingService.OnServiceStateChangeListener {
+public class ShareActivity extends SyncthingActivity {
 
     private static final String TAG = "ShareActivity";
 
@@ -89,25 +89,17 @@ public class ShareActivity extends SyncthingActivity
 
     private Spinner mFoldersSpinner;
 
-    private SyncthingService mSyncthingService = null;
-
     private TextView mSubDirectoryTextView;
 
     @Inject SharedPreferences mPreferences;
     @Inject FolderRepository mFolderRepository;
+    @Inject SyncthingClientHolder mClientHolder;
 
-    @Override
-    public void onServiceConnected(ComponentName componentName, IBinder iBinder) {
-        super.onServiceConnected(componentName, iBinder);
-        SyncthingServiceBinder syncthingServiceBinder = (SyncthingServiceBinder) iBinder;
-        SyncthingService syncthingService = (SyncthingService) syncthingServiceBinder.getService();
-        syncthingService.registerOnServiceStateChangeListener(ShareActivity.this);
-        mSyncthingService = syncthingService;
-    }
-
-    @Override
-    public void onServiceStateChange(SyncthingService.State currentState) {
+    private void loadFoldersIfNeeded() {
         if (mFoldersSpinner.getAdapter() != null && mFoldersSpinner.getCount() > 0) {
+            return;
+        }
+        if (mClientHolder.isTransitioning()) {
             return;
         }
         mFolderRepository.loadFolders(
@@ -223,6 +215,7 @@ public class ShareActivity extends SyncthingActivity
             Toast.makeText(this, getString(R.string.nothing_share), Toast.LENGTH_SHORT).show();
             finish();
         }
+        mClientHolder.observeConnectionState(this, state -> loadFoldersIfNeeded());
 
         Map<Uri, String> files = new HashMap<>();
         for (Uri sourceUri : extrasToCopy) {
@@ -325,9 +318,6 @@ public class ShareActivity extends SyncthingActivity
 
     @Override
     protected void onDestroy() {
-        if (mSyncthingService != null) {
-            mSyncthingService.unregisterOnServiceStateChangeListener(ShareActivity.this);
-        }
         super.onDestroy();
     }
 

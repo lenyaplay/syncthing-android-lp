@@ -35,6 +35,8 @@ import com.nutomic.syncthingandroid.R
 import com.nutomic.syncthingandroid.SyncthingApp
 import com.nutomic.syncthingandroid.activities.SyncthingActivity
 import com.nutomic.syncthingandroid.http.retrofit.GuiRepository
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingConnectionState
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingTransitioningException
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.GuiConfigDto
 import com.nutomic.syncthingandroid.service.Constants
@@ -62,9 +64,10 @@ import androidx.core.net.toUri
 /**
  * Holds a WebView that shows the web ui of the local syncthing instance.
  */
-class WebGuiActivity : SyncthingActivity(), SyncthingService.OnServiceStateChangeListener {
+class WebGuiActivity : SyncthingActivity() {
 
     @Inject lateinit var guiRepository: GuiRepository
+    @Inject lateinit var syncthingClientHolder: SyncthingClientHolder
 
     /**
      * Web GUI URL pinned to the loopback interface. The WebView only ever talks to the local
@@ -78,7 +81,6 @@ class WebGuiActivity : SyncthingActivity(), SyncthingService.OnServiceStateChang
     private var freshRefreshAttempted = false
     private var reloadInFlight = false
     private var caCertificate: X509Certificate? = null
-    private var registeredService: SyncthingService? = null
     private var webView: WebView? = null
     private var webGuiLoadStarted = false
     private var serviceActive = false
@@ -170,6 +172,9 @@ class WebGuiActivity : SyncthingActivity(), SyncthingService.OnServiceStateChang
                 }
             }
         }
+        syncthingClientHolder.observeConnectionState(this) { state ->
+            onConnectionStateChanged(state)
+        }
         if (guiRepository.gui.value == null) {
             guiRepository.refreshAsync()
         }
@@ -178,19 +183,9 @@ class WebGuiActivity : SyncthingActivity(), SyncthingService.OnServiceStateChang
         onBackPressedDispatcher.addCallback(this, backPressedCallback)
     }
 
-    override fun onServiceConnected(componentName: ComponentName, binder: IBinder) {
-        super.onServiceConnected(componentName, binder)
-        registerServiceListener((binder as SyncthingServiceBinder).service)
-    }
-
-    override fun onServiceDisconnected(componentName: ComponentName) {
-        unregisterServiceListener()
-        super.onServiceDisconnected(componentName)
-    }
-
-    override fun onServiceStateChange(newState: SyncthingService.State) {
-        Log.v(TAG, "onServiceStateChange($newState)")
-        serviceActive = newState == SyncthingService.State.ACTIVE
+    private fun onConnectionStateChanged(state: SyncthingConnectionState) {
+        Log.v(TAG, "onConnectionStateChanged($state)")
+        serviceActive = state is SyncthingConnectionState.Online
         if (serviceActive && !webGuiLoadStarted && !freshRefreshAttempted && !reloadInFlight) {
             reloadInFlight = true
             freshRefreshAttempted = true
@@ -235,7 +230,6 @@ class WebGuiActivity : SyncthingActivity(), SyncthingService.OnServiceStateChang
     }
 
     override fun onDestroy() {
-        unregisterServiceListener()
         webView?.destroy()
         webView = null
         super.onDestroy()
@@ -315,17 +309,6 @@ class WebGuiActivity : SyncthingActivity(), SyncthingService.OnServiceStateChang
         } else {
             startService(serviceIntent)
         }
-    }
-
-    private fun registerServiceListener(service: SyncthingService) {
-        unregisterServiceListener()
-        registeredService = service
-        service.registerOnServiceStateChangeListener(this)
-    }
-
-    private fun unregisterServiceListener() {
-        registeredService?.unregisterOnServiceStateChangeListener(this)
-        registeredService = null
     }
 
     private fun loadWebGuiIfNeeded() {

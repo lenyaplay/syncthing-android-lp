@@ -53,6 +53,7 @@ import com.nutomic.syncthingandroid.http.retrofit.DeviceRepository;
 import com.nutomic.syncthingandroid.http.retrofit.OptionsRepository;
 import com.nutomic.syncthingandroid.http.retrofit.SyncStatusRepository;
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder;
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingConnectionState;
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.DeviceConfigDto;
 import com.nutomic.syncthingandroid.main.MainUiEffect;
 import com.nutomic.syncthingandroid.main.MainUiState;
@@ -75,8 +76,7 @@ import javax.inject.Inject;
  * {@link DeviceListFragment} in different tabs, and
  * {@link DrawerFragment} in the navigation drawer.
  */
-public class MainActivity extends SyncthingActivity
-    implements SyncthingService.OnServiceStateChangeListener {
+public class MainActivity extends SyncthingActivity {
 
     private static final String TAG = "MainActivity";
 
@@ -97,7 +97,9 @@ public class MainActivity extends SyncthingActivity
     private Dialog mRestartDialog;
     private boolean mLoadingQrDevice = false;
 
-    private SyncthingService.State mSyncthingServiceState = SyncthingService.State.INIT;
+    private Button btnDisabled;
+    private Button btnStarting;
+    private Button btnActive;
 
     private ViewPager mViewPager;
 
@@ -151,32 +153,31 @@ public class MainActivity extends SyncthingActivity
     /**
      * Handles various dialogs based on current state.
      */
-    @Override
-    public void onServiceStateChange(SyncthingService.State currentState) {
-        mSyncthingServiceState = currentState;
-        for (int i = 0; i < mPagerFragments.size(); i++) {
-            Fragment fragment = mPagerFragments.valueAt(i);
-            if (fragment instanceof SyncthingService.OnServiceStateChangeListener) {
-                ((SyncthingService.OnServiceStateChangeListener) fragment)
-                    .onServiceStateChange(currentState);
-            }
-        }
+    private void onConnectionStateChanged(SyncthingConnectionState state) {
         // Update status light indicating if syncthing is running.
-        Button btnDisabled = (Button) findViewById(R.id.btnDisabled);
-        Button btnStarting = (Button) findViewById(R.id.btnStarting);
-        Button btnActive = (Button) findViewById(R.id.btnActive);
+        if (btnDisabled == null) {
+            btnDisabled = findViewById(R.id.btnDisabled);
+        }
+        if (btnStarting == null) {
+            btnStarting = findViewById(R.id.btnStarting);
+        }
+        if (btnActive == null) {
+            btnActive = findViewById(R.id.btnActive);
+        }
         if (btnDisabled != null && btnStarting != null && btnActive != null) {
-            btnActive.setVisibility(currentState == SyncthingService.State.ACTIVE ? View.VISIBLE
-                : View.GONE);
-            btnStarting.setVisibility(currentState == SyncthingService.State.STARTING ?
-                View.VISIBLE : View.GONE);
-            btnDisabled.setVisibility(currentState != SyncthingService.State.ACTIVE && currentState != SyncthingService.State.STARTING ? View.VISIBLE : View.GONE);
+            boolean isOnline = state instanceof SyncthingConnectionState.Online;
+            boolean isStarting = state == SyncthingConnectionState.Transitioning.Starting.INSTANCE;
+            btnActive.setVisibility(isOnline ? View.VISIBLE : View.GONE);
+            btnStarting.setVisibility(isStarting ? View.VISIBLE : View.GONE);
+            btnDisabled.setVisibility(!isOnline && !isStarting ? View.VISIBLE : View.GONE);
         }
 
-        switch (currentState) {
-            case ERROR:
-                finish();
-                break;
+        // Only finish on Offline.Error once bound to a service; otherwise a stale Error from a
+        // previously stopped service would finish MainActivity before onResume() binds a fresh
+        // SyncthingService whose onCreate() calls resetErrorIfStopped().
+        if (state instanceof SyncthingConnectionState.Offline.Error && getService() != null) {
+            finish();
+            return;
         }
         updateTotalSyncProgressBar();
     }
@@ -215,6 +216,7 @@ public class MainActivity extends SyncthingActivity
         setContentView(R.layout.activity_main);
         mDrawerLayout = findViewById(R.id.drawer_layout);
         mViewPager = findViewById(R.id.pager);
+        mClientHolder.observeConnectionState(this, this::onConnectionStateChanged);
 
         // Initialize the exit FloatingActionButton
         mExitFab = findViewById(R.id.fabExit);
@@ -283,10 +285,6 @@ public class MainActivity extends SyncthingActivity
                 public Object instantiateItem(@NonNull ViewGroup container, int position) {
                     Fragment fragment = (Fragment) super.instantiateItem(container, position);
                     mPagerFragments.put(position, fragment);
-                    if (fragment instanceof SyncthingService.OnServiceStateChangeListener) {
-                        ((SyncthingService.OnServiceStateChangeListener) fragment)
-                            .onServiceStateChange(mSyncthingServiceState);
-                    }
                     return fragment;
                 }
 
@@ -376,20 +374,14 @@ public class MainActivity extends SyncthingActivity
     public void onDestroy() {
         dismissUsageReportingDialog();
         super.onDestroy();
-        SyncthingService mSyncthingService = getService();
-        if (mSyncthingService != null) {
-            mSyncthingService.unregisterOnServiceStateChangeListener(this);
-            mSyncthingService.unregisterOnServiceStateChangeListener(mDrawerFragment);
-        }
     }
 
     @Override
     public void onServiceConnected(ComponentName componentName, IBinder iBinder) {
         super.onServiceConnected(componentName, iBinder);
-        SyncthingServiceBinder syncthingServiceBinder = (SyncthingServiceBinder) iBinder;
-        SyncthingService syncthingService = syncthingServiceBinder.getService();
-        syncthingService.registerOnServiceStateChangeListener(this);
-        syncthingService.registerOnServiceStateChangeListener(mDrawerFragment);
+        if (mClientHolder.isError()) {
+            finish();
+        }
     }
 
     /**
@@ -645,11 +637,7 @@ public class MainActivity extends SyncthingActivity
         }
 
         int totalSyncCompletePercent = mSyncStatusRepository.getTotalSyncCompletion();
-        Boolean showTotalSyncProgress = (
-            (mSyncthingServiceState == SyncthingService.State.ACTIVE) &&
-                (totalSyncCompletePercent != -1)
-        );
-        if (!showTotalSyncProgress) {
+        if (totalSyncCompletePercent == -1) {
             topRelTotalSyncProgress.setVisibility(View.GONE);
             return;
         }

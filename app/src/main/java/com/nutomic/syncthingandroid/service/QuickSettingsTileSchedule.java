@@ -1,27 +1,29 @@
 package com.nutomic.syncthingandroid.service;
 
 import android.app.ActivityManager;
-import android.content.ComponentName;
 import android.content.Context;
-import android.content.Intent;
-import android.content.ServiceConnection;
 import android.content.SharedPreferences;
 import android.content.res.Resources;
 import android.os.Build;
-import android.os.IBinder;
+import android.content.Intent;
 import android.service.quicksettings.Tile;
 import android.service.quicksettings.TileService;
 import android.util.Log;
+import androidx.annotation.Nullable;
 import androidx.annotation.RequiresApi;
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
-import androidx.preference.PreferenceManager;
 import com.nutomic.syncthingandroid.R;
+import com.nutomic.syncthingandroid.SyncthingApp;
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingClientHolder;
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingConnectionState;
+import javax.inject.Inject;
+import kotlinx.coroutines.Job;
 
 import static com.nutomic.syncthingandroid.service.RunConditionMonitor.ACTION_SYNC_TRIGGER_FIRED;
 import static com.nutomic.syncthingandroid.service.RunConditionMonitor.EXTRA_BEGIN_ACTIVE_TIME_WINDOW;
 
 @RequiresApi(api = Build.VERSION_CODES.N)
-public class QuickSettingsTileSchedule extends TileService implements ServiceConnection, SyncthingService.OnServiceStateChangeListener {
+public class QuickSettingsTileSchedule extends TileService {
 
     private static final String TAG = "QuickSettingsTileSchedule";
     private static final boolean ENABLE_VERBOSE_LOG = false;
@@ -32,7 +34,11 @@ public class QuickSettingsTileSchedule extends TileService implements ServiceCon
     }
 
     private Context mContext;
-    private SharedPreferences mPreferences; // Manually initialized - no injection needed
+    private boolean mInjected = false;
+    private @Nullable Job mStateObserverJob = null;
+
+    @Inject SharedPreferences mPreferences;
+    @Inject SyncthingClientHolder mClientHolder;
 
     private final SharedPreferences.OnSharedPreferenceChangeListener mPrefListener = new SharedPreferences.OnSharedPreferenceChangeListener() {
         @Override
@@ -41,25 +47,37 @@ public class QuickSettingsTileSchedule extends TileService implements ServiceCon
             refreshTile();
         }
     };
-    private SyncthingService mSyncthingService;
 
-    @Override
-    public void onDestroy() {
-        LogV("onDestroy()");
-        if (mSyncthingService != null) {
-            mSyncthingService.unregisterOnServiceStateChangeListener(this);
-            mSyncthingService = null;
+    private void ensureInjected() {
+        if (mInjected) {
+            return;
+        }
+        ((SyncthingApp) getApplication()).component().inject(this);
+        mContext = getApplication().getApplicationContext();
+        mInjected = true;
+    }
+
+    private void stopObserving() {
+        if (mStateObserverJob != null) {
+            mStateObserverJob.cancel(null);
+            mStateObserverJob = null;
         }
         if (mPreferences != null) {
             mPreferences.unregisterOnSharedPreferenceChangeListener(mPrefListener);
         }
-        try {
-            if (mContext != null) {
-                mContext.unbindService(this);
-            }
-        } catch (IllegalArgumentException | IllegalStateException e) {
-            LogV("Service not bound or already unbound");
-        }
+    }
+
+    @Override
+    public void onStopListening() {
+        LogV("onStopListening()");
+        stopObserving();
+        super.onStopListening();
+    }
+
+    @Override
+    public void onDestroy() {
+        LogV("onDestroy()");
+        stopObserving();
         super.onDestroy();
     }
 
@@ -67,17 +85,12 @@ public class QuickSettingsTileSchedule extends TileService implements ServiceCon
     public void onStartListening() {
         LogV("onStartListening()");
         if (getQsTile() != null) {
-            mContext = getApplication().getApplicationContext();
-            mPreferences = PreferenceManager.getDefaultSharedPreferences(mContext);
+            ensureInjected();
             mPreferences.registerOnSharedPreferenceChangeListener(mPrefListener);
-
-            try {
-                Intent bindIntent = new Intent(mContext, SyncthingService.class);
-                mContext.bindService(bindIntent, this, Context.BIND_AUTO_CREATE);
-            } catch (Exception e) {
-                Log.w(TAG, "Failed to bind to SyncthingService", e);
+            if (mStateObserverJob != null) {
+                mStateObserverJob.cancel(null);
             }
-
+            mStateObserverJob = mClientHolder.observeConnectionState(this::onConnectionStateChanged);
             refreshTile();
         }
         super.onStartListening();
@@ -88,6 +101,7 @@ public class QuickSettingsTileSchedule extends TileService implements ServiceCon
         if (getQsTile().getState() == Tile.STATE_UNAVAILABLE) {
             return;
         }
+        ensureInjected();
         LocalBroadcastManager localBroadcastManager = LocalBroadcastManager.getInstance(mContext);
         Intent intent = new Intent(ACTION_SYNC_TRIGGER_FIRED);
         intent.putExtra(EXTRA_BEGIN_ACTIVE_TIME_WINDOW, true);
@@ -124,19 +138,6 @@ public class QuickSettingsTileSchedule extends TileService implements ServiceCon
         return true;
     }
 
-    @Override
-    public void onServiceConnected(ComponentName name, IBinder service) {
-        LogV(String.format("onServiceConnected(ComponentName=%s, IBinder=%s)", name.toString(), service.toString()));
-        SyncthingServiceBinder syncthingServiceBinder = (SyncthingServiceBinder) service;
-        mSyncthingService = syncthingServiceBinder.getService();
-        mSyncthingService.registerOnServiceStateChangeListener(this);
-    }
-
-    @Override
-    public void onServiceDisconnected(ComponentName componentName) {
-        mSyncthingService = null;
-    }
-
     private void updateTile(int newState) {
         Tile tile = getQsTile();
         if (tile == null) return;
@@ -156,14 +157,13 @@ public class QuickSettingsTileSchedule extends TileService implements ServiceCon
         tile.updateTile();
     }
 
-    @Override
-    public void onServiceStateChange(SyncthingService.State currentState) {
-        LogV(String.format("onServiceStateChange: %s", currentState.toString()));
+    private void onConnectionStateChanged(SyncthingConnectionState state) {
+        LogV(String.format("onConnectionStateChanged: %s", state.toString()));
 
-        mTilesAvailableState = Tile.STATE_INACTIVE;
-        if (currentState == SyncthingService.State.STARTING || currentState == SyncthingService.State.ACTIVE) {
-            mTilesAvailableState = Tile.STATE_ACTIVE;
-        }
+        mTilesAvailableState = (state instanceof SyncthingConnectionState.Online
+                || state == SyncthingConnectionState.Transitioning.Starting.INSTANCE)
+                ? Tile.STATE_ACTIVE
+                : Tile.STATE_INACTIVE;
         refreshTile();
     }
 

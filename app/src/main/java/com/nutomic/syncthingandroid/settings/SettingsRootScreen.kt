@@ -2,13 +2,10 @@ package com.nutomic.syncthingandroid.settings
 
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.res.stringResource
 import androidx.navigation3.runtime.EntryProviderScope
 import com.nutomic.syncthingandroid.R
-import com.nutomic.syncthingandroid.service.SyncthingService
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingConnectionState
 import me.zhanghai.compose.preference.Preference
 
 fun EntryProviderScope<SettingsRoute>.settingsRootEntry() {
@@ -21,11 +18,10 @@ fun EntryProviderScope<SettingsRoute>.settingsRootEntry() {
 fun SettingsRootScreen() {
     val navigator = LocalSettingsNavigator.current
     val stService = LocalSyncthingService.current
-    val stServiceTick = LocalServiceUpdateTick.current
+    val connectionState = LocalSyncthingConnectionState.current
 
-    val isSyncthingOptionsEnabled by remember(stService, stServiceTick) {
-        derivedStateOf { stService != null && stService.currentState == SyncthingService.State.ACTIVE }
-    }
+    val isSyncthingOptionsEnabled =
+        stService != null && connectionState is SyncthingConnectionState.Online
 
     SettingsScaffold(
         title = stringResource(R.string.settings_title),

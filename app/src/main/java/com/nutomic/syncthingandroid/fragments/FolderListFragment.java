@@ -35,7 +35,7 @@ import javax.inject.Inject;
 /**
  * Displays a list of all existing folders.
  */
-public class FolderListFragment extends ListFragment implements SyncthingService.OnServiceStateChangeListener,
+public class FolderListFragment extends ListFragment implements
         AdapterView.OnItemClickListener {
 
     private static final String TAG = "FolderListFragment";
@@ -60,7 +60,6 @@ public class FolderListFragment extends ListFragment implements SyncthingService
     private final Handler mUpdateListHandler = new Handler();
     private Boolean mLastVisibleToUser = false;
     private FoldersAdapter mAdapter;
-    private SyncthingService.State mServiceState = SyncthingService.State.INIT;
 
     @Override
     public void onCreate(@Nullable Bundle savedInstanceState) {
@@ -107,11 +106,6 @@ public class FolderListFragment extends ListFragment implements SyncthingService
     private void stopUpdateListHandler() {
         LogV("stopUpdateListHandler");
         mUpdateListHandler.removeCallbacks(mUpdateListRunnable);
-    }
-
-    @Override
-    public void onServiceStateChange(SyncthingService.State currentState) {
-        mServiceState = currentState;
     }
 
     @Override

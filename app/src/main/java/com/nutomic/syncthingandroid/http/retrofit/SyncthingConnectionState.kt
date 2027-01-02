@@ -5,7 +5,6 @@ import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingConfigApi
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingDbApi
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingEventsApi
 import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingSystemApi
-import com.nutomic.syncthingandroid.service.SyncthingService
 import java.util.concurrent.atomic.AtomicLong
 
 sealed interface SyncthingConnectionState {
@@ -47,17 +46,6 @@ sealed interface SyncthingConnectionState {
         fun nextSessionId(): Long = sessionIdGenerator.incrementAndGet()
     }
 }
-
-fun SyncthingConnectionState.toLegacyServiceState(): SyncthingService.State =
-    when (this) {
-        SyncthingConnectionState.Offline.Disabled -> SyncthingService.State.DISABLED
-        SyncthingConnectionState.Offline.Error -> SyncthingService.State.ERROR
-        SyncthingConnectionState.Transitioning.Starting -> SyncthingService.State.STARTING
-        SyncthingConnectionState.Transitioning.Stopping -> SyncthingService.State.DISABLED
-        SyncthingConnectionState.Transitioning.Restarting -> SyncthingService.State.INIT
-        SyncthingConnectionState.Transitioning.Maintenance -> SyncthingService.State.INIT
-        is SyncthingConnectionState.Online -> SyncthingService.State.ACTIVE
-    }
 
 class SyncthingTransitioningException(
     val state: SyncthingConnectionState.Transitioning,

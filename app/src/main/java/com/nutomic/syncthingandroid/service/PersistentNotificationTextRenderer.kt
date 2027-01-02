@@ -3,26 +3,32 @@ package com.nutomic.syncthingandroid.service
 import android.content.Context
 import com.nutomic.syncthingandroid.R
 import com.nutomic.syncthingandroid.http.retrofit.SyncSummary
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingConnectionState
 
 /**
  * Pure renderer for the persistent foreground notification text.
  *
- * Keeping this stateless guarantees that restarting into `State.ACTIVE` with 0 connected devices
- * never reuses stale text from an earlier session.
+ * Keeping this stateless guarantees that restarting into `Online` with 0 connected devices never
+ * reuses stale text from an earlier session.
  */
 object PersistentNotificationTextRenderer {
     @JvmStatic
     fun render(
         context: Context,
-        serviceState: SyncthingService.State,
+        connectionState: SyncthingConnectionState,
         syncSummary: SyncSummary,
     ): String =
-        when (serviceState) {
-            SyncthingService.State.ERROR,
-            SyncthingService.State.INIT -> context.getString(R.string.syncthing_terminated)
-            SyncthingService.State.DISABLED -> context.getString(R.string.syncthing_disabled)
-            SyncthingService.State.STARTING -> context.getString(R.string.syncthing_starting)
-            SyncthingService.State.ACTIVE -> renderActiveText(context, syncSummary)
+        when (connectionState) {
+            SyncthingConnectionState.Offline.Error,
+            SyncthingConnectionState.Transitioning.Restarting,
+            SyncthingConnectionState.Transitioning.Maintenance ->
+                context.getString(R.string.syncthing_terminated)
+            SyncthingConnectionState.Offline.Disabled,
+            SyncthingConnectionState.Transitioning.Stopping ->
+                context.getString(R.string.syncthing_disabled)
+            SyncthingConnectionState.Transitioning.Starting ->
+                context.getString(R.string.syncthing_starting)
+            is SyncthingConnectionState.Online -> renderActiveText(context, syncSummary)
         }
 
     private fun renderActiveText(context: Context, syncSummary: SyncSummary): String {

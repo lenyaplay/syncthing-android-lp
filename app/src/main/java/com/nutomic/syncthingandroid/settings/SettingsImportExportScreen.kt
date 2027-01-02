@@ -35,8 +35,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.EntryProviderScope
 import com.nutomic.syncthingandroid.R
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingConnectionState
 import com.nutomic.syncthingandroid.service.Constants
-import com.nutomic.syncthingandroid.service.SyncthingService
 import me.zhanghai.compose.preference.LocalPreferenceTheme
 import me.zhanghai.compose.preference.Preference
 import me.zhanghai.compose.preference.PreferenceCategory
@@ -58,15 +58,13 @@ fun SettingsImportExportScreen(
     vm: SettingsImportExportViewModel,
 ) {
     val stService = LocalSyncthingService.current
-    val stServiceTick = LocalServiceUpdateTick.current
+    val connectionState = LocalSyncthingConnectionState.current
     val isBusy by vm.isBusy.collectAsStateWithLifecycle()
 
     val canRunBackup =
-        remember(stService, stServiceTick, isBusy) {
-            stService != null &&
-                stService.currentState != SyncthingService.State.STARTING &&
-                !isBusy
-        }
+        stService != null &&
+            !isBusy &&
+            connectionState !is SyncthingConnectionState.Transitioning
 
     val defaultBackupPath = "backups/syncthing/config.zip"
     val backupPath =

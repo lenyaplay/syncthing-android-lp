@@ -63,7 +63,6 @@ fun SettingsSyncthingOptionsScreen(
     val context = LocalContext.current
     val clipboard = LocalClipboard.current
     val stService = LocalSyncthingService.current
-    val stServiceTick = LocalServiceUpdateTick.current
     val scope = LocalActivityScope.current
     val navigator = LocalSettingsNavigator.current
 
@@ -71,12 +70,7 @@ fun SettingsSyncthingOptionsScreen(
     val isOnline by vm.isOnline.collectAsStateWithLifecycle()
     val isUndoingIgnored by vm.isUndoingIgnored.collectAsStateWithLifecycle()
 
-    val isStServiceActive by
-        remember(stService, stServiceTick, isOnline) {
-            derivedStateOf {
-                stService?.currentState == SyncthingService.State.ACTIVE && isOnline
-            }
-        }
+    val isStServiceActive = isOnline
 
     val loadedLocalDevice by vm.localDevice.collectAsStateWithLifecycle()
     val canEditLocalDevice = loadedLocalDevice != null && !isTransitioning

@@ -5,6 +5,11 @@ import android.content.res.Resources
 import com.google.common.truth.Truth.assertThat
 import com.nutomic.syncthingandroid.R
 import com.nutomic.syncthingandroid.http.retrofit.SyncSummary
+import com.nutomic.syncthingandroid.http.retrofit.SyncthingConnectionState
+import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingClusterApi
+import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingConfigApi
+import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingDbApi
+import com.nutomic.syncthingandroid.http.retrofit.data.remote.SyncthingSystemApi
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.Test
@@ -32,22 +37,29 @@ class PersistentNotificationTextRendererBugRegressionTest {
             resources.getQuantityString(R.plurals.device_online_up_to_date, 2, 2)
         } returns "2 devices up to date"
 
+        val onlineState =
+            SyncthingConnectionState.Online(
+                configApi = mockk<SyncthingConfigApi>(relaxed = true),
+                dbApi = mockk<SyncthingDbApi>(relaxed = true),
+                systemApi = mockk<SyncthingSystemApi>(relaxed = true),
+                clusterApi = mockk<SyncthingClusterApi>(relaxed = true),
+            )
         val beforeStop =
             PersistentNotificationTextRenderer.render(
                 context,
-                SyncthingService.State.ACTIVE,
+                onlineState,
                 SyncSummary(onlineDeviceCount = 2, totalSyncCompletion = 100),
             )
         val stopped =
             PersistentNotificationTextRenderer.render(
                 context,
-                SyncthingService.State.DISABLED,
+                SyncthingConnectionState.Offline.Disabled,
                 SyncSummary(),
             )
         val restarted =
             PersistentNotificationTextRenderer.render(
                 context,
-                SyncthingService.State.ACTIVE,
+                onlineState,
                 SyncSummary(onlineDeviceCount = 0, totalSyncCompletion = -1),
             )
 

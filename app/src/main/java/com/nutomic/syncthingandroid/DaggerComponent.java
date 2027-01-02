@@ -10,12 +10,14 @@ import com.nutomic.syncthingandroid.activities.PhotoShootActivity;
 import com.nutomic.syncthingandroid.activities.ShareActivity;
 import com.nutomic.syncthingandroid.activities.SyncConditionsActivity;
 import com.nutomic.syncthingandroid.fragments.DeviceListFragment;
+import com.nutomic.syncthingandroid.fragments.DrawerFragment;
 import com.nutomic.syncthingandroid.fragments.FolderListFragment;
 import com.nutomic.syncthingandroid.fragments.StatusFragment;
 import com.nutomic.syncthingandroid.http.retrofit.NetworkModule;
 import com.nutomic.syncthingandroid.onboarding.OnboardingActivity;
 import com.nutomic.syncthingandroid.recentchanges.RecentChangesActivity;
 import com.nutomic.syncthingandroid.receiver.AppConfigReceiver;
+import com.nutomic.syncthingandroid.service.QuickSettingsTileSchedule;
 import com.nutomic.syncthingandroid.service.RunConditionMonitor;
 import com.nutomic.syncthingandroid.service.SyncthingRunnable;
 import com.nutomic.syncthingandroid.service.SyncthingService;
@@ -41,6 +43,8 @@ public interface DaggerComponent {
 
     void inject(DeviceListFragment fragment);
 
+    void inject(DrawerFragment fragment);
+
     void inject(FolderActivity activity);
 
     void inject(FolderListFragment fragment);
@@ -50,6 +54,8 @@ public interface DaggerComponent {
     void inject(OnboardingActivity onboardingActivity);
 
     void inject(PhotoShootActivity photoShootActivity);
+
+    void inject(QuickSettingsTileSchedule tileService);
 
     void inject(RecentChangesActivity recentChangesActivity);
 
