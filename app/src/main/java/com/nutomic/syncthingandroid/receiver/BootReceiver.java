@@ -1,5 +1,6 @@
 package com.nutomic.syncthingandroid.receiver;
 
+import android.app.ForegroundServiceStartNotAllowedException;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -7,10 +8,7 @@ import android.os.Build;
 import android.util.Log;
 
 import com.nutomic.syncthingandroid.service.AppPrefs;
-import com.nutomic.syncthingandroid.service.Constants;
 import com.nutomic.syncthingandroid.service.SyncthingService;
-
-import java.lang.SecurityException;
 
 public class BootReceiver extends BroadcastReceiver {
 
@@ -41,13 +39,26 @@ public class BootReceiver extends BroadcastReceiver {
      *
      * https://stackoverflow.com/a/44505719/1837158
      */
-    public static void startServiceCompat(Context context) {
+    public static boolean startServiceCompat(Context context) {
         Intent intent = new Intent(context, SyncthingService.class);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            context.startForegroundService(intent);
-        }
-        else {
-            context.startService(intent);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent);
+            } else {
+                context.startService(intent);
+            }
+            return true;
+        } catch (IllegalStateException e) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                    && e instanceof ForegroundServiceStartNotAllowedException) {
+                Log.w(TAG, "Cannot start SyncthingService from background (battery optimization exemption may be required).", e);
+            } else {
+                Log.w(TAG, "Failed to start SyncthingService.", e);
+            }
+            return false;
+        } catch (SecurityException e) {
+            Log.w(TAG, "Permission denied starting SyncthingService.", e);
+            return false;
         }
     }
 }
