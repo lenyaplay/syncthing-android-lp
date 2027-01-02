@@ -23,6 +23,8 @@ import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.annotation.Nullable;
+import androidx.annotation.VisibleForTesting;
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
 import com.google.common.io.Files;
@@ -46,6 +48,7 @@ import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import javax.inject.Inject;
@@ -186,11 +189,12 @@ public class ShareActivity extends ThemedAppCompatActivity {
         mFoldersSpinner = findViewById(R.id.folders);
 
         ArrayList<Uri> extrasToCopy = new ArrayList<>();
-        String action = getIntent().getAction();
+        Intent incomingIntent = getIntent();
+        String action = incomingIntent != null ? incomingIntent.getAction() : null;
         if (action != null) {
             if (action.equals(Intent.ACTION_SEND)) {
                 try {
-                    Uri uri = getIntent().getParcelableExtra(Intent.EXTRA_STREAM);
+                    Uri uri = incomingIntent.getParcelableExtra(Intent.EXTRA_STREAM);
                     if (uri != null) {
                         extrasToCopy.add(uri);
                     }
@@ -199,9 +203,13 @@ public class ShareActivity extends ThemedAppCompatActivity {
                 }
             } else if (action.equals(Intent.ACTION_SEND_MULTIPLE)) {
                 try {
-                    ArrayList<Uri> extras = getIntent().getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+                    ArrayList<Uri> extras = incomingIntent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
                     if (extras != null) {
-                        extrasToCopy = extras;
+                        for (Uri uri : extras) {
+                            if (uri != null) {
+                                extrasToCopy.add(uri);
+                            }
+                        }
                     }
                 } catch (Exception e) {
                     Log.e(TAG, "Intent.ACTION_SEND_MULTIPLE: Ignored malformed intent.");
@@ -212,6 +220,7 @@ public class ShareActivity extends ThemedAppCompatActivity {
         if (extrasToCopy.isEmpty()) {
             Toast.makeText(this, getString(R.string.nothing_share), Toast.LENGTH_SHORT).show();
             finish();
+            return;
         }
         mClientHolder.observeConnectionState(this, state -> loadFoldersIfNeeded());
 
@@ -233,7 +242,11 @@ public class ShareActivity extends ThemedAppCompatActivity {
                 files.size() > 1 ? 2 : 1));
         mShareButton.setOnClickListener(view -> {
             if (files.size() == 1) {
-                files.entrySet().iterator().next().setValue(mShareName.getText().toString());
+                String sanitized = sanitizeDisplayName(mShareName.getText().toString());
+                if (sanitized == null) {
+                    sanitized = generateDisplayName();
+                }
+                files.entrySet().iterator().next().setValue(sanitized);
             }
             FolderConfigDto folder = getSelectedFolder();
             if (folder == null) {
@@ -332,33 +345,73 @@ public class ShareActivity extends ThemedAppCompatActivity {
     /**
      * Get file name from uri.
      */
-    private String getDisplayNameForUri(Uri uri) {
-        String displayName;
+    @VisibleForTesting
+    @Nullable
+    String getDisplayNameForUri(@Nullable Uri uri) {
+        if (uri == null) {
+            return null;
+        }
 
+        String displayName;
         if (!ContentResolver.SCHEME_CONTENT.equals(uri.getScheme())) {
             displayName = uri.getLastPathSegment();
         } else {
             displayName = getDisplayNameFromContentResolver(uri);
             if (displayName == null) {
                 // last chance to have a name
-                displayName = uri.getLastPathSegment().replaceAll("\\s", "");
+                String lastSegment = uri.getLastPathSegment();
+                if (lastSegment != null) {
+                    displayName = lastSegment.replaceAll("\\s", "");
+                }
+            }
+
+            displayName = sanitizeDisplayName(displayName);
+            if (displayName == null) {
+                return null;
             }
 
             // Add best possible extension
             int index = displayName.lastIndexOf(".");
-            if (index == -1 || MimeTypeMap.getSingleton()
-                    .getMimeTypeFromExtension(displayName.substring(index + 1)) == null) {
-                String mimeType = this.getContentResolver().getType(uri);
-                String extension = MimeTypeMap.getSingleton()
-                        .getExtensionFromMimeType(mimeType);
+            boolean hasKnownExtension = false;
+            if (index >= 0 && index < displayName.length() - 1) {
+                String ext = displayName.substring(index + 1).toLowerCase(Locale.ROOT);
+                hasKnownExtension = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) != null;
+            }
+            if (!hasKnownExtension) {
+                String mimeType = safeGetMimeType(uri);
+                String extension = mimeType != null
+                        ? MimeTypeMap.getSingleton().getExtensionFromMimeType(mimeType)
+                        : null;
                 if (extension != null) {
                     displayName += "." + extension;
                 }
             }
         }
 
-        // Replace path separator characters to avoid inconsistent paths
-        return displayName != null ? displayName.replaceAll("/", "-") : null;
+        return sanitizeDisplayName(displayName);
+    }
+
+    @Nullable
+    private String safeGetMimeType(Uri uri) {
+        try {
+            return getContentResolver().getType(uri);
+        } catch (SecurityException | IllegalArgumentException e) {
+            Log.w(TAG, "Could not resolve MIME type for " + uri, e);
+            return null;
+        }
+    }
+
+    @VisibleForTesting
+    @Nullable
+    static String sanitizeDisplayName(@Nullable String rawName) {
+        if (rawName == null) {
+            return null;
+        }
+        String sanitized = rawName.replace('/', '-').replace('\\', '-').trim();
+        if (sanitized.isEmpty() || ".".equals(sanitized) || "..".equals(sanitized)) {
+            return null;
+        }
+        return sanitized;
     }
 
     /**
@@ -366,7 +419,7 @@ public class ShareActivity extends ThemedAppCompatActivity {
      */
     private String getDisplayNameFromContentResolver(Uri uri) {
         String displayName = null;
-        String mimeType = getContentResolver().getType(uri);
+        String mimeType = safeGetMimeType(uri);
         if (mimeType != null) {
             String displayNameColumn;
             if (mimeType.startsWith("image/")) {
@@ -390,8 +443,7 @@ public class ShareActivity extends ThemedAppCompatActivity {
                         null,
                         null
                 );
-                if (cursor != null) {
-                    cursor.moveToFirst();
+                if (cursor != null && cursor.moveToFirst()) {
                     displayName = cursor.getString(cursor.getColumnIndexOrThrow(displayNameColumn));
                 }
 
@@ -423,7 +475,8 @@ public class ShareActivity extends ThemedAppCompatActivity {
         return savedSubDirectory;
     }
 
-    private static class CopyFilesTask extends AsyncTask<Void, Void, Boolean> {
+    @VisibleForTesting
+    static class CopyFilesTask extends AsyncTask<Void, Void, Boolean> {
         private WeakReference<ShareActivity> refShareActivity;
         private ProgressDialog mProgress;
         private final Map<Uri, String> mFiles;
@@ -466,10 +519,20 @@ public class ShareActivity extends ThemedAppCompatActivity {
                         continue;
                     }
                     inputStream = shareActivity.getContentResolver().openInputStream(entry.getKey());
+                    if (inputStream == null) {
+                        Log.e(TAG, String.format("Null input stream for \"%s\" to copy",
+                                entry.getKey()));
+                        isError = true;
+                        continue;
+                    }
                     Files.asByteSink(outFile).writeFrom(inputStream);
                     mCopied++;
                 } catch (FileNotFoundException e) {
                     Log.e(TAG, String.format("Can't find input file \"%s\" to copy",
+                            entry.getKey()), e);
+                    isError = true;
+                } catch (SecurityException e) {
+                    Log.e(TAG, String.format("Permission denied reading \"%s\" to copy",
                             entry.getKey()), e);
                     isError = true;
                 } catch (IOException e) {

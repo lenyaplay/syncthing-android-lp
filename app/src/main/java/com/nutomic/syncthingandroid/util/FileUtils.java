@@ -8,6 +8,7 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.os.FileUriExposedException;
 import android.os.storage.StorageManager;
 import android.provider.DocumentsContract;
 import android.util.Log;
@@ -1029,7 +1030,7 @@ public class FileUtils {
             }
         }
 
-        String fileExtension = MimeTypeMap.getFileExtensionFromUrl(fileNameAndExtension);
+        String fileExtension = getFileExtension(fileNameAndExtension);
         final String fileMimeType = FileUtils.getMimeTypeFromFileExtension(fileExtension);
 
         String fileName = fileNameAndExtension;
@@ -1073,32 +1074,73 @@ public class FileUtils {
     }
 
     /**
+     * Extracts the lowercase file extension from a path or filename without relying on
+     * {@link MimeTypeMap#getFileExtensionFromUrl(String)}, which fails for spaces, Unicode,
+     * and reserved URL characters.
+     */
+    public static String getFileExtension(@Nullable String pathOrFilename) {
+        if (pathOrFilename == null || pathOrFilename.isEmpty()) {
+            return "";
+        }
+        int lastSep = Math.max(pathOrFilename.lastIndexOf('/'), pathOrFilename.lastIndexOf('\\'));
+        String name = lastSep >= 0 ? pathOrFilename.substring(lastSep + 1) : pathOrFilename;
+        int dot = name.lastIndexOf('.');
+        if (dot <= 0 || dot >= name.length() - 1) {
+            return "";
+        }
+        return name.substring(dot + 1).toLowerCase(Locale.ROOT);
+    }
+
+    /**
      * Open file in compatible app.
      */
-    public static void openFile(final Context context, String fullPathAndFilename) {
-        Uri fileUri = Uri.parse(fullPathAndFilename);
-        String fileExtension = MimeTypeMap.getFileExtensionFromUrl(fileUri.toString());
-        String mimeType = FileUtils.getMimeTypeFromFileExtension(fileExtension);
-        Log.v(TAG, "openFile: Detected mime type \'" + mimeType + "\' for file \'" + fullPathAndFilename + "\'");
-        Intent intent;
-        switch(fileExtension) {
-            case "apk":
-                // Requires permission in AndroidManifest.xml
-                // We've dropped this as this is rarely used, mainly during development.
-                // <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-                intent = new Intent(Intent.ACTION_INSTALL_PACKAGE);
-                break;
-            default:
-                intent = new Intent(Intent.ACTION_VIEW);
+    public static void openFile(final Context context, @Nullable String fullPathAndFilename) {
+        if (fullPathAndFilename == null || fullPathAndFilename.isEmpty()) {
+            Toast.makeText(context, R.string.open_file_no_compatible_app, Toast.LENGTH_SHORT).show();
+            return;
         }
-        fileUri = FileProvider.getUriForFile(context, context.getPackageName() + ".provider", new File(fullPathAndFilename));
+        String fileExtension = getFileExtension(fullPathAndFilename);
+        if ("apk".equals(fileExtension)) {
+            File parentDir = new File(fullPathAndFilename).getParentFile();
+            if (parentDir != null) {
+                openFolder(context, parentDir.getAbsolutePath());
+            } else {
+                Toast.makeText(context, R.string.open_file_no_compatible_app, Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+        String mimeType = FileUtils.getMimeTypeFromFileExtension(fileExtension);
+        if (mimeType.isEmpty() && !fileExtension.isEmpty()) {
+            String platformMime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(fileExtension);
+            if (platformMime != null) {
+                mimeType = platformMime;
+            }
+        }
+        if (mimeType.isEmpty()) {
+            mimeType = "*/*";
+        }
+        Log.v(TAG, "openFile: Detected mime type '" + mimeType + "' for file '" + fullPathAndFilename + "'");
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        final Uri fileUri;
+        try {
+            fileUri = FileProvider.getUriForFile(
+                    context,
+                    context.getPackageName() + ".provider",
+                    new File(fullPathAndFilename)
+            );
+        } catch (IllegalArgumentException e) {
+            Log.w(TAG, "openFile: Path is not covered by FileProvider: " + fullPathAndFilename, e);
+            Toast.makeText(context, R.string.open_file_no_compatible_app, Toast.LENGTH_SHORT).show();
+            return;
+        }
         intent.setDataAndType(fileUri, mimeType);
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         try {
             context.startActivity(intent);
         } catch (ActivityNotFoundException anfe) {
             Log.w(TAG, "openFile: ActivityNotFoundException. Falling back to app chooser...");
-            intent.setDataAndType(Uri.parse(fullPathAndFilename), "application/*");
+            intent.setDataAndType(fileUri, "*/*");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             Intent chooserIntent = Intent.createChooser(intent, context.getString(R.string.open_file_with));
             try {
                 context.startActivity(chooserIntent);
@@ -1112,7 +1154,15 @@ public class FileUtils {
     /**
      * Open folder in compatible file manager app.
      */
-    public static void openFolder(final Context context, String folderPath) {
+    public static void openFolder(final Context context, @Nullable String folderPath) {
+        if (folderPath == null || folderPath.isEmpty()) {
+            Toast.makeText(
+                    context,
+                    context.getString(R.string.state_error_message, "Invalid folder path"),
+                    Toast.LENGTH_LONG
+            ).show();
+            return;
+        }
         File folder = new File(folderPath);
         if (!folder.exists() || !folder.isDirectory()) {
             Toast.makeText(
@@ -1136,11 +1186,22 @@ public class FileUtils {
         try {
             // Launch file manager.
             context.startActivity(intent);
-        } catch (ActivityNotFoundException | SecurityException e) {
+        } catch (RuntimeException e) {
+            boolean isExpectedFailure = e instanceof ActivityNotFoundException
+                    || e instanceof SecurityException
+                    || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
+                        && e instanceof FileUriExposedException);
+            if (!isExpectedFailure) {
+                throw e;
+            }
             Log.e(TAG, "openFolder: No compatible file manager app not found or has insufficient permissions (stage #1)", e);
             // fallback to older mime type
+            String documentId = getDocumentIdFromPath(folderPath);
+            if (documentId == null) {
+                suggestFileManagerApp(context);
+                return;
+            }
             try {
-                String documentId = getDocumentIdFromPath(folderPath);
                 Uri documentUri = DocumentsContract.buildDocumentUri(EXTERNAL_STORAGE_AUTHORITY, documentId);
                 intent.setDataAndType(documentUri, DocumentsContract.Document.MIME_TYPE_DIR);
                 context.startActivity(intent);
@@ -1161,7 +1222,12 @@ public class FileUtils {
                     try {
                         context.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + appPackageName)));
                     } catch (android.content.ActivityNotFoundException anfe) {
-                        context.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=" + appPackageName)));
+                        try {
+                            context.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=" + appPackageName)));
+                        } catch (android.content.ActivityNotFoundException anfe2) {
+                            Log.w(TAG, "suggestFileManagerApp: No app available to open store or browser link", anfe2);
+                            Toast.makeText(context, R.string.open_file_no_compatible_app, Toast.LENGTH_SHORT).show();
+                        }
                     }
                 })
                 .setNegativeButton(R.string.no, (d, i) -> {})

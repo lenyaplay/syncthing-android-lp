@@ -16,6 +16,8 @@ import androidx.preference.PreferenceManager;
 
 import com.nutomic.syncthingandroid.R;
 
+import java.util.List;
+
 import static com.nutomic.syncthingandroid.service.RunConditionMonitor.ACTION_UPDATE_SHOULDRUN_DECISION;
 
 @RequiresApi(api = Build.VERSION_CODES.N)
@@ -28,21 +30,33 @@ public class QuickSettingsTileForce extends TileService {
     private SharedPreferences mPreferences; // Manually initialized - no injection needed
     private Resources res;
 
+    private void ensureInitialized() {
+        if (mContext == null || res == null || mPreferences == null) {
+            mContext = getApplicationContext();
+            res = mContext.getResources();
+            mPreferences = PreferenceManager.getDefaultSharedPreferences(mContext);
+        }
+    }
+
     @Override
     public void onStartListening() {
         Tile tile = getQsTile();
         if (tile != null) {
-            mContext = getApplication().getApplicationContext();
-            res = mContext.getResources();
-            mPreferences = PreferenceManager.getDefaultSharedPreferences(mContext);
+            ensureInitialized();
 
             // search through running services to see whether the app is currently running
             ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
             boolean syncthingRunning = false;
-            for (ActivityManager.RunningServiceInfo service : am.getRunningServices(Integer.MAX_VALUE)) {
-                if (SyncthingService.class.getName().equals(service.service.getClassName())) {
-                    syncthingRunning = true;
-                    break;
+            if (am != null) {
+                List<ActivityManager.RunningServiceInfo> runningServices = am.getRunningServices(Integer.MAX_VALUE);
+                if (runningServices != null) {
+                    for (ActivityManager.RunningServiceInfo service : runningServices) {
+                        if (service != null && service.service != null
+                                && SyncthingService.class.getName().equals(service.service.getClassName())) {
+                            syncthingRunning = true;
+                            break;
+                        }
+                    }
                 }
             }
             // disable tile if app is not running
@@ -60,7 +74,11 @@ public class QuickSettingsTileForce extends TileService {
 
     @Override
     public void onClick() {
+        ensureInitialized();
         Tile tile = getQsTile();
+        if (tile != null && tile.getState() == Tile.STATE_UNAVAILABLE) {
+            return;
+        }
         int newState;
         switch (mPreferences.getInt(Constants.PREF_BTNSTATE_FORCE_START_STOP, Constants.BTNSTATE_NO_FORCE_START_STOP)) {
             case Constants.BTNSTATE_FORCE_START:
@@ -81,8 +99,9 @@ public class QuickSettingsTileForce extends TileService {
         Intent intent = new Intent(ACTION_UPDATE_SHOULDRUN_DECISION);
         localBroadcastManager.sendBroadcast(intent);
 
-        updateTileState(tile, newState);
-        tile.updateTile();
+        if (tile != null) {
+            updateTileState(tile, newState);
+        }
     }
 
     private void updateTileState(Tile tile, int force) {
