@@ -55,7 +55,7 @@ import androidx.core.net.toUri
 import androidx.navigation3.runtime.EntryProviderScope
 import com.nutomic.syncthingandroid.R
 import com.nutomic.syncthingandroid.service.Constants
-import com.nutomic.syncthingandroid.service.SyncthingService
+import com.nutomic.syncthingandroid.service.HttpsCertReplaceResult
 import com.nutomic.syncthingandroid.util.CertificateValidator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -273,7 +273,7 @@ fun SettingsCustomCertificateScreen() {
                                 null
                             } else {
                                 ApplyFailure(
-                                    outcome ?: SyncthingService.HttpsCertReplaceResult.FAILED,
+                                    outcome ?: HttpsCertReplaceResult.FAILED,
                                     detail,
                                 )
                             }
@@ -348,7 +348,7 @@ private fun checkTitle(check: CertificateValidator.Check): Int = when (check) {
  * "Could not apply the certificate" does not — and a toast cannot carry the help link.
  */
 private data class ApplyFailure(
-    val outcome: SyncthingService.HttpsCertReplaceResult,
+    val outcome: HttpsCertReplaceResult,
     val detail: String?,
 )
 
@@ -363,7 +363,7 @@ private val ApplyFailureSaver = listSaver<ApplyFailure?, String>(
     },
     restore = { saved ->
         saved.takeIf { it.size == 2 }?.let { (name, detail) ->
-            runCatching { SyncthingService.HttpsCertReplaceResult.valueOf(name) }
+            runCatching { HttpsCertReplaceResult.valueOf(name) }
                 .getOrNull()
                 ?.let { ApplyFailure(it, detail.ifEmpty { null }) }
         }
@@ -372,16 +372,16 @@ private val ApplyFailureSaver = listSaver<ApplyFailure?, String>(
 
 @Composable
 private fun applyFailureMessage(failure: ApplyFailure): String = when (failure.outcome) {
-    SyncthingService.HttpsCertReplaceResult.FAILED_CERT_REJECTED ->
+    HttpsCertReplaceResult.FAILED_CERT_REJECTED ->
         stringResource(R.string.custom_cert_failed_rejected)
-    SyncthingService.HttpsCertReplaceResult.FAILED_NOT_ONLINE ->
+    HttpsCertReplaceResult.FAILED_NOT_ONLINE ->
         stringResource(R.string.custom_cert_failed_not_online)
     else -> stringResource(R.string.custom_cert_failed, failure.detail ?: "")
 }
 
-private fun isSuccess(outcome: SyncthingService.HttpsCertReplaceResult?): Boolean =
-    outcome == SyncthingService.HttpsCertReplaceResult.SUCCESS ||
-            outcome == SyncthingService.HttpsCertReplaceResult.SUCCESS_PENDING_START
+private fun isSuccess(outcome: HttpsCertReplaceResult?): Boolean =
+    outcome == HttpsCertReplaceResult.SUCCESS ||
+            outcome == HttpsCertReplaceResult.SUCCESS_PENDING_START
 
 /**
  * Reports the outcome of an apply. Success leaves the screen; failure stays put and is returned so it
@@ -390,15 +390,15 @@ private fun isSuccess(outcome: SyncthingService.HttpsCertReplaceResult?): Boolea
 private fun onApplyOutcome(
     context: Context,
     navigator: Navigator<SettingsRoute>,
-    outcome: SyncthingService.HttpsCertReplaceResult?,
+    outcome: HttpsCertReplaceResult?,
     detail: String?,
 ): ApplyFailure? {
     when (outcome) {
-        SyncthingService.HttpsCertReplaceResult.SUCCESS ->
+        HttpsCertReplaceResult.SUCCESS ->
             Toast.makeText(context.applicationContext, R.string.custom_cert_applied, Toast.LENGTH_LONG).show()
-        SyncthingService.HttpsCertReplaceResult.SUCCESS_PENDING_START ->
+        HttpsCertReplaceResult.SUCCESS_PENDING_START ->
             Toast.makeText(context.applicationContext, R.string.custom_cert_applied_pending, Toast.LENGTH_LONG).show()
-        else -> return ApplyFailure(outcome ?: SyncthingService.HttpsCertReplaceResult.FAILED, detail)
+        else -> return ApplyFailure(outcome ?: HttpsCertReplaceResult.FAILED, detail)
     }
     navigator.navigateUp()
     return null

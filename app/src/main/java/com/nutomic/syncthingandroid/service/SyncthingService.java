@@ -5,13 +5,11 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
-import android.os.Environment;
 import android.os.Handler;
 import android.util.Log;
 
 import androidx.annotation.Nullable;
 
-import com.google.common.io.Files;
 import com.nutomic.syncthingandroid.R;
 import com.nutomic.syncthingandroid.SyncthingApp;
 import com.nutomic.syncthingandroid.http.SyncthingTrustManager;
@@ -24,40 +22,18 @@ import com.nutomic.syncthingandroid.http.retrofit.SyncthingConnectionState;
 import com.nutomic.syncthingandroid.http.retrofit.SyncthingStartupCoordinator;
 import com.nutomic.syncthingandroid.http.retrofit.SystemRepository;
 import com.nutomic.syncthingandroid.http.retrofit.VersioningCleanupManager;
-import com.nutomic.syncthingandroid.http.retrofit.data.dto.FolderConfigDto;
 import com.nutomic.syncthingandroid.http.retrofit.data.dto.GuiConfigDto;
 import com.nutomic.syncthingandroid.http.retrofit.data.local.LocalConfigDataSource;
-import com.nutomic.syncthingandroid.util.CertificateValidator;
 import com.nutomic.syncthingandroid.util.ConfigXml;
-import com.nutomic.syncthingandroid.util.FileUtils;
 import com.nutomic.syncthingandroid.util.PermissionUtil;
 import com.nutomic.syncthingandroid.util.Util;
 
-import net.lingala.zip4j.ZipFile;
-import net.lingala.zip4j.exception.ZipException;
-import net.lingala.zip4j.model.ZipParameters;
-import net.lingala.zip4j.model.enums.AesKeyStrength;
-import net.lingala.zip4j.model.enums.CompressionLevel;
-import net.lingala.zip4j.model.enums.CompressionMethod;
-import net.lingala.zip4j.model.enums.EncryptionMethod;
-
-import java.io.File;
 import java.io.FileDescriptor;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
-import java.io.IOException;
-import java.io.ObjectInputStream;
-import java.io.ObjectOutputStream;
 import java.io.PrintWriter;
 import java.net.URL;
 import java.security.KeyManagementException;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
-import java.util.Arrays;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
@@ -159,40 +135,6 @@ public class SyncthingService extends Service {
     public static final String EXTRA_STOP_AFTER_CRASHED_NATIVE = ".SyncthingService" +
         ".EXTRA_STOP_AFTER_CRASHED_NATIVE";
 
-    /**
-     * Outcome of {@link #replaceHttpsCertificate} / {@link #resetHttpsCertificate}.
-     */
-    public enum HttpsCertReplaceResult {
-        /**
-         * The new certificate was applied and Syncthing came back online serving it.
-         */
-        SUCCESS,
-        /**
-         * The files were written but Syncthing is not currently meant to run; applies on next
-         * start.
-         */
-        SUCCESS_PENDING_START,
-        /**
-         * Writing the files failed; the previous certificate was restored. Carries a detail
-         * message.
-         */
-        FAILED,
-        /**
-         * Syncthing came online but was not serving the new certificate: it could not load the
-         * cert/key pair and generated a replacement self-signed certificate instead of failing.
-         * The previous certificate has been restored.
-         */
-        FAILED_CERT_REJECTED,
-        /**
-         * Syncthing did not come back online at all; the previous certificate was restored.
-         */
-        FAILED_NOT_ONLINE
-    }
-
-    public interface OnHttpsCertReplaceResultListener {
-        void onResult(HttpsCertReplaceResult result, @Nullable String errorDetail);
-    }
-
     public interface OnConfigTransferListener {
         void onResult(boolean success);
     }
@@ -213,8 +155,6 @@ public class SyncthingService extends Service {
 
     private @Nullable Job mStateObserverJob = null;
     private @Nullable SyncthingConnectionState mLastNotifiedConnectionState = null;
-    private @Nullable Job mCertVerifyJob = null;
-    private @Nullable Runnable mCertVerifyWatchdog = null;
     private @Nullable Job mSyncSummaryJob = null;
     private int mLastOnlineDeviceCount = -1;
     private int mLastTotalSyncCompletion = -2;
@@ -245,6 +185,10 @@ public class SyncthingService extends Service {
     SystemRepository mSystemRepository;
     @Inject
     SyncthingStartupCoordinator mStartupCoordinator;
+    @Inject
+    ConfigBackupManager mConfigBackupManager;
+    @Inject
+    HttpsCertificateManager mHttpsCertificateManager;
 
     private final Runnable mDeferredRestart = this::handleRestartAction;
     private final Runnable mDeferredResetDatabase = this::handleResetDatabaseAction;
@@ -797,7 +741,9 @@ public class SyncthingService extends Service {
         if (mNotificationHandler != null) {
             mNotificationHandler.updatePersistentNotification(this);
         }
-        cancelCertVerification();
+        if (mHttpsCertificateManager != null) {
+            mHttpsCertificateManager.cancelPending();
+        }
         if (mStateObserverJob != null) {
             mStateObserverJob.cancel(null);
             mStateObserverJob = null;
@@ -933,23 +879,6 @@ public class SyncthingService extends Service {
         return getResources().getString(R.string.reason_run_condition_monitor_not_instantiated);
     }
 
-    /**
-     * Get backup zip file.
-     * Default: /storage/emulated0/backups/syncthing/config.zip
-     */
-    private final File getBackupZipFile() {
-        String defaultPath = "backups/syncthing/config.zip";
-        String relPathToZip = mPreferences.getString(Constants.PREF_BACKUP_REL_PATH_TO_ZIP,
-            defaultPath);
-        // NOTE: somehow we get empty string from the prefs, which crashes the app, use default
-        // when that happens
-        // TODO: figure out where the empty string is coming from and fix that
-        if (relPathToZip.isEmpty()) {
-            relPathToZip = defaultPath;
-        }
-        return new File(Environment.getExternalStorageDirectory(), relPathToZip);
-    }
-
     private void runWithSyncthingStopped(MaintenanceTask ioTask,
                                          boolean reevaluateRunConditions,
                                          OnConfigTransferListener listener) {
@@ -1019,729 +948,69 @@ public class SyncthingService extends Service {
     }
 
     public void exportConfig(OnConfigTransferListener listener) {
-        runWithSyncthingStopped(this::exportConfigFiles, false, listener);
-    }
-
-    private boolean exportConfigFiles() {
-        boolean failSuccess = true;
-        Log.d(TAG, "exportConfig BEGIN");
-
-        if (mVersioningCleanupManager != null) {
-            Throwable restoreError =
-                mVersioningCleanupManager.restorePendingForStoppedBinaryBlocking();
-            if (restoreError != null) {
-                Log.w(TAG,
-                    "exportConfig: Failed to restore pending versioning cleanup intervals",
-                    restoreError);
-            }
-        }
-
-        // Create export dir if non-existant.
-        File targetZip = getBackupZipFile();
-        targetZip.getParentFile().mkdirs();
-
-        // Export SharedPreferences.
-        File sharedPreferencesFile = null;
-        FileOutputStream fileOutputStream = null;
-        ObjectOutputStream objectOutputStream = null;
-        try {
-            sharedPreferencesFile = Constants.getSharedPrefsFile(this);
-            fileOutputStream = new FileOutputStream(sharedPreferencesFile);
-            if (!sharedPreferencesFile.exists()) {
-                sharedPreferencesFile.createNewFile();
-            }
-            objectOutputStream = new ObjectOutputStream(fileOutputStream);
-            objectOutputStream.writeObject(mPreferences.getAll());
-            objectOutputStream.flush();
-            fileOutputStream.flush();
-        } catch (IOException e) {
-            Log.e(TAG, "exportConfig: Failed to export SharedPreferences #1", e);
-            failSuccess = false;
-        } finally {
-            try {
-                if (objectOutputStream != null) {
-                    objectOutputStream.close();
-                }
-                if (fileOutputStream != null) {
-                    fileOutputStream.close();
-                }
-            } catch (IOException e) {
-                Log.e(TAG, "exportConfig: Failed to export SharedPreferences #2", e);
-            }
-        }
-
-        // Make a list of files to backup.
-        List<File> includePaths = Arrays.asList(Constants.getConfigFile(this),
-            Constants.getPrivateKeyFile(this),
-            Constants.getPublicKeyFile(this),
-            Constants.getHttpsCertFile(this),
-            Constants.getHttpsKeyFile(this),
-            Constants.getSharedPrefsFile(this),
-            Constants.getIndexDbFolder(this));
-
-        // If user set one, apply a password and encrypt the zip file.
-        String zipEncryptionPassword = mPreferences.getString(Constants.PREF_BACKUP_PASSWORD, "");
-
-        // Compress files to zip file.
-        try {
-            // Delete existing ZIP file to ensure we create a fresh archive instead of appending
-            if (targetZip.exists()) {
-                targetZip.delete();
-            }
-
-            ZipParameters parameters = new ZipParameters();
-            parameters.setCompressionMethod(CompressionMethod.DEFLATE);
-            parameters.setCompressionLevel(CompressionLevel.NORMAL);
-
-            ZipFile zipFile;
-            if (zipEncryptionPassword.isEmpty()) {
-                zipFile = new ZipFile(targetZip);
-                parameters.setEncryptFiles(false);
-            } else {
-                zipFile = new ZipFile(targetZip, zipEncryptionPassword.toCharArray());
-                parameters.setEncryptFiles(true);
-                parameters.setEncryptionMethod(EncryptionMethod.AES);
-                parameters.setAesKeyStrength(AesKeyStrength.KEY_STRENGTH_256);
-            }
-
-            // Add files.
-            for (File includePath : includePaths) {
-                if (includePath.exists()) {
-                    if (includePath.isFile()) {
-                        zipFile.addFile(includePath, parameters);
-                    } else if (includePath.isDirectory()) {
-                        zipFile.addFolder(includePath, parameters);
-                    }
-                }
-            }
-
-            if (sharedPreferencesFile != null && sharedPreferencesFile.exists()) {
-                sharedPreferencesFile.delete();
-            }
-        } catch (Exception e) {
-            Log.w(TAG, "exportConfig: Failed to export config, " + e.getMessage());
-            failSuccess = false;
-        }
-        Log.d(TAG, "exportConfig END");
-        return failSuccess;
-    }
-
-    @Nullable
-    private ZipFile openAndValidateBackupZip() {
-        ZipFile zipFile = null;
-        Log.d(TAG, "importConfig PRECHECK");
-
-        // Check if ZIP exists.
-        File zipFilePath = getBackupZipFile();
-        if (!zipFilePath.exists()) {
-            Log.e(TAG,
-                "importConfig: ZIP file is missing. Please check if it is present at '" + zipFilePath.getAbsolutePath() + "' as specified in the settings screen.");
-            return null;
-        }
-
-        // Open ZIP file.
-        try {
-            // If user set one, get password to decrypt the zip file.
-            String zipEncryptionPassword = mPreferences.getString(Constants.PREF_BACKUP_PASSWORD,
-                "");
-            if (zipEncryptionPassword.isEmpty()) {
-                zipFile = new ZipFile(zipFilePath);
-            } else {
-                zipFile = new ZipFile(zipFilePath, zipEncryptionPassword.toCharArray());
-                if (!zipFile.isEncrypted()) {
-                    Log.e(TAG,
-                        "importConfig: ZIP file is not encrypted, but password was specified in " + "settings screen. Try to specify an empty password temporarily.");
-                    return null;
-                }
-            }
-
-            // Check if ZIP archive contains required files.
-            List<String> checkFiles = Arrays.asList(Constants.CONFIG_FILE,
-                Constants.PRIVATE_KEY_FILE,
-                Constants.PUBLIC_KEY_FILE);
-            for (final String checkFile : checkFiles) {
-                if (zipFile.getFileHeader(checkFile) == null) {
-                    Log.e(TAG,
-                        "importConfig: Required file not found inside zip [" + checkFile + "]");
-                    return null;
-                }
-            }
-
-            // Test if supplied encryption password is correct.
-            String cacheDir = this.getCacheDir().getAbsolutePath();
-            zipFile.extractFile(Constants.PUBLIC_KEY_FILE, cacheDir);
-            new File(cacheDir, Constants.PUBLIC_KEY_FILE).delete();
-        } catch (ZipException e) {
-            Log.e(TAG, "importConfig: Failed to open zip, " + e.getMessage());
-            return null;
-        }
-        return zipFile;
-    }
-
-    private boolean extractImportedConfig(ZipFile zipFile) {
-        boolean failSuccess = true;
-        Log.d(TAG, "importConfig BEGIN");
-
-        // Remove database folder if it exists.
-        File databasePath = Constants.getIndexDbFolder(this);
-        if (databasePath.exists()) {
-            Log.d(TAG, "importConfig: Clearing index database");
-            try {
-                FileUtils.deleteDirectoryRecursively(databasePath);
-            } catch (IOException e) {
-                Log.e(TAG,
-                    "Failed to delete directory '" + databasePath.getAbsolutePath() + "'" + e);
-            }
-        }
-
-        // Decompress zip file.
-        try {
-            zipFile.extractAll(this.getFilesDir().getAbsolutePath());
-        } catch (ZipException e) {
-            Log.e(TAG, "importConfig: Failed to extract zip, " + e.getMessage());
-            failSuccess = false;
-        }
-
-        // Check if necessary files are present after extraction.
-        List<File> checkPaths = Arrays.asList(Constants.getConfigFile(this),
-            Constants.getPrivateKeyFile(this),
-            Constants.getPublicKeyFile(this),
-            Constants.getHttpsCertFile(this),
-            Constants.getHttpsKeyFile(this),
-            Constants.getSharedPrefsFile(this));
-        for (final File checkPath : checkPaths) {
-            if (!checkPath.exists()) {
-                Log.e(TAG,
-                    "importConfig: Missing file after extraction [" + checkPath.getName() + "]");
-                failSuccess = false;
-            }
-        }
-
-        // Import shared preferences.
-        File sharedPreferencesFile = Constants.getSharedPrefsFile(this);
-        if (sharedPreferencesFile.exists()) {
-            Log.d(TAG, "importConfig: Importing shared preferences");
-            failSuccess = failSuccess && importConfigSharedPrefs(sharedPreferencesFile);
-            sharedPreferencesFile.delete();
-        } else {
-            mPreferences.edit().remove(Constants.PREF_LOCAL_DEVICE_ID).apply();
-        }
-
-        try {
-            cleanupImportedFolderDatabases();
-        } catch (Exception e) {
-            Log.e(TAG, "importConfig: Failed to cleanup invalid folder databases", e);
-        }
-
-        if (mVersioningCleanupManager != null) {
-            mVersioningCleanupManager.invalidatePendingForReplacedConfig();
-        }
-        mLocalConfigDataSource.notifyConfigReplaced();
-        return failSuccess;
+        runWithSyncthingStopped(mConfigBackupManager::exportConfigFiles, false, listener);
     }
 
     public void importConfig(OnConfigTransferListener listener) {
-        // Precheck zip-файла — это файловый I/O, делаем его в фоне до остановки бинаря.
+        // Precheck zip file I/O on background executor before stopping the native binary.
         try {
             mMaintenanceExecutor.execute(() -> {
-                ZipFile zipFile = openAndValidateBackupZip();
-                if (zipFile == null) {
+                ConfigBackupManager.ValidatedBackup validated =
+                    mConfigBackupManager.validateBackupZip();
+                if (validated == null) {
                     mHandler.post(() -> listener.onResult(false));
                     return;
                 }
-                runWithSyncthingStopped(() -> extractImportedConfig(zipFile), true, listener);
+                runWithSyncthingStopped(
+                    () -> mConfigBackupManager.extractImportedConfig(validated),
+                    true,
+                    listener);
             });
         } catch (RejectedExecutionException e) {
             mHandler.post(() -> listener.onResult(false));
         }
     }
 
-    /**
-     * Backstop timeout for {@link #verifyRestartAndRollback} in case the state machine never
-     * reaches
-     * a terminal state (e.g. the binary crashed via a path that doesn't transition to ERROR).
-     */
-    private static final long HTTPS_CERT_VERIFY_TIMEOUT_MS = 30000;
+    private final HttpsCertificateManager.ProcessHost mHttpsCertProcessHost =
+        new HttpsCertificateManager.ProcessHost() {
+            @Override
+            public boolean isDestroyed() {
+                return mDestroyed;
+            }
 
-    /**
-     * Replaces the Web GUI HTTPS certificate and key with the supplied PEM bytes, then restarts
-     * Syncthing so the new files take effect. If the restart fails to bring the Web GUI back
-     * online,
-     * the previous certificate and key are restored automatically.
-     * <p>
-     * The bytes are expected to already be validated (see
-     * {@link com.nutomic.syncthingandroid.util.CertificateValidator}).
-     * The whole start/stop lifecycle is marshalled onto the main thread because the binary
-     * orchestration fields are only safe to touch there.
-     */
+            @Override
+            public boolean isStoppingForConfigError() {
+                return mStoppingForConfigError;
+            }
+
+            @Override
+            public boolean getShouldRun() {
+                return mLastDeterminedShouldRun;
+            }
+
+            @Override
+            public void stopBinary(boolean keepRestarting, boolean force, boolean markOffline) {
+                shutdownInternal(keepRestarting, force, markOffline);
+            }
+
+            @Override
+            public void startBinary() {
+                launchStartupTask(SyncthingRunnable.Command.main);
+            }
+        };
+
     public void replaceHttpsCertificate(byte[] certPem,
                                         byte[] keyPem,
                                         OnHttpsCertReplaceResultListener listener) {
-        mHandler.post(() -> doReplaceHttpsCertificate(certPem, keyPem, listener));
-    }
-
-    /**
-     * Deletes the user-supplied HTTPS certificate/key so Syncthing regenerates a fresh self-signed
-     * certificate at the next start, then restarts (with rollback on failure).
-     */
-    public void resetHttpsCertificate(OnHttpsCertReplaceResultListener listener) {
-        mHandler.post(() -> doResetHttpsCertificate(listener));
-    }
-
-    private void doReplaceHttpsCertificate(byte[] certPem,
-                                           byte[] keyPem,
-                                           OnHttpsCertReplaceResultListener listener) {
-        // shutdown() defers while STARTING; wait it out so our file writes don't race the binary.
-        if (mSyncthingClientHolder.isStarting() || mSyncthingClientHolder.isMaintenance()) {
-            mHandler.postDelayed(() -> doReplaceHttpsCertificate(certPem, keyPem, listener), 1000);
-            return;
-        }
-
-        final File certFile = Constants.getHttpsCertFile(this);
-        final File keyFile = Constants.getHttpsKeyFile(this);
-
-        // Stop the binary so it releases the cert/key before we overwrite them.
-        if (!mSyncthingClientHolder.isOffline()) {
-            shutdownInternal(mLastDeterminedShouldRun, false, false);
-        }
-
-        final File certBak = backupFile(certFile);
-        final File keyBak = backupFile(keyFile);
-
-        try {
-            writeBytesAtomic(certFile, certPem);
-            writeBytesAtomic(keyFile, keyPem);
-            restrictToOwner(keyFile);
-        } catch (IOException e) {
-            Log.e(TAG, "doReplaceHttpsCertificate: Failed to write new cert/key", e);
-            restoreFile(certBak, certFile);
-            restoreFile(keyBak, keyFile);
-            if (mLastDeterminedShouldRun) {
-                if (mSyncthingClientHolder.isError()) {
-                    mSyncthingClientHolder.markRestarting();
-                }
-                launchStartupTask(SyncthingRunnable.Command.main);
-            }
-            listener.onResult(HttpsCertReplaceResult.FAILED, e.getMessage());
-            return;
-        }
-
-        // Captured before the restart so we can tell afterwards whether syncthing is actually
-        // serving
-        // what we wrote, or replaced it with a self-signed certificate of its own.
-        final String expectedFingerprint = CertificateValidator.leafFingerprint(certPem);
-        applyCertChangeWithVerify(certFile,
-            keyFile,
-            certBak,
-            keyBak,
-            expectedFingerprint,
+        mHttpsCertificateManager.replaceHttpsCertificate(
+            certPem,
+            keyPem,
+            mHttpsCertProcessHost,
             listener);
     }
 
-    private void doResetHttpsCertificate(OnHttpsCertReplaceResultListener listener) {
-        if (mSyncthingClientHolder.isStarting() || mSyncthingClientHolder.isMaintenance()) {
-            mHandler.postDelayed(() -> doResetHttpsCertificate(listener), 1000);
-            return;
-        }
-
-        final File certFile = Constants.getHttpsCertFile(this);
-        final File keyFile = Constants.getHttpsKeyFile(this);
-
-        if (!mSyncthingClientHolder.isOffline()) {
-            shutdownInternal(mLastDeterminedShouldRun, false, false);
-        }
-
-        final File certBak = backupFile(certFile);
-        final File keyBak = backupFile(keyFile);
-        // Removing the files makes syncthing generate a fresh self-signed certificate at startup.
-        deleteQuietly(certFile);
-        deleteQuietly(keyFile);
-
-        // No expected fingerprint: regenerating is the whole point here, so any certificate
-        // syncthing
-        // comes up with is the right one.
-        applyCertChangeWithVerify(certFile, keyFile, certBak, keyBak, null, listener);
-    }
-
-    private void applyCertChangeWithVerify(File certFile,
-                                           File keyFile,
-                                           @Nullable File certBak,
-                                           @Nullable File keyBak,
-                                           @Nullable String expectedFingerprint,
-                                           OnHttpsCertReplaceResultListener listener) {
-        if (mLastDeterminedShouldRun) {
-            verifyRestartAndRollback(certFile,
-                keyFile,
-                certBak,
-                keyBak,
-                expectedFingerprint,
-                listener);
-        } else {
-            // Not currently meant to run; the new files will take effect on next start.
-            deleteQuietly(certBak);
-            deleteQuietly(keyBak);
-            listener.onResult(HttpsCertReplaceResult.SUCCESS_PENDING_START, null);
-        }
-    }
-
-    /**
-     * Restarts the binary and watches the service state: failure on ERROR / an abnormal
-     * STARTING&rarr;DISABLED transition (crashed binary) / a watchdog timeout.
-     * <p>
-     * Reaching ACTIVE is necessary but <b>not sufficient</b>. When syncthing cannot load the
-     * cert/key
-     * pair it does not fail — it generates a fresh self-signed certificate, overwrites the
-     * files, and
-     * starts normally (see {@code lib/api/api.go} {@code getListener}). So success additionally
-     * requires the certificate on disk to still be the one we wrote, identified by
-     * {@code expectedFingerprint}.
-     * <p>
-     * On any failure the backed-up cert/key are restored and a known-good instance is brought
-     * back up.
-     */
-    private void cancelCertVerification() {
-        if (mCertVerifyWatchdog != null) {
-            mHandler.removeCallbacks(mCertVerifyWatchdog);
-            mCertVerifyWatchdog = null;
-        }
-        if (mCertVerifyJob != null) {
-            mCertVerifyJob.cancel(null);
-            mCertVerifyJob = null;
-        }
-    }
-
-    private void verifyRestartAndRollback(File certFile,
-                                          File keyFile,
-                                          @Nullable File certBak,
-                                          @Nullable File keyBak,
-                                          @Nullable String expectedFingerprint,
-                                          OnHttpsCertReplaceResultListener listener) {
-        cancelCertVerification();
-        final boolean[] resolved = {false};
-        final HttpsCertReplaceResult[] failureReason = {HttpsCertReplaceResult.FAILED_NOT_ONLINE};
-
-        final Runnable finishFailure = () -> {
-            // Stop first, then restore. In the FAILED_CERT_REJECTED case syncthing is running and
-            // serving a certificate that differs from the file on disk; restoring the file
-            // underneath a live instance would leave SyncthingTrustManager pinning against a
-            // certificate that is not the one being served, so any request in that window fails.
-            if (!mSyncthingClientHolder.isOffline() && !mSyncthingClientHolder.isRestarting()) {
-                // Force stop even if hung in State.STARTING before restoring cert backups.
-                shutdownInternal(true, true, false);
-            }
-            restoreFile(certBak, certFile);
-            restoreFile(keyBak, keyFile);
-            if (!mStoppingForConfigError && !mDestroyed) {
-                if (mSyncthingClientHolder.isError()) {
-                    mSyncthingClientHolder.markRestarting();
-                }
-                // Bring the previous, known-good certificate back online.
-                launchStartupTask(SyncthingRunnable.Command.main);
-            }
-            listener.onResult(failureReason[0], null);
-        };
-        final Runnable finishSuccess = () -> {
-            if (expectedFingerprint != null && !certFileHasFingerprint(certFile,
-                expectedFingerprint)) {
-                Log.w(TAG,
-                    "verifyRestartAndRollback: Syncthing replaced the supplied certificate " +
-                        "with a generated one; rolling back.");
-                failureReason[0] = HttpsCertReplaceResult.FAILED_CERT_REJECTED;
-                finishFailure.run();
-                return;
-            }
-            deleteQuietly(certBak);
-            deleteQuietly(keyBak);
-            listener.onResult(HttpsCertReplaceResult.SUCCESS, null);
-        };
-
-        mCertVerifyWatchdog = () -> {
-            if (mDestroyed || resolved[0]) {
-                return;
-            }
-            resolved[0] = true;
-            cancelCertVerification();
-            if (mSyncthingClientHolder.isOnline()) {
-                finishSuccess.run();
-            } else {
-                finishFailure.run();
-            }
-        };
-
-        if (mSyncthingClientHolder.isError()) {
-            mSyncthingClientHolder.markRestarting();
-        }
-        try {
-            launchStartupTask(SyncthingRunnable.Command.main);
-        } catch (RuntimeException e) {
-            cancelCertVerification();
-            throw e;
-        }
-        if (mStoppingForConfigError || mDestroyed) {
-            cancelCertVerification();
-            restoreFile(certBak, certFile);
-            restoreFile(keyBak, keyFile);
-            listener.onResult(failureReason[0], null);
-            return;
-        }
-        mHandler.postDelayed(mCertVerifyWatchdog, HTTPS_CERT_VERIFY_TIMEOUT_MS);
-        // Observe after launchStartupTask so StateFlow conflation cannot drop Starting or race
-        // with a pre-existing Offline state before the new startup begins.
-        mCertVerifyJob = mSyncthingClientHolder.observeConnectionState(state -> {
-            if (mDestroyed || resolved[0]) {
-                return;
-            }
-            boolean success = state instanceof SyncthingConnectionState.Online;
-            boolean failure = state instanceof SyncthingConnectionState.Offline;
-            if (!success && !failure) {
-                return;
-            }
-            resolved[0] = true;
-            cancelCertVerification();
-            if (success) {
-                finishSuccess.run();
-            } else {
-                finishFailure.run();
-            }
-        });
-    }
-
-    /**
-     * Whether the certificate currently on disk is the one identified by {@code expected}. A
-     * missing
-     * or unreadable file counts as "not it", which routes to the rollback path.
-     */
-    private boolean certFileHasFingerprint(File certFile, String expected) {
-        try {
-            return expected.equals(CertificateValidator.leafFingerprint(Files.toByteArray(certFile)));
-        } catch (IOException e) {
-            Log.w(TAG, "certFileHasFingerprint: Failed to read " + certFile.getName(), e);
-            return false;
-        }
-    }
-
-    @Nullable
-    private File backupFile(File file) {
-        if (!file.exists()) {
-            return null;
-        }
-        File bak = new File(file.getParentFile(), file.getName() + ".bak");
-        deleteQuietly(bak);
-        if (file.renameTo(bak)) {
-            return bak;
-        }
-        Log.w(TAG, "backupFile: Failed to back up " + file.getName());
-        return null;
-    }
-
-    private void restoreFile(@Nullable File bak, File target) {
-        if (bak == null || !bak.exists()) {
-            return;
-        }
-        deleteQuietly(target);
-        if (!bak.renameTo(target)) {
-            Log.w(TAG, "restoreFile: Failed to restore " + target.getName());
-        }
-    }
-
-    private void deleteQuietly(@Nullable File file) {
-        if (file != null && file.exists() && !file.delete()) {
-            Log.w(TAG, "deleteQuietly: Failed to delete " + file.getName());
-        }
-    }
-
-    private void writeBytesAtomic(File target, byte[] data) throws IOException {
-        File tmp = new File(target.getParentFile(), target.getName() + ".tmp");
-        try (FileOutputStream fos = new FileOutputStream(tmp)) {
-            fos.write(data);
-            fos.flush();
-            fos.getFD().sync();
-        }
-        if (!tmp.renameTo(target)) {
-            deleteQuietly(tmp);
-            throw new IOException("Failed to rename " + tmp.getName() + " to " + target.getName());
-        }
-    }
-
-    private void restrictToOwner(File file) {
-        // Mirror syncthing core, which writes the HTTPS key with 0600 permissions.
-        file.setReadable(false, false);
-        file.setReadable(true, true);
-        file.setWritable(false, false);
-        file.setWritable(true, true);
-        file.setExecutable(false, false);
-    }
-
-    private void cleanupImportedFolderDatabases() {
-        final List<FolderConfigDto> folders;
-        try {
-            folders = mLocalConfigDataSource.getFoldersBlocking();
-        } catch (ConfigXml.OpenConfigException e) {
-            Log.w(TAG, "importConfig: Unable to parse imported config for DB cleanup");
-            return;
-        }
-
-        if (folders == null || folders.isEmpty()) {
-            return;
-        }
-
-        for (FolderConfigDto folder : folders) {
-            if (folder == null || folder.getId().isEmpty()) {
-                continue;
-            }
-
-            final String folderPathValue = folder.getPath();
-            final File folderPath = folderPathValue.isEmpty() ? null : new File(folderPathValue);
-            final boolean folderPathMissing = folderPath == null || !folderPath.isDirectory();
-
-            String markerName = folder.getMarkerName();
-            if (markerName.isEmpty()) {
-                markerName = Constants.FILENAME_STFOLDER;
-            }
-            final boolean markerMissing = folderPathMissing || !new File(folderPath,
-                markerName).exists();
-
-            if (folderPathMissing || markerMissing) {
-                Log.i(TAG,
-                    "importConfig: Folder path or marker missing for folder id \"" + folder.getId() +
-                        "\". Resetting Syncthing database.");
-                new SyncthingRunnable(this, SyncthingRunnable.Command.resetdatabase).run();
-                break;
-            }
-        }
-    }
-
-    private boolean importConfigSharedPrefs(final File file) {
-        Boolean failSuccess = true;
-        FileInputStream fileInputStream = null;
-        ObjectInputStream objectInputStream = null;
-        Map<?, ?> sharedPrefsMap = null;
-        try {
-
-            // Read, deserialize shared preferences.
-            fileInputStream = new FileInputStream(file);
-            objectInputStream = new ObjectInputStream(fileInputStream);
-            Object objectFromInputStream = objectInputStream.readObject();
-            if (objectFromInputStream instanceof Map) {
-                sharedPrefsMap = (Map<?, ?>) objectFromInputStream;
-
-                // Store backup folder to restore it back later in the process.
-                String relPathToZip = mPreferences.getString(Constants.PREF_BACKUP_REL_PATH_TO_ZIP,
-                    "");
-                String backupPassword = mPreferences.getString(Constants.PREF_BACKUP_PASSWORD, "");
-
-                // Prepare a SharedPreferences commit.
-                SharedPreferences.Editor editor = mPreferences.edit();
-                editor.clear();
-                for (Map.Entry<?, ?> e : sharedPrefsMap.entrySet()) {
-                    String prefKey = (String) e.getKey();
-                    switch (prefKey) {
-                        // Preferences that are no longer used and left-overs from previous
-                        // versions of the app.
-                        case "first_start":
-                        case "advanced_folder_picker":
-                        case "backup_folder_name":
-                        case "bind_network":
-                        case "log_to_file":
-                        case "notification_type":
-                        case "notify_crashes":
-                        case "suggest_new_folder_root":
-                        case "use_legacy_hashing":
-                        case "pref_current_language":
-                        case "restartOnWakeup":
-                        case "wakelock_while_binary_running":
-                        case "use_root":
-                        case "important_news_shown_version":
-                            LogV("importConfig: Ignoring deprecated pref \"" + prefKey + "\".");
-                            break;
-                        // Cached information which is not available on SettingsActivity.
-                        case Constants.PREF_APP_START_COUNTER:
-                        case Constants.PREF_PENDING_VERSIONING_CLEANUP_RESTORE:
-                        case Constants.PREF_BTNSTATE_FORCE_START_STOP:
-                        case Constants.PREF_DEBUG_FACILITIES_AVAILABLE:
-                        case Constants.PREF_EVENT_PROCESSOR_LAST_SYNC_ID:
-                        case Constants.PREF_LAST_BINARY_VERSION:
-                        case Constants.PREF_LOCAL_DEVICE_ID:
-                        case Constants.PREF_LAST_RUN_TIME:
-                            LogV("importConfig: Ignoring cache pref \"" + prefKey + "\".");
-                            break;
-                        default:
-                            Log.i(TAG,
-                                "importConfig: Adding pref \"" + prefKey + "\" to commit ...");
-
-                            if (e.getValue() == null) {
-                                Log.w(TAG,
-                                    "importConfig: Ignoring null value for SharedPref \"" + prefKey + "\"");
-                                break;
-                            }
-
-                            // Legacy backups may store PREF_APP_THEME as Integer; normalize to String.
-                            if (Constants.PREF_APP_THEME.equals(prefKey)) {
-                                editor.putString(prefKey, String.valueOf(e.getValue()));
-                                break;
-                            }
-
-                            // The editor only provides typed setters.
-                            if (e.getValue() instanceof Boolean) {
-                                editor.putBoolean(prefKey, (Boolean) e.getValue());
-                            } else if (e.getValue() instanceof String) {
-                                editor.putString(prefKey, (String) e.getValue());
-                            } else if (e.getValue() instanceof Integer) {
-                                editor.putInt(prefKey, (Integer) e.getValue());
-                            } else if (e.getValue() instanceof Float) {
-                                editor.putFloat(prefKey, (Float) e.getValue());
-                            } else if (e.getValue() instanceof Long) {
-                                editor.putLong(prefKey, (Long) e.getValue());
-                            } else if (e.getValue() instanceof Set) {
-                                editor.putStringSet(prefKey,
-                                    asSet((Set<?>) e.getValue(), String.class));
-                            } else {
-                                Log.w(TAG,
-                                    "importConfig: SharedPref type " + e.getValue()
-                                        .getClass()
-                                        .getName() + " is unknown");
-                            }
-                            break;
-                    }
-                }
-                editor.putString(Constants.PREF_BACKUP_REL_PATH_TO_ZIP, relPathToZip);
-                editor.putString(Constants.PREF_BACKUP_PASSWORD, backupPassword);
-
-                /**
-                 * If all shared preferences have been added to the commit successfully,
-                 * apply the commit.
-                 */
-                failSuccess = failSuccess && editor.commit();
-            } else {
-                Log.e(TAG, "importConfig: Invalid object stream");
-            }
-        } catch (IOException | ClassNotFoundException e) {
-            Log.e(TAG, "importConfig: Failed to import SharedPreferences #1", e);
-            failSuccess = false;
-        } finally {
-            try {
-                if (objectInputStream != null) {
-                    objectInputStream.close();
-                }
-                if (fileInputStream != null) {
-                    fileInputStream.close();
-                }
-            } catch (IOException e) {
-                Log.e(TAG, "importConfig: Failed to import SharedPreferences #2", e);
-            }
-        }
-        return failSuccess;
-    }
-
-    public static <T> Set<T> asSet(Set<?> c, Class<? extends T> type) {
-        if (c == null) {
-            return null;
-        }
-        Set<T> set = new HashSet<T>();
-        for (Object o : c) {
-            set.add(type.cast(o));
-        }
-        return set;
+    public void resetHttpsCertificate(OnHttpsCertReplaceResultListener listener) {
+        mHttpsCertificateManager.resetHttpsCertificate(mHttpsCertProcessHost, listener);
     }
 
     private void LogV(String logMessage) {
